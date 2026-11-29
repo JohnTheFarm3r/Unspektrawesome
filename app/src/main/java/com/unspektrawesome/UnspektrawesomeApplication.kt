@@ -22,6 +22,7 @@ class UnspektrawesomeApplication : Application() {
         shaderWarmup.start()
         com.unspektrawesome.language.AppLanguage.initialize(this)
         com.unspektrawesome.settings.AppDisplaySize.initialize(this)
+        com.unspektrawesome.camera.session.OpticalStabilizationSupport.install(this)
         registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
             private fun log(activity: Activity, state: String) =
                 InternalLogRecorder.event("Lifecycle", "${activity.javaClass.simpleName} $state")

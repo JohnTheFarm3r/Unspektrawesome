@@ -19,6 +19,7 @@
     "+2",
     "+{more}",
     "+{value1}",
+    ".jpg",
     "0 s",
     "1 s",
     "100",
@@ -193,6 +194,7 @@
     "Portra 800 +2",
     "Portra Endura",
     "Premier",
+    "Preset",
     "Pro",
     "Pro 400H",
     "ProPhoto RGB",
@@ -3537,6 +3539,18 @@
     "The buttons scroll sideways on the camera screen.": "Los botones se desplazan lateralmente en la pantalla de la cámara.",
     "Two neighbouring buttons use the larger of their spacings.": "Dos botones vecinos usan el mayor de sus espaciados.",
     "Label": "Etiqueta",
-    "Text": "Texto"
+    "Text": "Texto",
+    "JPEG quality": "Calidad JPEG",
+    "Most detail, largest files": "Máximo detalle, archivos más grandes",
+    "Smaller files, slight loss of fine detail": "Archivos más pequeños, ligera pérdida de detalle fino",
+    "Smaller": "Más pequeño",
+    "Larger": "Más grande",
+    "Quality": "Calidad",
+    "Reset JPEG quality": "Restablecer calidad JPEG",
+    "Much smaller files, blocky fine detail": "Archivos mucho más pequeños, detalle fino en bloques",
+    "File names": "Nombres de archivo",
+    "Preset name": "Nombre del preset",
+    "Preset": "Preset",
+    ".jpg": ".jpg"
   }
 }

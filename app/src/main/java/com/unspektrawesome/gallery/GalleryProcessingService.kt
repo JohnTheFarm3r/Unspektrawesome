@@ -166,7 +166,9 @@ class GalleryProcessingService : Service() {
             val jobs = batch.ids.mapNotNull { id -> store.shots.value.firstOrNull { it.id == id } }
             GalleryProcessing.state.update { it.copy(total = batch.ids.size,
                 completed = jobs.count { job -> job.state == ExportState.EXPORTED }) }
-            val writer = JpegMediaStoreWriter(contentResolver, getSharedPreferences("gallery-export-receipts", MODE_PRIVATE))
+            val writer = JpegMediaStoreWriter(contentResolver, getSharedPreferences("gallery-export-receipts", MODE_PRIVATE)) {
+                com.unspektrawesome.settings.CameraPreferencesStore(this).presetInFileNames()
+            }
             val cleanupPreferences = RawCleanupPreferences(this)
             val cleanup = RawExportCleanup(this)
             for (job in jobs) {
@@ -227,7 +229,8 @@ class GalleryProcessingService : Service() {
                                     ImageDiagnostics.output(job.id, bitmap)
                                     InternalLogRecorder.event("GalleryExport", "render_complete id=${job.id} diagnostic=${processor.diagnostics()}")
                                     stage(job.id, "Saving JPEG")
-                                    writer.write(bitmap, capture.metadata, capturedAtMillis = capture.capturedAtMillis, captureId = job.id)
+                                    writer.write(bitmap, capture.metadata, com.unspektrawesome.settings.CameraPreferencesStore(this).jpegQuality(),
+                                        capturedAtMillis = capture.capturedAtMillis, captureId = job.id)
                                         .also { photoEstimate?.finish(true) }
                                 } finally { bitmap.recycle() }
                             }

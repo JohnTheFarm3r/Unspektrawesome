@@ -54,6 +54,7 @@ data class CaptureMetadata(
         merge?.let { addAll(it.description()) }
         spektra?.let {
             add("Spektra: ${if (it.enabled) "Enabled" else "Disabled"}")
+            it.profile?.let { name -> add("Preset: $name") }
             val look = "FILM: ${it.film}; FORMAT: ${it.format}"
             add(if (it.print.isEmpty()) look else "$look; PRINT: ${it.print}")
             addAll(it.effectDescription())
@@ -90,6 +91,8 @@ data class SpektraShotMetadata(
     val format: String,
     val print: String,
     val settingsJson: String,
+    /** Custom preset selected when the photo was taken. */
+    val profile: String? = null,
 ) {
     fun effectDescription(): List<String> {
         val params = SpektraFilmParams.fromJson(JSONObject(settingsJson))
@@ -115,20 +118,23 @@ data class SpektraShotMetadata(
         put("format", format)
         put("print", print)
         put("settings", JSONObject(settingsJson))
+        profile?.let { put("profile", it) }
     }
 
     companion object {
-        fun from(params: SpektraFilmParams) = SpektraShotMetadata(
+        fun from(params: SpektraFilmParams, profile: String? = null) = SpektraShotMetadata(
             params.enabled,
             SpektraFilmParams.FILM_LABELS.getOrElse(params.film) { "Unknown (${params.film})" },
             SpektraLook.formats.getOrElse(params.filmFormat) { "Unknown (${params.filmFormat})" },
             if (params.isMonochromeFilm) "" else SpektraFilmParams.PAPER_LABELS.getOrElse(params.paper) { "Unknown (${params.paper})" },
             params.toJsonObject().toString(),
+            profile.takeIf { params.enabled },
         )
 
         fun fromJson(value: JSONObject) = SpektraShotMetadata(
             value.getBoolean("enabled"), value.getString("film"), value.getString("format"),
             value.getString("print"), value.getJSONObject("settings").toString(),
+            value.optString("profile").takeIf { it.isNotBlank() },
         )
     }
 }

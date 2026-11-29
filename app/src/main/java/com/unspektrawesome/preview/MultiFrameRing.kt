@@ -133,9 +133,11 @@ internal class MultiFrameRing(context: Context) : AutoCloseable {
         capacity = if (affordable >= MultiFrameSelection.MIN_FRAMES) affordable else 0
         frameBytes = size
         requestedFrames = requested
-        buffers.resize(size * (capacity * 2 + 2))
+        // With memory to spare, a second photo can wait to merge while the ring still takes new frames.
+        val rings = if (limit >= size * (capacity * 3 + 2)) 3 else 2
+        buffers.resize(size * (capacity * rings + 2))
         while (ring.size > capacity) ring.removeFirst().release()
-        InternalLogRecorder.event("MultiFrame", "ring frames=$requested capacity=$capacity frame_bytes=$size limit_bytes=$limit")
+        InternalLogRecorder.event("MultiFrame", "ring frames=$requested capacity=$capacity rings=$rings frame_bytes=$size limit_bytes=$limit")
     }
 
     /** Waits briefly for frames that are still being copied, so the newest frame is the one shown at the shutter press. */
@@ -145,6 +147,25 @@ internal class MultiFrameRing(context: Context) : AutoCloseable {
     }
 
     /** Returns up to [maximum] newest frames, newest first. Each frame must be released by the caller. */
+    /** True when the newest frame arrived within [maxAgeMs]. */
+    fun hasFreshFrame(maxAgeMs: Long): Boolean = synchronized(lock) {
+        ring.lastOrNull()?.let { SystemClock.elapsedRealtime() - it.receivedAtMs <= maxAgeMs } == true
+    }
+
+    /**
+     * Waits until [count] frames, or as many as the ring holds, arrived after [sinceMs], or [timeoutMs] passed.
+     * Returns how many fresh frames there are.
+     */
+    fun awaitFreshFrames(sinceMs: Long, count: Int, timeoutMs: Long): Int {
+        val deadline = SystemClock.elapsedRealtime() + timeoutMs
+        while (true) {
+            val fresh = synchronized(lock) { ring.count { it.receivedAtMs >= sinceMs } to capacity }
+            if (closed || fresh.first >= minOf(count, fresh.second).coerceAtLeast(1) ||
+                SystemClock.elapsedRealtime() >= deadline) return fresh.first
+            try { Thread.sleep(20) } catch (_: InterruptedException) { Thread.currentThread().interrupt(); return fresh.first }
+        }
+    }
+
     fun snapshot(maximum: Int): List<Frame> = synchronized(lock) {
         val frames = ring.takeLast(maximum.coerceAtLeast(0)).asReversed()
         frames.filter { it.retain() }

@@ -20,6 +20,7 @@
     "+2",
     "+{more}",
     "+{value1}",
+    ".jpg",
     "0 s",
     "1 photo",
     "1 s",
@@ -3571,6 +3572,18 @@
     "The buttons scroll sideways on the camera screen.": "Les boutons défilent latéralement sur l’écran de l’appareil photo.",
     "Two neighbouring buttons use the larger of their spacings.": "Deux boutons voisins utilisent le plus grand de leurs espacements.",
     "Label": "Libellé",
-    "Text": "Texte"
+    "Text": "Texte",
+    "JPEG quality": "Qualité JPEG",
+    "Most detail, largest files": "Détails maximaux, fichiers les plus lourds",
+    "Smaller files, slight loss of fine detail": "Fichiers plus légers, légère perte de détails fins",
+    "Smaller": "Plus léger",
+    "Larger": "Plus lourd",
+    "Quality": "Qualité",
+    "Reset JPEG quality": "Réinitialiser la qualité JPEG",
+    "Much smaller files, blocky fine detail": "Fichiers bien plus légers, détails fins en blocs",
+    "File names": "Noms de fichier",
+    "Preset name": "Nom du préréglage",
+    "Preset": "Préréglage",
+    ".jpg": ".jpg"
   }
 }

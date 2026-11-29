@@ -1,0 +1,631 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+// AMZ photo demosaic, one compute pass per AMZ_PASS value (0 to 12).
+#include "amaze/amz_common.glsl"
+
+#if AMZ_PASS == 0
+// Load: mosaic samples with mirrored image borders, normalized so that white = 1,
+// in the working domain.
+
+// Mirror without repeating the edge sample. This keeps CFA parity intact.
+int mirrorCoord(int x, int n) {
+    for (int i = 0; i < 4; ++i) {
+        if (x < 0) x = -x;
+        if (x >= n) x = 2 * (n - 1) - x;
+    }
+    return clamp(x, 0, n - 1);
+}
+
+void main() {
+    ivec2 p = pix();
+    if (outside(p)) return;
+    ivec2 g = amzOrg() + p;
+    ivec2 s = ivec2(mirrorCoord(g.x, amzImage().x), mirrorCoord(g.y, amzImage().y));
+    float v = getRaw(s) * amzBalance()[colorAt(p)];
+    st(PL_CFA, p, toDomain(v));
+}
+
+#elif AMZ_PASS == 1
+// Horizontal and vertical estimates of the missing color at every pixel.
+//
+// At an R/B site the missing color along a row or column is G, at a G site it is
+// the R or B color of that row or column. Each directional estimate is the
+// gradient weighted blend of two one-sided estimates (Lian et al. 2007,
+// Pekkucuksen and Altunbasak 2010). A one-sided estimate follows the color
+// difference model of Hamilton and Adams: the difference of the two colors is
+// locally constant.
+//
+// Stored: G - X color differences along both axes and the Hamilton-Adams
+// directional activity measures.
+float oneSided(float n1, float c0, float c2) { return n1 + P.k7.y * 0.5 * (c0 - c2); }
+
+float wgt(float g) { return 1.0 / sqr(g + P.k0.x); }
+
+void main() {
+    ivec2 p = pix();
+    if (outside(p)) return;
+
+    float c0 = C(p, 0, 0);
+
+    float w1 = C(p, -1, 0), e1 = C(p, 1, 0);
+    float w2 = C(p, -2, 0), e2 = C(p, 2, 0);
+    float w3 = C(p, -3, 0), e3 = C(p, 3, 0);
+    float n1 = C(p, 0, -1), s1 = C(p, 0, 1);
+    float n2 = C(p, 0, -2), s2 = C(p, 0, 2);
+    float n3 = C(p, 0, -3), s3 = C(p, 0, 3);
+
+    float gW = abs(c0 - w2) + abs(w1 - w3);
+    float gE = abs(c0 - e2) + abs(e1 - e3);
+    float gN = abs(c0 - n2) + abs(n1 - n3);
+    float gS = abs(c0 - s2) + abs(s1 - s3);
+
+    float wW = wgt(gW), wE = wgt(gE), wN = wgt(gN), wS = wgt(gS);
+
+    float oh = (wW * oneSided(w1, c0, w2) + wE * oneSided(e1, c0, e2)) / (wW + wE);
+    float ov = (wN * oneSided(n1, c0, n2) + wS * oneSided(s1, c0, s2)) / (wN + wS);
+
+    bool g = isGreen(p);
+    st(PL_DH, p, g ? c0 - oh : oh - c0);
+    st(PL_DV, p, g ? c0 - ov : ov - c0);
+
+    st(PL_GH, p, abs(w1 - e1) + abs(2.0 * c0 - w2 - e2));
+    st(PL_GV, p, abs(n1 - s1) + abs(2.0 * c0 - n2 - s2));
+}
+
+#elif AMZ_PASS == 2
+// Low-pass of the directional color differences along their own direction:
+// the signal estimate used by the LMMSE step of the weights pass.
+const float GS[9] = float[9](0.0276, 0.0663, 0.1238, 0.1802, 0.2042, 0.1802, 0.1238, 0.0663, 0.0276);
+
+void main() {
+    ivec2 p = pix();
+    if (outside(p)) return;
+    float sh = 0.0, sv = 0.0;
+    for (int i = 0; i < 9; ++i) {
+        sh += GS[i] * ld(PL_DH, p, i - 4, 0);
+        sv += GS[i] * ld(PL_DV, p, 0, i - 4);
+    }
+    st(PL_SH, p, sh);
+    st(PL_SV, p, sv);
+}
+
+#elif AMZ_PASS == 3
+// Horizontal half of the luma / chroma demultiplexing low-pass.
+//
+// The Bayer mosaic is L + s1 * C1 + s2 * C2 (Alleysson et al. 2005, Dubois
+// 2005): C1 is modulated by the checkerboard s1, C2 by s2 = (sx - sy) / 2,
+// which splits into a (pi, 0) and a (0, pi) carrier. Multiplying by a carrier
+// moves that chroma to the origin, where a low-pass with zeros at pi isolates
+// it. C2 is extracted from both carriers separately because luminance near the
+// horizontal Nyquist frequency contaminates only the sx estimate, and near the
+// vertical one only sy.
+const float B9[9] = float[9](1.0, 8.0, 28.0, 56.0, 70.0, 56.0, 28.0, 8.0, 1.0);
+
+void main() {
+    ivec2 p = pix();
+    if (outside(p)) return;
+    float a1 = 0.0, ax = 0.0, ay = 0.0;
+    for (int i = 0; i < 9; ++i) {
+        ivec2 q = p + ivec2(i - 4, 0);
+        float c = C(q, 0, 0);
+        vec2 s = carriers(q);
+        a1 += B9[i] * c * (-s.x * s.y);
+        ax += B9[i] * c * s.x;
+        ay += B9[i] * c * s.y;
+    }
+    st(PL_FA1, p, a1 / 256.0);
+    st(PL_FAX, p, ax / 256.0);
+    st(PL_FAY, p, ay / 256.0);
+}
+
+#elif AMZ_PASS == 4
+// Vertical half of the demultiplexing low-pass, giving C1 and the two C2 estimates.
+const float B9[9] = float[9](1.0, 8.0, 28.0, 56.0, 70.0, 56.0, 28.0, 8.0, 1.0);
+
+void main() {
+    ivec2 p = pix();
+    if (outside(p)) return;
+    float c1 = 0.0, cx = 0.0, cy = 0.0;
+    for (int i = 0; i < 9; ++i) {
+        ivec2 q = p + ivec2(0, i - 4);
+        c1 += B9[i] * ld(PL_FA1, q);
+        cx += B9[i] * ld(PL_FAX, q);
+        cy += B9[i] * ld(PL_FAY, q);
+    }
+    st(PL_C1, p, c1 / 256.0);
+    st(PL_C2X, p, 2.0 * cx / 256.0);
+    st(PL_C2Y, p, -2.0 * cy / 256.0);
+}
+
+#elif AMZ_PASS == 5
+// Area (frequency domain) green estimate.
+//
+// The two C2 estimates are fused with LMMSE weights from their local variance:
+// true chroma is smooth, so the one carrying leaked luminance varies more.
+// Luminance follows by removing the modulated chroma from the mosaic, and
+// green is L - C1. This estimate does not depend on an edge direction.
+void main() {
+    ivec2 p = pix();
+    if (outside(p)) return;
+
+    float mx = 0.0, my = 0.0, qx = 0.0, qy = 0.0;
+    for (int y = -2; y <= 2; ++y)
+        for (int x = -2; x <= 2; ++x) {
+            float a = ld(PL_C2X, p, x, y), b = ld(PL_C2Y, p, x, y);
+            mx += a; qx += a * a;
+            my += b; qy += b * b;
+        }
+    mx /= 25.0; my /= 25.0;
+    float vx = max(qx / 25.0 - mx * mx, 0.0), vy = max(qy / 25.0 - my * my, 0.0);
+    float tiny = 1e-10;
+    float c2 = (vy + tiny) / (vx + vy + 2.0 * tiny) * ld(PL_C2X, p) + (vx + tiny) / (vx + vy + 2.0 * tiny) * ld(PL_C2Y, p);
+    float c1 = ld(PL_C1, p);
+
+    vec2 s = carriers(p);
+    float s1 = -s.x * s.y;
+    float s2 = 0.5 * (s.x - s.y);
+    float l = C(p, 0, 0) - s1 * c1 - s2 * c2;
+    st(PL_GFD, p, isGreen(p) ? C(p, 0, 0) : l - c1);
+}
+
+#elif AMZ_PASS == 6
+// Directional LMMSE estimation and horizontal / vertical discrimination.
+//
+// Each directional color difference is modeled as the true difference plus
+// interpolation noise (Zhang and Wu 2005). A 9 pixel window along the direction
+// gives the signal mean and variance and the noise variance, and the LMMSE
+// estimate d^ = mu + var_s / (var_s + var_n) * (d - mu) has the posterior error
+// variance var_s * var_n / (var_s + var_n).
+//
+// The horizontal fusion weight is e_v^k / (e_h^k + e_v^k), where e is the
+// posterior error plus the roughness of the color difference along the
+// direction (GBTF, 2010) and the raw CFA activity of the Hamilton-Adams
+// classifier, which stays reliable near Nyquist.
+void lmmseWindow(int pd, int ps, ivec2 p, ivec2 axis, int a, int b, out float est, out float err) {
+    float n = float(b - a + 1);
+    float mu = 0.0;
+    for (int i = a; i <= b; ++i) mu += ld(ps, p + axis * i);
+    mu /= n;
+    float vs = 0.0, vn = 0.0;
+    for (int i = a; i <= b; ++i) {
+        float s = ld(ps, p + axis * i);
+        vs += sqr(s - mu);
+        vn += sqr(ld(pd, p + axis * i) - s);
+    }
+    vs /= n;
+    vn /= n;
+    float tiny = 1e-12;
+    float d = ld(pd, p);
+    est = mix(d, mu + vs / (vs + vn + tiny) * (d - mu), P.k6.x);
+    err = vs * vn / (vs + vn + tiny);
+}
+
+// Changes of the color difference along the direction at distance dist, for
+// pairs starting in [a, b], accumulated over parallel lines.
+float roughness(int pd, ivec2 p, ivec2 axis, int a, int b) {
+    int dist = int(P.k1.x);
+    int lines = int(P.k1.y);
+    ivec2 across = ivec2(axis.y, axis.x);
+    float r = 0.0, wsum = 0.0;
+    for (int l = -lines; l <= lines; ++l) {
+        float wl = 1.0 / float(1 + abs(l));
+        ivec2 q = p + across * l;
+        for (int o = a; o <= b; ++o) {
+            float k = 5.0 - abs(float(o) + 0.5 * float(dist));
+            r += wl * k * sqr(ld(pd, q + axis * (o + dist)) - ld(pd, q + axis * o));
+            wsum += wl * k;
+        }
+    }
+    return r / wsum;
+}
+
+// Error measures of one direction. The statistics of the two half windows are
+// computed separately: a genuine color change on one side of the pixel (the end
+// of a colored segment along a thin line) does not count against a direction
+// that is clean on the other side, while a direction that truly crosses an
+// edge is rough on both sides. The one-sided result is used only as far as the
+// two halves disagree; periodic texture keeps the full window.
+void directionError(int pd, int ps, ivec2 p, ivec2 axis, out float est, out float err, out float rough) {
+    int dist = int(P.k1.x);
+    float e1, r1, e2, r2, d1, d2;
+    lmmseWindow(pd, ps, p, axis, -4, 0, d1, e1);
+    lmmseWindow(pd, ps, p, axis, 0, 4, d2, e2);
+    r1 = roughness(pd, p, axis, -4, -dist);
+    r2 = roughness(pd, p, axis, 0, 4 - dist);
+    float t1 = e1 + P.k0.w * r1, t2 = e2 + P.k0.w * r2;
+    bool first = t1 <= t2;
+    est = first ? d1 : d2;
+    err = first ? e1 : e2;
+    rough = first ? r1 : r2;
+
+    float ef, df;
+    lmmseWindow(pd, ps, p, axis, -4, 4, df, ef);
+    float rf = roughness(pd, p, axis, -4, 4 - dist);
+    float ratio = asymRatio(t1, t2);
+    float s = smoothstep(P.k5.w, 4.0 * P.k5.w, ratio);
+    est = mix(df, est, s);
+    err = mix(ef, err, s);
+    rough = mix(rf, rough, s);
+    // At a genuine color step along the line the LMMSE shrinkage toward the
+    // window mean pulls values across the step; there the raw directional
+    // difference is kept.
+    float step = smoothstep(P.k6.y, 4.0 * P.k6.y, ratio);
+    est = mix(est, ld(pd, p), step);
+}
+
+void main() {
+    ivec2 p = pix();
+    if (outside(p)) return;
+
+    float dh, eh, rh, dv, ev, rv;
+    directionError(PL_DH, PL_SH, p, ivec2(1, 0), dh, eh, rh);
+    directionError(PL_DV, PL_SV, p, ivec2(0, 1), dv, ev, rv);
+    st(PL_DHF, p, dh);
+    st(PL_DVF, p, dv);
+
+    float gh = 0.0, gv = 0.0;
+    for (int y = -1; y <= 1; ++y)
+        for (int x = -1; x <= 1; ++x) {
+            float k = (x == 0 ? 2.0 : 1.0) * (y == 0 ? 2.0 : 1.0);
+            gh += k * ld(PL_GH, p, x, y);
+            gv += k * ld(PL_GV, p, x, y);
+        }
+    gh *= 1.0 / 16.0;
+    gv *= 1.0 / 16.0;
+
+    float eps = sqr(P.k0.x);
+    eh += P.k0.w * rh + P.k0.y * gh * gh + eps;
+    ev += P.k0.w * rv + P.k0.y * gv * gv + eps;
+
+    st(PL_W, p, errorWeight(eh, ev, P.k0.z));
+}
+
+#elif AMZ_PASS == 7
+// Regularize the direction decision: weak local decisions are pulled toward
+// the area decision so that direction does not flip from pixel to pixel.
+const float G5[5] = float[5](1.0, 4.0, 6.0, 4.0, 1.0);
+
+void main() {
+    ivec2 p = pix();
+    if (outside(p)) return;
+
+    float ws = 0.0;
+    for (int y = -2; y <= 2; ++y)
+        for (int x = -2; x <= 2; ++x)
+            ws += G5[x + 2] * G5[y + 2] * ld(PL_W, p, x, y);
+    ws *= 1.0 / 256.0;
+
+    float w = ld(PL_W, p);
+    float conf = abs(w - 0.5) * 2.0;
+    st(PL_WR, p, mix(w, ws, P.k1.w * (1.0 - conf)));
+}
+
+#elif AMZ_PASS == 8
+// Full resolution green.
+//
+// Two kinds of estimate compete at every R/B site: the LMMSE blend of the
+// horizontal and vertical estimates, and the direction free estimate of luma /
+// chroma demultiplexing. Each is judged by how smooth its color difference
+// G - X is over the 5x5 neighborhood. In ordinary edges and textures one
+// direction wins clearly; in texture near the sampling limit neither does while
+// the area estimate stays consistent, so it takes over.
+float dirDiff(ivec2 q) {
+    float w = ld(PL_WR, q);
+    return w * ld(PL_DHF, q) + (1.0 - w) * ld(PL_DVF, q);
+}
+float fdDiff(ivec2 q) { return ld(PL_GFD, q) - C(q, 0, 0); }
+
+void main() {
+    ivec2 p = pix();
+    if (outside(p)) return;
+
+    float c0 = C(p, 0, 0);
+    if (isGreen(p)) {
+        st(PL_G, p, c0);
+        st(PL_NYQ, p, 0.0);
+        return;
+    }
+
+    // Changes of each color difference between same color sites over three
+    // parallel lines, split into the half before and after the pixel.
+    float hL = 0.0, hR = 0.0, vL = 0.0, vR = 0.0, fhL = 0.0, fhR = 0.0, fvL = 0.0, fvR = 0.0;
+    for (int j = -1; j <= 1; ++j) {
+        float k = j == 0 ? 2.0 : 1.0;
+        for (int i = -2; i <= 1; ++i) {
+            ivec2 qh = p + ivec2(2 * i, 2 * j), qv = p + ivec2(2 * j, 2 * i);
+            float a = k * sqr(ld(PL_DH, qh + ivec2(2, 0)) - ld(PL_DH, qh));
+            float b = k * sqr(ld(PL_DV, qv + ivec2(0, 2)) - ld(PL_DV, qv));
+            float c = k * sqr(fdDiff(qh + ivec2(2, 0)) - fdDiff(qh));
+            float d = k * sqr(fdDiff(qv + ivec2(0, 2)) - fdDiff(qv));
+            if (i < 0) { hL += a; vL += b; fhL += c; fvL += d; }
+            else { hR += a; vR += b; fhR += c; fvR += d; }
+        }
+    }
+    // Each estimate is judged by its cleaner half as far as the halves disagree,
+    // so a genuine color change on one side does not count.
+    float t = P.k5.w;
+    float sh = smoothstep(t, 4.0 * t, asymRatio(hL, hR));
+    float sv = smoothstep(t, 4.0 * t, asymRatio(vL, vR));
+    float eh = mix(hL + hR, 2.0 * min(hL, hR), sh);
+    float ev = mix(vL + vR, 2.0 * min(vL, vR), sv);
+    float sfh = smoothstep(t, 4.0 * t, asymRatio(fhL, fhR));
+    float sfv = smoothstep(t, 4.0 * t, asymRatio(fvL, fvR));
+    float ef = 0.5 * (mix(fhL + fhR, 2.0 * min(fhL, fhR), sfh) + mix(fvL + fvR, 2.0 * min(fvL, fvR), sfv));
+
+    // The area estimate assumes smooth chroma, which holds in fine near-neutral
+    // texture but not on thin saturated lines, so its error is raised with the
+    // local chroma it measures itself.
+    float chroma = sqr(robustChroma(p));
+    float gate = P.k7.z > 0.0 ? 1.0 + chroma / sqr(P.k7.z) : 1.0;
+    float a = errorWeight(P.k1.z * gate * ef, min(eh, ev), P.k0.z);
+    st(PL_NYQ, p, a);
+
+    float fdd = fdDiff(p);
+    if (P.k7.x > 0.5) {
+        float n = C(p, 0, -1), s = C(p, 0, 1), w = C(p, -1, 0), e = C(p, 1, 0);
+        float lo = min(min(n, s), min(w, e)), hi = max(max(n, s), max(w, e));
+        fdd = clamp(c0 + fdd, lo, hi) - c0;
+    }
+    float g = c0 + mix(dirDiff(p), fdd, a);
+
+    // Thin saturated lines: where the estimate lies outside the range of the
+    // four measured greens and the local color is strongly saturated, green
+    // follows a low-pass ratio model instead (green over local luminance constant).
+    if (P.k8.x > 0.0) {
+        float n = C(p, 0, -1), s = C(p, 0, 1), w = C(p, -1, 0), e = C(p, 1, 0);
+        float lo = min(min(n, s), min(w, e)), hi = max(max(n, s), max(w, e));
+        float over = max(max(lo - g, g - hi), 0.0) / (hi - lo + P.k8.w);
+        float sat = smoothstep(P.k8.y, P.k8.z, sqrt(chroma));
+        float r = P.k8.x * smoothstep(0.0, 1.0, over) * sat;
+        if (r > 0.0) {
+            float l0 = lowpass(p) + 1e-4;
+            float gw = w * l0 / (lowpass(p + ivec2(-1, 0)) + 1e-4);
+            float ge = e * l0 / (lowpass(p + ivec2(1, 0)) + 1e-4);
+            float gn = n * l0 / (lowpass(p + ivec2(0, -1)) + 1e-4);
+            float gs = s * l0 / (lowpass(p + ivec2(0, 1)) + 1e-4);
+            float wh = ld(PL_WR, p);
+            g = mix(g, wh * 0.5 * (gw + ge) + (1.0 - wh) * 0.5 * (gn + gs), r);
+        }
+    }
+    st(PL_G, p, clampGreen(p, g));
+}
+
+#elif AMZ_PASS == 9
+// The missing chroma at R and B sites: B - G at R sites and R - G at B sites,
+// interpolated along the diagonals with one-sided weights from the change of
+// the color difference on that side and the luminance activity of that diagonal.
+float D(ivec2 q) { return ld(PL_CFA, q) - ld(PL_G, q); }
+
+void main() {
+    ivec2 p = pix();
+    if (outside(p)) return;
+    int col = colorAt(p);
+    if (col == COL_G) return;
+
+    float c0 = C(p, 0, 0);
+    float g0 = Gr(p, 0, 0);
+    float own = c0 - g0;
+
+    float aP = abs(Gr(p, 1, -1) - Gr(p, -1, 1)) + abs(2.0 * c0 - C(p, 2, -2) - C(p, -2, 2)) * 0.5;
+    float aQ = abs(Gr(p, 1, 1) - Gr(p, -1, -1)) + abs(2.0 * c0 - C(p, 2, 2) - C(p, -2, -2)) * 0.5;
+
+    const ivec2 dirs[4] = ivec2[4](ivec2(1, 1), ivec2(-1, -1), ivec2(1, -1), ivec2(-1, 1));
+    float eps = P.k2.x;
+    float sumW = 0.0, sumD = 0.0, sumR = 0.0;
+    float l0 = lowpass(p) + 1e-4;
+    for (int i = 0; i < 4; ++i) {
+        ivec2 d = dirs[i];
+        float dn = D(p + d);
+        float side = abs(dn - D(p + 3 * d)) + abs(c0 - C(p, 2 * d.x, 2 * d.y)) * 0.5
+                   + abs(g0 - Gr(p, 2 * d.x, 2 * d.y)) * 0.5;
+        float act = (i < 2) ? aQ : aP;
+        float w = 1.0 / sqr(side + act + eps);
+        sumW += w;
+        sumD += w * dn;
+        sumR += w * C(p, d.x, d.y) * l0 / (lowpass(p + d) + 1e-4);
+    }
+    float other = sumD / sumW;
+    float rw = ratioChromaWeight(p);
+    if (rw > 0.0) other = mix(other, sumR / sumW - g0, rw);
+
+    bool red = col == COL_R;
+    st(PL_DR, p, red ? own : other);
+    st(PL_DB, p, red ? other : own);
+}
+
+#elif AMZ_PASS == 10
+// R - G and B - G at green sites from the four direct neighbors, blended with
+// the refined horizontal / vertical decision and one-sided weights.
+void main() {
+    ivec2 p = pix();
+    if (outside(p)) return;
+    if (!isGreen(p)) return;
+
+    float g0 = Gr(p, 0, 0);
+    float wh = ld(PL_WR, p);
+    float eps = P.k2.x;
+
+    const ivec2 dirs[4] = ivec2[4](ivec2(-1, 0), ivec2(1, 0), ivec2(0, -1), ivec2(0, 1));
+    float sw = 0.0, sr = 0.0, sb = 0.0, qr = 0.0, qb = 0.0;
+    float l0 = lowpass(p) + 1e-4;
+    for (int i = 0; i < 4; ++i) {
+        ivec2 d = dirs[i];
+        float r1 = ld(PL_DR, p + d), b1 = ld(PL_DB, p + d);
+        float r3 = ld(PL_DR, p + 3 * d), b3 = ld(PL_DB, p + 3 * d);
+        float side = abs(g0 - Gr(p, 2 * d.x, 2 * d.y)) + 0.5 * (abs(r1 - r3) + abs(b1 - b3));
+        float w = (i < 2 ? wh : 1.0 - wh) / sqr(side + eps);
+        sw += w;
+        sr += w * r1;
+        sb += w * b1;
+        float gn = Gr(p, d.x, d.y);
+        float k = l0 / (lowpass(p + d) + 1e-4);
+        qr += w * (gn + r1) * k;
+        qb += w * (gn + b1) * k;
+    }
+    float dr = sr / sw, db = sb / sw;
+    float rw = P.k10.z > 0.5 ? 0.0 : ratioChromaWeight(p);
+    if (rw > 0.0) {
+        dr = mix(dr, qr / sw - g0, rw);
+        db = mix(db, qb / sw - g0, rw);
+    }
+    st(PL_DR, p, dr);
+    st(PL_DB, p, db);
+}
+
+#elif AMZ_PASS == 11
+// Zipper elimination and assembly of RGB in the working domain.
+//
+// Zipper artifacts are color differences that alternate from pixel to pixel
+// along an edge. Along a true edge the color difference is constant, so the
+// interpolated color differences are smoothed along the detected edge
+// direction, which never mixes values from across it. Where no direction
+// dominates, a 3x3 median is blended in (Freeman 1988), fully for outliers
+// against the local spread. Measured samples always stay exact.
+#define SORT2(a, b) { float t = min(a, b); b = max(a, b); a = t; }
+
+float median9(float v[9]) {
+    float p0 = v[0], p1 = v[1], p2 = v[2], p3 = v[3], p4 = v[4];
+    float p5 = v[5], p6 = v[6], p7 = v[7], p8 = v[8];
+    SORT2(p1, p2); SORT2(p4, p5); SORT2(p7, p8);
+    SORT2(p0, p1); SORT2(p3, p4); SORT2(p6, p7);
+    SORT2(p1, p2); SORT2(p4, p5); SORT2(p7, p8);
+    SORT2(p0, p3); SORT2(p5, p8); SORT2(p4, p7);
+    SORT2(p3, p6); SORT2(p1, p4); SORT2(p2, p5);
+    SORT2(p4, p7); SORT2(p4, p2); SORT2(p6, p4);
+    SORT2(p4, p2);
+    return p4;
+}
+
+float median5(float a, float b, float c, float d, float e) {
+    SORT2(a, b); SORT2(d, e); SORT2(a, d); SORT2(b, e);
+    SORT2(b, c); SORT2(c, d); SORT2(b, c);
+    return c;
+}
+
+float isoFiltered(int plane, ivec2 p, float c) {
+    float v[9];
+    int k = 0;
+    for (int y = -1; y <= 1; ++y)
+        for (int x = -1; x <= 1; ++x)
+            v[k++] = ld(plane, p, x, y);
+    float med = median9(v);
+    float d[9];
+    for (int i = 0; i < 9; ++i) d[i] = abs(v[i] - med);
+    float mad = median9(d);
+    float outlier = smoothstep(P.k2.z, P.k2.w, abs(c - med) / (mad + 1e-6));
+    return mix(c, med, max(P.k2.y, outlier));
+}
+
+float filtered(int plane, ivec2 p, ivec2 axis, float dirAmount) {
+    float c = ld(plane, p);
+    float iso = isoFiltered(plane, p, c);
+    float m2 = ld(plane, p - 2 * axis), m1 = ld(plane, p - axis), p1 = ld(plane, p + axis), p2 = ld(plane, p + 2 * axis);
+    float along;
+    int mode = int(P.k5.x);
+    if (mode == 0) along = median5(m2, m1, c, p1, p2);
+    else if (mode == 1) along = 0.25 * (m1 + 2.0 * c + p1);
+    else along = (m2 + 4.0 * m1 + 6.0 * c + 4.0 * p1 + p2) / 16.0;
+    return mix(iso, along, dirAmount * P.k4.x);
+}
+
+void main() {
+    ivec2 p = pix();
+    if (outside(p)) return;
+
+    int col = colorAt(p);
+    float c0 = C(p, 0, 0);
+    float g = Gr(p, 0, 0);
+
+    float w = ld(PL_WR, p);
+    ivec2 axis = w >= 0.5 ? ivec2(1, 0) : ivec2(0, 1);
+    float dirAmount = smoothstep(P.k4.z, P.k4.w, abs(2.0 * w - 1.0)) * (1.0 - ld(PL_NYQ, p));
+
+    float dr = filtered(PL_DR, p, axis, dirAmount);
+    float db = filtered(PL_DB, p, axis, dirAmount);
+    float r, b;
+    if (col == COL_R) {
+        g = mix(g, c0 - dr, dirAmount * P.k4.y);
+        r = c0;
+        b = g + db;
+    } else if (col == COL_B) {
+        g = mix(g, c0 - db, dirAmount * P.k4.y);
+        r = g + dr;
+        b = c0;
+    } else {
+        r = g + dr;
+        b = g + db;
+    }
+    // The activity and weight planes are free once green is final.
+    st(PL_GH, p, r);
+    st(PL_GV, p, g);
+    st(PL_W, p, b);
+}
+
+#elif AMZ_PASS == 12
+// Artifact suppression and output.
+//  - Color smoothing: R - G and B - G are low-passed with a binomial kernel.
+//    Color in natural images varies slowly; false color, color fringes and the
+//    color part of zipper dots do not.
+//  - Pixel-frequency notch: a [-1 4 10 4 -1] / 16 filter on green along the
+//    detected edge removes alternation at the pixel period (the brightness part
+//    of zipper dots) and keeps most of the next finest detail.
+// Then conversion back to linear light and output of the core tile.
+layout(set = 0, binding = 2, rgba16f) uniform writeonly image2D outputImage;
+
+#define PL_OR PL_GH
+#define PL_OG PL_GV
+#define PL_OB PL_W
+
+const float B3[3] = float[3](1.0, 2.0, 1.0);
+const float B5[5] = float[5](1.0, 4.0, 6.0, 4.0, 1.0);
+const float N5[5] = float[5](-1.0, 4.0, 10.0, 4.0, -1.0);
+
+void main() {
+    ivec2 p = pix();
+    ivec2 q = p - ivec2(AMZ_HALO);
+    if (any(lessThan(q, ivec2(0))) || any(greaterThanEqual(q, amzExt() - 2 * AMZ_HALO))) return;
+    ivec2 target = amzOrg() + p;
+    if (any(greaterThanEqual(target, amzImage()))) return;
+
+    float r = ld(PL_OR, p), g = ld(PL_OG, p), b = ld(PL_OB, p);
+
+    int radius = int(P.k11.x);
+    if (radius > 0) {
+        float sr = 0.0, sb = 0.0, sw = 0.0;
+        for (int y = -radius; y <= radius; ++y)
+            for (int x = -radius; x <= radius; ++x) {
+                float k = radius == 1 ? B3[x + 1] * B3[y + 1] : B5[x + 2] * B5[y + 2];
+                float gg = ld(PL_OG, p, x, y);
+                sr += k * (ld(PL_OR, p, x, y) - gg);
+                sb += k * (ld(PL_OB, p, x, y) - gg);
+                sw += k;
+            }
+        r = g + mix(r - g, sr / sw, P.k11.y);
+        b = g + mix(b - g, sb / sw, P.k11.y);
+    }
+    if (P.k11.z > 0.0) {
+        float dg;
+        if (P.k11.w > 0.5) {
+            float w = ld(PL_WR, p);
+            ivec2 axis = w >= 0.5 ? ivec2(1, 0) : ivec2(0, 1);
+            float clarity = smoothstep(P.k4.z, P.k4.w, abs(2.0 * w - 1.0));
+            float s = 0.0;
+            for (int i = -2; i <= 2; ++i) s += N5[i + 2] * ld(PL_OG, p + axis * i);
+            dg = (s / 16.0 - g) * P.k11.z * clarity;
+        } else {
+            float s = 0.0;
+            for (int y = -2; y <= 2; ++y)
+                for (int x = -2; x <= 2; ++x) s += N5[x + 2] * N5[y + 2] * ld(PL_OG, p, x, y);
+            dg = (s / 256.0 - g) * P.k11.z;
+        }
+        r += dg;
+        g += dg;
+        b += dg;
+    }
+
+    vec3 rgb = max(vec3(fromDomain(r), fromDomain(g), fromDomain(b)), vec3(0.0)) / amzBalance();
+    if (amzUnbalancedInput()) rgb = min(rgb, vec3(1.0));
+    if (any(isnan(rgb)) || any(isinf(rgb))) rgb = vec3(0.0);
+    imageStore(outputImage, target, vec4(rgb, 1.0));
+}
+#endif

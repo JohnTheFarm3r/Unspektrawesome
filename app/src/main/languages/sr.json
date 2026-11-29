@@ -21,6 +21,7 @@
     "+2",
     "+{more}",
     "+{value1}",
+    ".jpg",
     "0 s",
     "1 s",
     "100",
@@ -203,6 +204,7 @@
     "Portra 800 +2",
     "Portra Endura",
     "Premier",
+    "Preset",
     "Pro",
     "Pro 400H",
     "ProPhoto RGB",
@@ -3550,6 +3552,18 @@
     "The buttons scroll sideways on the camera screen.": "Na ekranu kamere dugmad se pomeraju bočno.",
     "Two neighbouring buttons use the larger of their spacings.": "Dva susedna dugmeta koriste veći od svoja dva razmaka.",
     "Label": "Oznaka",
-    "Text": "Tekst"
+    "Text": "Tekst",
+    "JPEG quality": "JPEG kvalitet",
+    "Most detail, largest files": "Najviše detalja, najveće datoteke",
+    "Smaller files, slight loss of fine detail": "Manje datoteke, blag gubitak sitnih detalja",
+    "Smaller": "Manje",
+    "Larger": "Veće",
+    "Quality": "Kvalitet",
+    "Reset JPEG quality": "Vrati JPEG kvalitet",
+    "Much smaller files, blocky fine detail": "Znatno manje datoteke, sitni detalji u blokovima",
+    "File names": "Nazivi datoteka",
+    "Preset name": "Naziv preseta",
+    "Preset": "Preset",
+    ".jpg": ".jpg"
   }
 }

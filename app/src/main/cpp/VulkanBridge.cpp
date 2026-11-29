@@ -16,15 +16,7 @@
 #include <vector>
 
 #include "preview_bilinear_mhc_compute_spv.h"
-#include "amaze_normalize_buffer_compute_spv.h"
-#include "amaze_stage0_buffer_compute_spv.h"
-#include "amaze_stage1_buffer_compute_spv.h"
-#include "amaze_stage2_buffer_compute_spv.h"
-#include "amaze_stage3_buffer_compute_spv.h"
-#include "amaze_stage4_buffer_compute_spv.h"
-#include "amaze_stage5_buffer_compute_spv.h"
-#include "amaze_stage6_buffer_compute_spv.h"
-#include "amaze_stage7_buffer_compute_spv.h"
+#include "amz_demosaic_load_buffer_compute_spv.h"
 #include "NativeDiagnostics.h"
 
 namespace {
@@ -81,16 +73,7 @@ std::string probeVulkan(JNIEnv* environment, jobject hardwareBufferObject)
 
     diagnostics << "Loader " << versionString(loaderVersion);
     diagnostics << "; shaders preview=" << kPreviewMhcSpirv.size()
-                << " words stagedAmaze="
-                << kAmazeNormalizeBufferSpirv.size() +
-                   kAmazeCandidatesBufferSpirv.size() +
-                   kAmazeDifferencesBufferSpirv.size() +
-                   kAmazeWeightsBufferSpirv.size() +
-                   kAmazeGreenBufferSpirv.size() +
-                   kAmazeRefineBufferSpirv.size() +
-                   kAmazeDiagonalBufferSpirv.size() +
-                   kAmazeChromaBufferSpirv.size() +
-                   kAmazeOutputBufferSpirv.size()
+                << " words amaze=" << kAmzLoadBufferSpirv.size()
                 << " words";
     if (loaderVersion < VK_API_VERSION_1_1) {
         diagnostics << "; unsupported: Vulkan 1.1 is required";

@@ -91,7 +91,7 @@ function(embed_shader_variant source_file shader_stage symbol_name variant_name 
     set(spirv_file "${SHADER_OUTPUT_DIR}/${shader_name}_${variant_name}_${shader_stage}.spv")
     set(header_file "${SHADER_OUTPUT_DIR}/${shader_name}_${variant_name}_${shader_stage}_spv.h")
     set(shader_optimization)
-    if(source_file STREQUAL "bayer_remosaic.comp" OR source_file STREQUAL "recording_native.comp" OR source_file STREQUAL "recording_downsample.comp" OR source_file STREQUAL "preview_bayer_cell.comp" OR source_file STREQUAL "preview_bilinear.comp" OR source_file STREQUAL "preview_native.comp" OR source_file STREQUAL "raw_unpack.comp" OR source_file STREQUAL "raw_area.comp" OR source_file STREQUAL "post_chroma_denoise.comp" OR source_file STREQUAL "focus_peaking.comp" OR source_file STREQUAL "preview_hr.comp")
+    if(source_file STREQUAL "bayer_remosaic.comp" OR source_file STREQUAL "recording_native.comp" OR source_file STREQUAL "recording_downsample.comp" OR source_file STREQUAL "preview_bayer_cell.comp" OR source_file STREQUAL "preview_bilinear.comp" OR source_file STREQUAL "preview_native.comp" OR source_file STREQUAL "raw_unpack.comp" OR source_file STREQUAL "raw_area.comp" OR source_file STREQUAL "post_chroma_denoise.comp" OR source_file STREQUAL "focus_peaking.comp" OR source_file STREQUAL "preview_hr.comp" OR source_file STREQUAL "amaze/amz_demosaic.comp")
         set(shader_optimization -O)
     endif()
     # Resolve the scalar remosaic options before optimizing this fallback.
@@ -105,6 +105,9 @@ function(embed_shader_variant source_file shader_stage symbol_name variant_name 
     set(shader_extra_dependencies)
     if(source_file STREQUAL "recording_downsample.comp")
         list(APPEND shader_extra_dependencies "${SHADER_SOURCE_DIR}/recording_tile.glsl")
+    endif()
+    if(source_file STREQUAL "amaze/amz_demosaic.comp")
+        list(APPEND shader_extra_dependencies "${SHADER_SOURCE_DIR}/amaze/amz_common.glsl")
     endif()
     if(source_file STREQUAL "panorama.comp")
         list(APPEND shader_extra_dependencies "${SHADER_SOURCE_DIR}/panorama_flow.glsl" "${SHADER_SOURCE_DIR}/panorama_seam.glsl" "${SHADER_SOURCE_DIR}/panorama_crop.glsl" "${SHADER_SOURCE_DIR}/panorama_exposure.glsl" "${SHADER_SOURCE_DIR}/panorama_sweep.glsl" "${SHADER_SOURCE_DIR}/panorama_blend.glsl")
@@ -541,42 +544,20 @@ foreach(raw_format RANGE 0 2)
         PREVIEW_RASTER_SHADER_HEADER)
     list(APPEND PREVIEW_FAST_SHADER_HEADERS "${PREVIEW_RASTER_SHADER_HEADER}")
 endforeach()
-embed_shader_variant(amaze/amaze.comp compute kAmazeNormalizeBufferSpirv normalize_buffer
-    "AMAZE_STAGE=-1" AMAZE_NORMALIZE_BUFFER_SHADER_HEADER)
-embed_shader_variant(amaze/amaze.comp compute kAmazeNormalizeImageSpirv normalize_image
-    "AMAZE_STAGE=-1;UNSPEKTRA_RAW_IMAGE_INPUT=1" AMAZE_NORMALIZE_IMAGE_SHADER_HEADER)
-embed_shader_variant(amaze/amaze.comp compute kAmazeCandidatesBufferSpirv stage0_buffer
-    "AMAZE_STAGE=0" AMAZE_CANDIDATES_BUFFER_SHADER_HEADER)
-embed_shader_variant(amaze/amaze.comp compute kAmazeCandidatesImageSpirv stage0_image
-    "AMAZE_STAGE=0;UNSPEKTRA_RAW_IMAGE_INPUT=1" AMAZE_CANDIDATES_IMAGE_SHADER_HEADER)
-embed_shader_variant(amaze/amaze.comp compute kAmazeDifferencesBufferSpirv stage1_buffer
-    "AMAZE_STAGE=1" AMAZE_DIFFERENCES_BUFFER_SHADER_HEADER)
-embed_shader_variant(amaze/amaze.comp compute kAmazeDifferencesImageSpirv stage1_image
-    "AMAZE_STAGE=1;UNSPEKTRA_RAW_IMAGE_INPUT=1" AMAZE_DIFFERENCES_IMAGE_SHADER_HEADER)
-embed_shader_variant(amaze/amaze.comp compute kAmazeWeightsBufferSpirv stage2_buffer
-    "AMAZE_STAGE=2" AMAZE_WEIGHTS_BUFFER_SHADER_HEADER)
-embed_shader_variant(amaze/amaze.comp compute kAmazeWeightsImageSpirv stage2_image
-    "AMAZE_STAGE=2;UNSPEKTRA_RAW_IMAGE_INPUT=1" AMAZE_WEIGHTS_IMAGE_SHADER_HEADER)
-embed_shader_variant(amaze/amaze.comp compute kAmazeGreenBufferSpirv stage3_buffer
-    "AMAZE_STAGE=3" AMAZE_GREEN_BUFFER_SHADER_HEADER)
-embed_shader_variant(amaze/amaze.comp compute kAmazeGreenImageSpirv stage3_image
-    "AMAZE_STAGE=3;UNSPEKTRA_RAW_IMAGE_INPUT=1" AMAZE_GREEN_IMAGE_SHADER_HEADER)
-embed_shader_variant(amaze/amaze.comp compute kAmazeRefineBufferSpirv stage4_buffer
-    "AMAZE_STAGE=4" AMAZE_REFINE_BUFFER_SHADER_HEADER)
-embed_shader_variant(amaze/amaze.comp compute kAmazeRefineImageSpirv stage4_image
-    "AMAZE_STAGE=4;UNSPEKTRA_RAW_IMAGE_INPUT=1" AMAZE_REFINE_IMAGE_SHADER_HEADER)
-embed_shader_variant(amaze/amaze.comp compute kAmazeDiagonalBufferSpirv stage5_buffer
-    "AMAZE_STAGE=5" AMAZE_DIAGONAL_BUFFER_SHADER_HEADER)
-embed_shader_variant(amaze/amaze.comp compute kAmazeDiagonalImageSpirv stage5_image
-    "AMAZE_STAGE=5;UNSPEKTRA_RAW_IMAGE_INPUT=1" AMAZE_DIAGONAL_IMAGE_SHADER_HEADER)
-embed_shader_variant(amaze/amaze.comp compute kAmazeChromaBufferSpirv stage6_buffer
-    "AMAZE_STAGE=6" AMAZE_CHROMA_BUFFER_SHADER_HEADER)
-embed_shader_variant(amaze/amaze.comp compute kAmazeChromaImageSpirv stage6_image
-    "AMAZE_STAGE=6;UNSPEKTRA_RAW_IMAGE_INPUT=1" AMAZE_CHROMA_IMAGE_SHADER_HEADER)
-embed_shader_variant(amaze/amaze.comp compute kAmazeOutputBufferSpirv stage7_buffer
-    "AMAZE_STAGE=7" AMAZE_OUTPUT_BUFFER_SHADER_HEADER)
-embed_shader_variant(amaze/amaze.comp compute kAmazeOutputImageSpirv stage7_image
-    "AMAZE_STAGE=7;UNSPEKTRA_RAW_IMAGE_INPUT=1" AMAZE_OUTPUT_IMAGE_SHADER_HEADER)
+# Photo demosaic: the load pass reads the RAW input, the other passes only the work buffer,
+# either as a storage buffer or through a texel buffer view.
+embed_shader_variant(amaze/amz_demosaic.comp compute kAmzLoadBufferSpirv load_buffer
+    "AMZ_PASS=0" AMZ_LOAD_BUFFER_SHADER_HEADER)
+embed_shader_variant(amaze/amz_demosaic.comp compute kAmzLoadImageSpirv load_image
+    "AMZ_PASS=0;UNSPEKTRA_RAW_IMAGE_INPUT=1" AMZ_LOAD_IMAGE_SHADER_HEADER)
+set(AMZ_SHADER_HEADERS "${AMZ_LOAD_BUFFER_SHADER_HEADER}" "${AMZ_LOAD_IMAGE_SHADER_HEADER}")
+foreach(amz_pass RANGE 1 12)
+    embed_shader_variant(amaze/amz_demosaic.comp compute kAmzPass${amz_pass}Spirv p${amz_pass}
+        "AMZ_PASS=${amz_pass}" amz_plain_header)
+    embed_shader_variant(amaze/amz_demosaic.comp compute kAmzPass${amz_pass}TexelSpirv p${amz_pass}_tx
+        "AMZ_PASS=${amz_pass};AMZ_TEXEL_READS=1" amz_texel_header)
+    list(APPEND AMZ_SHADER_HEADERS "${amz_plain_header}" "${amz_texel_header}")
+endforeach()
 embed_shader(amaze/amaze_hr_opposed_seed.comp compute kAmazeHrSeedBufferSpirv AMAZE_HRSEED_BUFFER_SHADER_HEADER)
 embed_shader_variant(amaze/amaze_hr_opposed_seed.comp compute kAmazeHrSeedImageSpirv raw_image UNSPEKTRA_RAW_IMAGE_INPUT=1 AMAZE_HRSEED_IMAGE_SHADER_HEADER)
 embed_shader(amaze/amaze_hr_opposed_reduce.comp compute kAmazeHrReduceBufferSpirv AMAZE_HRREDUCE_BUFFER_SHADER_HEADER)
@@ -890,24 +871,7 @@ set(PIPELINE_CACHE_SHADER_HEADERS
     "${PREVIEW_SHADING_SHADER_HEADER}"
     "${PREVIEW_SHADING_IMAGE_SHADER_HEADER}"
     ${PREVIEW_FAST_SHADER_HEADERS}
-    "${AMAZE_NORMALIZE_BUFFER_SHADER_HEADER}"
-    "${AMAZE_NORMALIZE_IMAGE_SHADER_HEADER}"
-    "${AMAZE_CANDIDATES_BUFFER_SHADER_HEADER}"
-    "${AMAZE_CANDIDATES_IMAGE_SHADER_HEADER}"
-    "${AMAZE_DIFFERENCES_BUFFER_SHADER_HEADER}"
-    "${AMAZE_DIFFERENCES_IMAGE_SHADER_HEADER}"
-    "${AMAZE_WEIGHTS_BUFFER_SHADER_HEADER}"
-    "${AMAZE_WEIGHTS_IMAGE_SHADER_HEADER}"
-    "${AMAZE_GREEN_BUFFER_SHADER_HEADER}"
-    "${AMAZE_GREEN_IMAGE_SHADER_HEADER}"
-    "${AMAZE_REFINE_BUFFER_SHADER_HEADER}"
-    "${AMAZE_REFINE_IMAGE_SHADER_HEADER}"
-    "${AMAZE_DIAGONAL_BUFFER_SHADER_HEADER}"
-    "${AMAZE_DIAGONAL_IMAGE_SHADER_HEADER}"
-    "${AMAZE_CHROMA_BUFFER_SHADER_HEADER}"
-    "${AMAZE_CHROMA_IMAGE_SHADER_HEADER}"
-    "${AMAZE_OUTPUT_BUFFER_SHADER_HEADER}"
-    "${AMAZE_OUTPUT_IMAGE_SHADER_HEADER}"
+    ${AMZ_SHADER_HEADERS}
     "${AMAZE_HRSEED_BUFFER_SHADER_HEADER}"
     "${AMAZE_HRSEED_IMAGE_SHADER_HEADER}"
     "${AMAZE_HRREDUCE_BUFFER_SHADER_HEADER}"
@@ -1002,24 +966,7 @@ add_library(
     "${PREVIEW_MHC_IMAGE_SHADER_HEADER}"
     "${PREVIEW_SHADING_SHADER_HEADER}"
     "${PREVIEW_SHADING_IMAGE_SHADER_HEADER}"
-    "${AMAZE_NORMALIZE_BUFFER_SHADER_HEADER}"
-    "${AMAZE_NORMALIZE_IMAGE_SHADER_HEADER}"
-    "${AMAZE_CANDIDATES_BUFFER_SHADER_HEADER}"
-    "${AMAZE_CANDIDATES_IMAGE_SHADER_HEADER}"
-    "${AMAZE_DIFFERENCES_BUFFER_SHADER_HEADER}"
-    "${AMAZE_DIFFERENCES_IMAGE_SHADER_HEADER}"
-    "${AMAZE_WEIGHTS_BUFFER_SHADER_HEADER}"
-    "${AMAZE_WEIGHTS_IMAGE_SHADER_HEADER}"
-    "${AMAZE_GREEN_BUFFER_SHADER_HEADER}"
-    "${AMAZE_GREEN_IMAGE_SHADER_HEADER}"
-    "${AMAZE_REFINE_BUFFER_SHADER_HEADER}"
-    "${AMAZE_REFINE_IMAGE_SHADER_HEADER}"
-    "${AMAZE_DIAGONAL_BUFFER_SHADER_HEADER}"
-    "${AMAZE_DIAGONAL_IMAGE_SHADER_HEADER}"
-    "${AMAZE_CHROMA_BUFFER_SHADER_HEADER}"
-    "${AMAZE_CHROMA_IMAGE_SHADER_HEADER}"
-    "${AMAZE_OUTPUT_BUFFER_SHADER_HEADER}"
-    "${AMAZE_OUTPUT_IMAGE_SHADER_HEADER}"
+    ${AMZ_SHADER_HEADERS}
     "${AMAZE_HRSEED_BUFFER_SHADER_HEADER}"
     "${AMAZE_HRSEED_IMAGE_SHADER_HEADER}"
     "${AMAZE_HRREDUCE_BUFFER_SHADER_HEADER}"

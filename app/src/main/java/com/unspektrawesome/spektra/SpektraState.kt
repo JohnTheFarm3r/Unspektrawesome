@@ -27,6 +27,8 @@ data class SpektraState(
 data class SpektraCaptureSnapshot(
     val revisionId: Long,
     val state: SpektraState,
+    /** Name of the custom preset selected at the shutter press, if any. */
+    val profileName: String? = null,
 ) {
     init {
         require(revisionId == state.revisionId) { "Snapshot revision must match state revision" }

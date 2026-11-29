@@ -15,4 +15,14 @@ internal object PhotoFileNames {
             ?: ZoneId.systemDefault().rules.getOffset(instant)
         return "Unspektrawesome_${dateFormat.format(instant.atOffset(offset))}"
     }
+
+    /** Photo name with the preset name after the time, so names still sort by capture time. */
+    fun photoName(capturedAtMillis: Long, utcOffsetSeconds: Int?, preset: String?): String {
+        val clean = preset?.trim()
+            ?.replace(Regex("[\\\\/:*?\"<>|\\p{Cntrl}]"), "")
+            ?.replace(Regex("\\s+"), "-")
+            ?.trim('.', '-', '_')
+        val base = baseName(capturedAtMillis, utcOffsetSeconds)
+        return if (clean.isNullOrEmpty()) base else "${base}_$clean"
+    }
 }

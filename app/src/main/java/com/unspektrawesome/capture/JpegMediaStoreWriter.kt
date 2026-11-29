@@ -16,6 +16,7 @@ import java.util.Locale
 class JpegMediaStoreWriter(
     private val contentResolver: ContentResolver,
     private val exportReceipts: SharedPreferences? = null,
+    private val presetInFileNames: () -> Boolean = { false },
 ) {
     fun findLatestPhoto(): Uri? {
         val collection = MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
@@ -75,7 +76,7 @@ class JpegMediaStoreWriter(
         imageSize: Size2d, writeImage: (Uri) -> Unit): Uri {
         require(jpegQuality in 1..100) { "JPEG quality must be in 1..100" }
         require(captureId == null || exportReceipts != null) { "Queued exports require a recovery store" }
-        val displayName = "${PhotoFileNames.baseName(capturedAtMillis, metadata.utcOffsetSeconds)}.$extension"
+        val displayName = "${PhotoFileNames.photoName(capturedAtMillis, metadata.utcOffsetSeconds, metadata.spektra?.takeIf { it.enabled && presetInFileNames() }?.profile)}.$extension"
         if (captureId != null) findSavedCapture(captureId)?.let { return it }
         val values = ContentValues().apply {
             put(MediaStore.Images.Media.DISPLAY_NAME, captureId?.let { "Unspektrawesome-$it.$extension" } ?: displayName)

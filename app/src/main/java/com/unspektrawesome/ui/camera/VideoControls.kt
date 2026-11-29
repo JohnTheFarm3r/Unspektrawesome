@@ -114,13 +114,14 @@ internal fun VideoMenuControls(state: VideoRecordingState,
                         Column {
                             val oisStatus = when {
                                 !state.oisSupported -> "OIS is unavailable for this lens"
+                                state.oisLocked -> "OIS on"
                                 !state.oisLive -> "Live OIS changes are unavailable"
                                 state.oisReported == null -> "OIS state is unverified"
                                 state.oisReported != (if (state.oisEnabled) 1 else 0) -> "Waiting for OIS confirmation"
                                 state.oisReported == 1 -> "OIS on"
                                 else -> "OIS off"
                             }
-                            VideoToggle(VideoMenuGlyph.OIS, "OIS", state.oisEnabled && state.oisSupported,
+                            VideoToggle(VideoMenuGlyph.OIS, "OIS", state.oisLocked || (state.oisEnabled && state.oisSupported),
                                 !state.liveStabilization && state.oisSupported && state.oisLive, onOis, oisStatus)
                             VideoMenuDivider()
                         }

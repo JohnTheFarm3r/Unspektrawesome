@@ -63,6 +63,8 @@ data class VideoRecordingState(
     val photoOisEnabled: Boolean = true,
     val oisSupported: Boolean = false,
     val oisLive: Boolean = true,
+    /** The phone keeps OIS on for this lens whatever the app requests. */
+    val oisLocked: Boolean = false,
     val oisReported: Int? = null,
     val liveStabilization: Boolean = false,
     val chromaDenoise: Boolean = false,

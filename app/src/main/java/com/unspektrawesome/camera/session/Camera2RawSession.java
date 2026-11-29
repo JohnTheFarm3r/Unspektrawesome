@@ -354,6 +354,8 @@ public final class Camera2RawSession implements AutoCloseable {
     private boolean opticalStabilizationUnconfirmed;
     private long opticalStabilizationUnconfirmedSinceNs;
     private Integer opticalStabilizationFallbackMode;
+    private volatile boolean opticalStabilizationLocked;
+    private int opticalStabilizationUnexpectedFrames;
     private RawStillCaptureCallback stillCaptureCallback;
     private boolean stillFrameDelivered;
     private Runnable stillCaptureTimeout;
@@ -522,6 +524,8 @@ public final class Camera2RawSession implements AutoCloseable {
 
     public boolean opticalStabilizationSupported() { return opticalStabilizationSupported; }
     public boolean opticalStabilizationLive() { return opticalStabilizationLive; }
+    /** Whether this lens keeps OIS on regardless of what the app requests. */
+    public boolean opticalStabilizationLocked() { return opticalStabilizationLocked; }
     public Integer reportedOpticalStabilizationMode() { return reportedOpticalStabilizationMode; }
 
     public synchronized boolean setOpticalStabilization(boolean enabled) {
@@ -2463,11 +2467,19 @@ public final class Camera2RawSession implements AutoCloseable {
         }
         reportedOpticalStabilizationMode = reportedOis;
         confirmUnadvertisedOpticalStabilization(reportedOis);
+        noteUnadvertisedOpticalStabilization(reportedOis);
         if (opticalStabilizationChangedNs != 0L) {
             if (Objects.equals(opticalStabilizationMode, reportedOpticalStabilizationMode))
                 opticalStabilizationChangedNs = 0L;
-            else if (SystemClock.elapsedRealtimeNanos() - opticalStabilizationChangedNs > 2_000_000_000L)
+            else if (SystemClock.elapsedRealtimeNanos() - opticalStabilizationChangedNs > 2_000_000_000L) {
                 opticalStabilizationLive = false;
+                opticalStabilizationChangedNs = 0L;
+                if (OpticalStabilizationSupport.observed(route.characteristicsCameraId)
+                        && Integer.valueOf(CameraMetadata.LENS_OPTICAL_STABILIZATION_MODE_OFF).equals(opticalStabilizationMode)
+                        && Integer.valueOf(CameraMetadata.LENS_OPTICAL_STABILIZATION_MODE_ON).equals(reportedOis)) {
+                    lockOpticalStabilization(reportedOis);
+                }
+            }
         }
         return new RawCaptureMetadata(timestamp, result.getFrameNumber(),
                 captureValue(sensorResult, result, CaptureResult.SENSOR_EXPOSURE_TIME),
@@ -2597,19 +2609,24 @@ public final class Camera2RawSession implements AutoCloseable {
         int[] openOisModes = OpticalStabilizationSupport.modes(opened);
         Integer facing = OpticalStabilizationSupport.facing(selected);
         if (facing == null) facing = OpticalStabilizationSupport.facing(opened);
-        boolean requestUnadvertisedOis = OpticalStabilizationSupport.requestsUnadvertisedOis(Build.MANUFACTURER, facing);
+        boolean observedOis = OpticalStabilizationSupport.observed(route.characteristicsCameraId);
+        boolean requestUnadvertisedOis = OpticalStabilizationSupport.requestsUnadvertisedOis(Build.MANUFACTURER, facing)
+                || observedOis;
         opticalStabilizationMode = OpticalStabilizationSupport.preferredMode(
                 routeOisModes, openOisModes, requestUnadvertisedOis);
         opticalStabilizationSupported = Integer.valueOf(CameraMetadata.LENS_OPTICAL_STABILIZATION_MODE_ON)
                 .equals(opticalStabilizationMode);
-        opticalStabilizationUnconfirmed = opticalStabilizationSupported
+        opticalStabilizationUnconfirmed = opticalStabilizationSupported && !observedOis
                 && !OpticalStabilizationSupport.advertised(routeOisModes, openOisModes);
         opticalStabilizationUnconfirmedSinceNs = 0L;
+        opticalStabilizationUnexpectedFrames = 0;
         opticalStabilizationFallbackMode = OpticalStabilizationSupport.preferredMode(
                 routeOisModes, openOisModes, false);
-        if (opticalStabilizationSupported && !opticalStabilizationEnabled)
+        opticalStabilizationLocked = opticalStabilizationSupported
+                && OpticalStabilizationSupport.locked(route.characteristicsCameraId);
+        if (opticalStabilizationSupported && !opticalStabilizationEnabled && !opticalStabilizationLocked)
             opticalStabilizationMode = CameraMetadata.LENS_OPTICAL_STABILIZATION_MODE_OFF;
-        opticalStabilizationLive = true;
+        opticalStabilizationLive = !opticalStabilizationLocked;
         opticalStabilizationChangedNs = 0L;
         reportedOpticalStabilizationMode = null;
         flashAvailable = characteristicBoolean(opened, CameraCharacteristics.FLASH_INFO_AVAILABLE,
@@ -3513,6 +3530,48 @@ public final class Camera2RawSession implements AutoCloseable {
             InternalLogRecorder.event("CameraStreams", "route=" + route.routeId
                     + " unadvertised_ois=unavailable reported_ois=" + reported);
         }
+    }
+
+    // Some lenses leave OIS out of their advertised modes, yet report it running. Such a lens has
+    // OIS: the app requests it like an advertised one, or shows it as kept on when an off request
+    // is ignored.
+    private void noteUnadvertisedOpticalStabilization(Integer reported) {
+        if (opticalStabilizationSupported) return;
+        if (reported == null || reported != CameraMetadata.LENS_OPTICAL_STABILIZATION_MODE_ON) {
+            opticalStabilizationUnexpectedFrames = 0;
+            return;
+        }
+        if (++opticalStabilizationUnexpectedFrames < 10) return;
+        boolean keptOn = Integer.valueOf(CameraMetadata.LENS_OPTICAL_STABILIZATION_MODE_OFF).equals(opticalStabilizationMode);
+        opticalStabilizationSupported = true;
+        opticalStabilizationUnconfirmed = false;
+        if (keptOn) {
+            lockOpticalStabilization(reported);
+            return;
+        }
+        OpticalStabilizationSupport.markObserved(route.characteristicsCameraId, false);
+        InternalLogRecorder.event("CameraStreams", "route=" + route.routeId
+                + " unadvertised_ois=reported requested_ois=" + opticalStabilizationMode + " reported_ois=" + reported);
+        Integer next = opticalStabilizationEnabled ? CameraMetadata.LENS_OPTICAL_STABILIZATION_MODE_ON
+                : CameraMetadata.LENS_OPTICAL_STABILIZATION_MODE_OFF;
+        if (next.equals(opticalStabilizationMode)) return;
+        opticalStabilizationMode = next;
+        opticalStabilizationChangedNs = SystemClock.elapsedRealtimeNanos();
+        Handler handler = cameraHandler;
+        if (handler != null) handler.post(() -> applyControlUpdate(false));
+    }
+
+    private void lockOpticalStabilization(Integer reported) {
+        OpticalStabilizationSupport.markObserved(route.characteristicsCameraId, true);
+        InternalLogRecorder.event("CameraStreams", "route=" + route.routeId
+                + " unadvertised_ois=kept_on requested_ois=" + opticalStabilizationMode + " reported_ois=" + reported);
+        opticalStabilizationLocked = true;
+        opticalStabilizationLive = false;
+        opticalStabilizationChangedNs = 0L;
+        // Request what the lens does anyway, so later requests match its results.
+        opticalStabilizationMode = CameraMetadata.LENS_OPTICAL_STABILIZATION_MODE_ON;
+        Handler handler = cameraHandler;
+        if (handler != null) handler.post(() -> applyControlUpdate(false));
     }
 
     static boolean shouldRequestLensShadingMap(int[] routeModes, int[] openCameraModes) {

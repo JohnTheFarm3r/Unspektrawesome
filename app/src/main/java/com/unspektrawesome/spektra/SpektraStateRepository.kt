@@ -98,7 +98,9 @@ class SpektraStateRepository(
 
     fun captureSnapshot(): SpektraCaptureSnapshot = synchronized(lock) {
         val current = mutableState.value
-        SpektraCaptureSnapshot(current.revisionId, current)
+        val selected = mutableSelectedProfileId.value
+        SpektraCaptureSnapshot(current.revisionId, current,
+            selected?.let { id -> customProfiles.profiles.value.firstOrNull { it.id == id }?.name })
     }
 
     private fun commit(

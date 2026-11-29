@@ -298,10 +298,10 @@ internal fun RawStreamDataStage(outputs: List<RawOutput>, stream: RawStreamSelec
 
 /** What the photo and video profiles steady. The other capture mode is dimmed. */
 @Composable
-internal fun CaptureStabilizationStage(profile: LensProfile, oisSupported: Boolean) {
+internal fun CaptureStabilizationStage(profile: LensProfile, oisSupported: Boolean, oisLocked: Boolean = false) {
     val photo = profile.mode == LensProfileMode.PHOTO
     val video = profile.videoStabilization
-    val photoOis = photo && profile.photoOisEnabled && oisSupported
+    val photoOis = photo && (oisLocked || (profile.photoOisEnabled && oisSupported))
     LensStage(184.dp, "What this profile steadies. Photo profiles use optical stabilization, video profiles can also use gyro stabilization.") {
         DiagramDrawing { line(167.dp, 20.dp, 167.dp, 174.dp, Diagram.Border, stroke = 1.dp, dashed = true) }
         Box(Modifier.matchParentSize().alpha(if (photo) 1f else .35f)) {
@@ -318,7 +318,7 @@ internal fun CaptureStabilizationStage(profile: LensProfile, oisSupported: Boole
             }
             StageCaption("Photo profile", Modifier.at(12.dp, 20.dp), maxWidth = 126.dp)
             Column(Modifier.at(22.dp, 124.dp).width(140.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                if (photo) DiagramLabel("Photo OIS", when { !oisSupported -> "Unavailable"; profile.photoOisEnabled -> "On"; else -> "Off" },
+                if (photo) DiagramLabel("Photo OIS", when { oisLocked -> "On"; !oisSupported -> "Unavailable"; profile.photoOisEnabled -> "On"; else -> "Off" },
                     active = photoOis, maxWidth = 140.dp)
                 else DiagramLabel("Photo OIS", null, maxWidth = 140.dp)
                 DiagramText("Optical, in the camera module", size = 9f, maxWidth = 140.dp)
@@ -347,7 +347,7 @@ internal fun CaptureStabilizationStage(profile: LensProfile, oisSupported: Boole
                     "crop" to crop.format(2), "smoothing" to video.settings.smoothingSeconds.format(2),
                     "strength" to kotlin.math.round(video.settings.strength * 100).toInt()))
             } else DiagramLabel(if (video.captureGyro) "Capture gyro data" else "OIS",
-                if (video.captureGyro || (video.ois && oisSupported)) "On" else "Off", Modifier.at(182.dp, 134.dp), maxWidth = 150.dp)
+                if (video.captureGyro || oisLocked || (video.ois && oisSupported)) "On" else "Off", Modifier.at(182.dp, 134.dp), maxWidth = 150.dp)
         }
     }
 }

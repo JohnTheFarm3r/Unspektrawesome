@@ -20,6 +20,7 @@
     "+2",
     "+{more}",
     "+{value1}",
+    ".jpg",
     "100",
     "100F",
     "160",
@@ -3520,6 +3521,18 @@
     "The buttons scroll sideways on the camera screen.": "На екрані камери кнопки прокручуються вбік.",
     "Two neighbouring buttons use the larger of their spacings.": "Дві сусідні кнопки використовують більший зі своїх інтервалів.",
     "Label": "Підпис",
-    "Text": "Текст"
+    "Text": "Текст",
+    "JPEG quality": "Якість JPEG",
+    "Most detail, largest files": "Максимум деталей, найбільші файли",
+    "Smaller files, slight loss of fine detail": "Менші файли, невелика втрата дрібних деталей",
+    "Smaller": "Менше",
+    "Larger": "Більше",
+    "Quality": "Якість",
+    "Reset JPEG quality": "Скинути якість JPEG",
+    "Much smaller files, blocky fine detail": "Файли значно менші, дрібні деталі розпадаються на блоки",
+    "File names": "Імена файлів",
+    "Preset name": "Назва пресета",
+    "Preset": "Пресет",
+    ".jpg": ".jpg"
   }
 }

@@ -21,6 +21,7 @@
     "+2",
     "+{more}",
     "+{value1}",
+    ".jpg",
     "0 s",
     "1 item",
     "1 s",
@@ -3549,6 +3550,18 @@
     "The buttons scroll sideways on the camera screen.": "Os botões deslocam-se para o lado no ecrã da câmara.",
     "Two neighbouring buttons use the larger of their spacings.": "Dois botões vizinhos usam o maior dos seus espaçamentos.",
     "Label": "Rótulo",
-    "Text": "Texto"
+    "Text": "Texto",
+    "JPEG quality": "Qualidade JPEG",
+    "Most detail, largest files": "Máximo detalhe, ficheiros maiores",
+    "Smaller files, slight loss of fine detail": "Ficheiros mais pequenos, ligeira perda de detalhe fino",
+    "Smaller": "Mais pequeno",
+    "Larger": "Maior",
+    "Quality": "Qualidade",
+    "Reset JPEG quality": "Repor qualidade JPEG",
+    "Much smaller files, blocky fine detail": "Ficheiros muito mais pequenos, detalhe fino em blocos",
+    "File names": "Nomes de ficheiro",
+    "Preset name": "Nome da predefinição",
+    "Preset": "Predefinição",
+    ".jpg": ".jpg"
   }
 }

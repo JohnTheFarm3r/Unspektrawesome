@@ -21,6 +21,7 @@
     "+2",
     "+{more}",
     "+{value1}",
+    ".jpg",
     "0 s",
     "1 s",
     "100",
@@ -205,6 +206,7 @@
     "Portra 800 +2",
     "Portra Endura",
     "Premier",
+    "Preset",
     "Pro",
     "Pro 400H",
     "ProPhoto RGB",
@@ -3547,6 +3549,18 @@
     "The buttons scroll sideways on the camera screen.": "A gombok oldalra görgethetők a kamera képernyőjén.",
     "Two neighbouring buttons use the larger of their spacings.": "Két szomszédos gomb a nagyobbik térközét használja.",
     "Label": "Felirat",
-    "Text": "Szöveg"
+    "Text": "Szöveg",
+    "JPEG quality": "JPEG-minőség",
+    "Most detail, largest files": "A legtöbb részlet, legnagyobb fájlok",
+    "Smaller files, slight loss of fine detail": "Kisebb fájlok, a finom részletek enyhe vesztesége",
+    "Smaller": "Kisebb",
+    "Larger": "Nagyobb",
+    "Quality": "Minőség",
+    "Reset JPEG quality": "JPEG-minőség visszaállítása",
+    "Much smaller files, blocky fine detail": "Sokkal kisebb fájlok, kockás finom részletek",
+    "File names": "Fájlnevek",
+    "Preset name": "Preset neve",
+    "Preset": "Preset",
+    ".jpg": ".jpg"
   }
 }

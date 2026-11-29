@@ -74,6 +74,8 @@ enum class UiOrientation(val label: String, val detail: String) {
 }
 
 const val DEFAULT_CONTROL_OPACITY = .8f
+const val JPEG_QUALITY_MIN = 50
+const val JPEG_QUALITY_MAX = 100
 
 private fun normalizeControlOpacity(value: Float): Float =
     if (value == .806f || !value.isFinite()) DEFAULT_CONTROL_OPACITY else value.coerceIn(0f, 1f)
@@ -110,6 +112,8 @@ data class CameraPreferences(
     /** What holding the shutter in video mode locks for the recording it starts. */
     val recordingLock: com.unspektrawesome.video.RecordingLock = com.unspektrawesome.video.RecordingLock(),
     val burstPreShutterSeconds: Int = 1,
+    val jpegQuality: Int = JPEG_QUALITY_MAX,
+    val presetInFileNames: Boolean = false,
     val histogramEnabled: Boolean = false,
     val histogramSize: HistogramSize = HistogramSize.SMALL,
     val exposureZebraEnabled: Boolean = false,
@@ -214,6 +218,12 @@ data class RawStreamSelection(
 class CameraPreferencesStore(context: Context) {
     private val preferences = context.getSharedPreferences(FILE_NAME, Context.MODE_PRIVATE)
 
+    /** Quality used when saving processed photos as JPEG. */
+    fun jpegQuality(): Int = preferences.getInt(KEY_JPEG_QUALITY, JPEG_QUALITY_MAX).coerceIn(JPEG_QUALITY_MIN, JPEG_QUALITY_MAX)
+
+    /** Whether saved photo and RAW file names end with the custom preset name. */
+    fun presetInFileNames(): Boolean = preferences.getBoolean(KEY_PRESET_IN_FILE_NAMES, false)
+
     fun load(): CameraPreferences {
         if (preferences.all.isEmpty()) return CameraPreferences()
         val previewQuality = runCatching {
@@ -286,6 +296,8 @@ class CameraPreferencesStore(context: Context) {
                 focus = preferences.getBoolean("recording_lock_focus", true),
                 whiteBalance = preferences.getBoolean("recording_lock_white_balance", true)),
             burstPreShutterSeconds = preferences.getInt("burst_pre_shutter_seconds", 1).coerceIn(1, 5),
+            jpegQuality = jpegQuality(),
+            presetInFileNames = presetInFileNames(),
             histogramEnabled = preferences.getBoolean("histogram_enabled", false),
             exposureZebraEnabled = preferences.getBoolean("exposure_zebra_enabled", false),
             previewHighlightRecovery = preferences.getBoolean("preview_highlight_recovery", false),
@@ -388,6 +400,8 @@ class CameraPreferencesStore(context: Context) {
             .putBoolean("recording_lock_focus", value.recordingLock.focus)
             .putBoolean("recording_lock_white_balance", value.recordingLock.whiteBalance)
             .putInt("burst_pre_shutter_seconds", value.burstPreShutterSeconds.coerceIn(1, 5))
+            .putInt(KEY_JPEG_QUALITY, value.jpegQuality.coerceIn(JPEG_QUALITY_MIN, JPEG_QUALITY_MAX))
+            .putBoolean(KEY_PRESET_IN_FILE_NAMES, value.presetInFileNames)
             .putBoolean("histogram_enabled", value.histogramEnabled)
             .putBoolean("exposure_zebra_enabled", value.exposureZebraEnabled)
             .putBoolean("preview_highlight_recovery", value.previewHighlightRecovery)
@@ -504,6 +518,8 @@ class CameraPreferencesStore(context: Context) {
 
     private companion object {
         const val FILE_NAME = "camera_preferences"
+        const val KEY_JPEG_QUALITY = "jpeg_quality"
+        const val KEY_PRESET_IN_FILE_NAMES = "preset_in_file_names"
         const val KEY_MEDIAN_AE_DEFAULT_APPLIED = "median_ae_default_applied"
         const val KEY_PREVIEW_QUALITY = "raw_preview_quality"
         const val KEY_VIEWFINDER_SOURCE = "viewfinder_source"

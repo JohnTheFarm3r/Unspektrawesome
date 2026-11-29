@@ -20,6 +20,7 @@
     "+2",
     "+{more}",
     "+{value1}",
+    ".jpg",
     "100",
     "100F",
     "160",
@@ -3523,6 +3524,18 @@
     "The buttons scroll sideways on the camera screen.": "カメラ画面ではボタンを横にスクロールできます。",
     "Two neighbouring buttons use the larger of their spacings.": "隣り合う2つのボタンは、大きい方の間隔を使います。",
     "Label": "ラベル",
-    "Text": "文字"
+    "Text": "文字",
+    "JPEG quality": "JPEG 画質",
+    "Most detail, largest files": "最も高精細、ファイルサイズ最大",
+    "Smaller files, slight loss of fine detail": "ファイルが小さく、細部がわずかに失われます",
+    "Smaller": "小さい",
+    "Larger": "大きい",
+    "Quality": "画質",
+    "Reset JPEG quality": "JPEG 画質をリセット",
+    "Much smaller files, blocky fine detail": "ファイルがかなり小さく、細部がブロック状になります",
+    "File names": "ファイル名",
+    "Preset name": "プリセット名",
+    "Preset": "プリセット",
+    ".jpg": ".jpg"
   }
 }

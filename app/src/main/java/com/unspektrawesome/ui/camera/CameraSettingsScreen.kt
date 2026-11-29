@@ -45,6 +45,8 @@ import com.unspektrawesome.preview.RawImportStreamKey
 import com.unspektrawesome.settings.CameraPreferences
 import com.unspektrawesome.settings.withAeEngine
 import com.unspektrawesome.settings.DEFAULT_CONTROL_OPACITY
+import com.unspektrawesome.settings.JPEG_QUALITY_MAX
+import com.unspektrawesome.settings.JPEG_QUALITY_MIN
 import com.unspektrawesome.settings.FocusAssist
 import com.unspektrawesome.settings.FocusPeakingStrength
 import com.unspektrawesome.settings.SensorProfileCatalog
@@ -317,6 +319,16 @@ private fun GeneralCameraSettings(
         CameraLocationSetting(preferences.saveLocation, locationStatus, onLocationEnabledChanged)
         SetupThumbnailStage(preferences.processPhotosLater)
         DiagramHint("Existing waiting photos stay in Gallery with their saved settings.")
+
+        SetupSection("JPEG quality")
+        SetupJpegQualityStage(preferences.jpegQuality)
+        JpegQualitySetting(preferences.jpegQuality) { onChange(preferences.copy(jpegQuality = it)) }
+
+        SetupSection("File names")
+        SetupFileNameStage(preferences.presetInFileNames)
+        DiagramSwitchRow("Preset name", preferences.presetInFileNames, number = 1, divider = false) {
+            onChange(preferences.copy(presetInFileNames = it))
+        }
 
         BurstHistorySetting(preferences.burstPreShutterSeconds, burstState.memoryBytes) { onChange(preferences.copy(burstPreShutterSeconds = it)) }
 
@@ -634,6 +646,32 @@ internal fun RecordingBufferSetting(value: Int, onChange: (Int) -> Unit) {
         Row(Modifier.fillMaxWidth().padding(start = 28.dp), horizontalArrangement = Arrangement.SpaceBetween) {
             Text("{value1} MB", arguments = mapOf("value1" to 512), color = Diagram.Hint, fontSize = 10.5.sp, lineHeight = 14.sp)
             Text("{value1} GB", arguments = mapOf("value1" to 4), color = Diagram.Hint, fontSize = 10.5.sp, lineHeight = 14.sp)
+        }
+    }
+}
+
+@Composable
+private fun JpegQualitySetting(value: Int, onChange: (Int) -> Unit) {
+    val bounded = value.coerceIn(JPEG_QUALITY_MIN, JPEG_QUALITY_MAX)
+    Column(settingsSearchTarget("JPEG quality").fillMaxWidth().diagramHairline().padding(horizontal = 4.dp, vertical = 6.dp)) {
+        Row(Modifier.fillMaxWidth().heightIn(min = 44.dp), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            DiagramNumber(1)
+            Text("Quality", color = CameraColors.Text, fontSize = 13.sp, lineHeight = 18.sp, modifier = Modifier.weight(1f))
+            if (bounded != JPEG_QUALITY_MAX) DiagramButton("Default", Modifier.languageSemantics { language ->
+                contentDescription = language.text("Reset JPEG quality")
+            }, symbol = SettingsSymbol.Reset) { onChange(JPEG_QUALITY_MAX) }
+            DiagramValue("{value1}%", arguments = mapOf("value1" to bounded))
+        }
+        CameraCompactSlider(bounded.toFloat(), { onChange(it.roundToInt()) }, enabled = true,
+            valueRange = JPEG_QUALITY_MIN.toFloat()..JPEG_QUALITY_MAX.toFloat(), valueStep = 5f, thumbSize = 14.dp,
+            requireThumb = false, minimumHeight = 40.dp,
+            modifier = Modifier.fillMaxWidth().padding(start = 28.dp).testTag("JPEG quality slider").languageSemantics { language ->
+                contentDescription = language.text("JPEG quality")
+            })
+        Row(Modifier.fillMaxWidth().padding(start = 28.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text("{value1}%", arguments = mapOf("value1" to JPEG_QUALITY_MIN), color = Diagram.Hint, fontSize = 10.5.sp, lineHeight = 14.sp)
+            Text("{value1}%", arguments = mapOf("value1" to JPEG_QUALITY_MAX), color = Diagram.Hint, fontSize = 10.5.sp, lineHeight = 14.sp)
         }
     }
 }

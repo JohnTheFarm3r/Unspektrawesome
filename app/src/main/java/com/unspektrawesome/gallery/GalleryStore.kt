@@ -268,9 +268,15 @@ internal class GalleryStore private constructor(context: Context) {
                 output.channel.size()
             }
         }
-        publishRaw(uri, "${com.unspektrawesome.capture.PhotoFileNames.baseName(capture.capturedAtMillis, capture.metadata.utcOffsetSeconds)}.dng")
+        publishRaw(uri, "${rawName(capture)}.dng")
         return size
     }
+
+    private fun rawName(capture: PersistedCapture) =
+        com.unspektrawesome.capture.PhotoFileNames.photoName(capture.capturedAtMillis, capture.metadata.utcOffsetSeconds,
+            capture.metadata.spektra?.takeIf {
+                it.enabled && com.unspektrawesome.settings.CameraPreferencesStore(applicationContext).presetInFileNames()
+            }?.profile)
 
     fun publishRaw(uri: Uri, displayName: String? = null) {
         check(resolver.update(uri, ContentValues().apply {
@@ -376,7 +382,8 @@ internal class GalleryStore private constructor(context: Context) {
         val shot = shots.value.firstOrNull { it.id == id } ?: error("Capture is unavailable")
         check(!shot.panorama) { "Panorama RAWs are kept for later export." }
         val capture = recipe(id)
-        val displayName = "${com.unspektrawesome.capture.PhotoFileNames.baseName(capture.capturedAtMillis, capture.metadata.utcOffsetSeconds)}.dng"
+        val displayNames = setOf("Unspektrawesome-$id.dng", "${rawName(capture)}.dng",
+            "${com.unspektrawesome.capture.PhotoFileNames.baseName(capture.capturedAtMillis, capture.metadata.utcOffsetSeconds)}.dng")
         check(shot.state == ExportState.EXPORTED && shot.jpegUri == jpegUri && shot.hasRaw && shot.rawUri != jpegUri) {
             "Capture is not ready for RAW cleanup"
         }
@@ -391,7 +398,7 @@ internal class GalleryStore private constructor(context: Context) {
             }
             it.getString(0) == applicationContext.packageName &&
                 it.getString(1) == "DCIM/Unspektrawesome/RAW/" && it.getString(2) == "image/x-adobe-dng" &&
-                it.getString(3) in setOf("Unspektrawesome-$id.dng", displayName) && it.getInt(4) == 0 && it.getInt(5) == 0
+                it.getString(3) in displayNames && it.getInt(4) == 0 && it.getInt(5) == 0
         } == true
         check(owned) { "Original RAW ownership could not be verified" }
         setRawRetention(id, RawRetention.DELETING, "Verifying RAW cleanup")

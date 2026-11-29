@@ -17,6 +17,7 @@
     "+2",
     "+{more}",
     "+{value1}",
+    ".jpg",
     "100",
     "100F",
     "160",
@@ -3508,6 +3509,18 @@
     "The buttons scroll sideways on the camera screen.": "На экране камеры кнопки прокручиваются вбок.",
     "Two neighbouring buttons use the larger of their spacings.": "Две соседние кнопки используют больший из своих интервалов.",
     "Label": "Подпись",
-    "Text": "Текст"
+    "Text": "Текст",
+    "JPEG quality": "Качество JPEG",
+    "Most detail, largest files": "Максимум деталей, самые большие файлы",
+    "Smaller files, slight loss of fine detail": "Файлы меньше, небольшая потеря мелких деталей",
+    "Smaller": "Меньше",
+    "Larger": "Больше",
+    "Quality": "Качество",
+    "Reset JPEG quality": "Сбросить качество JPEG",
+    "Much smaller files, blocky fine detail": "Файлы намного меньше, мелкие детали распадаются на блоки",
+    "File names": "Имена файлов",
+    "Preset name": "Название пресета",
+    "Preset": "Пресет",
+    ".jpg": ".jpg"
   }
 }

@@ -19,6 +19,7 @@
     "+2",
     "+{more}",
     "+{value1}",
+    ".jpg",
     "100",
     "100F",
     "160",
@@ -3512,6 +3513,18 @@
     "The buttons scroll sideways on the camera screen.": "在相机界面上，按钮可以左右滚动。",
     "Two neighbouring buttons use the larger of their spacings.": "相邻两个按钮使用两者中较大的间距。",
     "Label": "标签",
-    "Text": "文字"
+    "Text": "文字",
+    "JPEG quality": "JPEG 质量",
+    "Most detail, largest files": "细节最多，文件最大",
+    "Smaller files, slight loss of fine detail": "文件更小，细微细节略有损失",
+    "Smaller": "更小",
+    "Larger": "更大",
+    "Quality": "质量",
+    "Reset JPEG quality": "重置 JPEG 质量",
+    "Much smaller files, blocky fine detail": "文件小得多，细微细节出现色块",
+    "File names": "文件名",
+    "Preset name": "预设名称",
+    "Preset": "预设",
+    ".jpg": ".jpg"
   }
 }

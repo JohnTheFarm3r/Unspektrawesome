@@ -58,7 +58,9 @@ internal class BurstRendering(context: Context) : AutoCloseable {
     fun export(reader: BurstContainer.Reader, frame: Int): Uri {
         val capture = reader.capture(frame)
         val bitmap = render(capture, reader.pixels(frame, false), false)
-        try { return JpegMediaStoreWriter(applicationContext.contentResolver).write(bitmap, capture.metadata,
+        try { return JpegMediaStoreWriter(applicationContext.contentResolver,
+            presetInFileNames = { com.unspektrawesome.settings.CameraPreferencesStore(applicationContext).presetInFileNames() }).write(bitmap, capture.metadata,
+            com.unspektrawesome.settings.CameraPreferencesStore(applicationContext).jpegQuality(),
             capturedAtMillis = capture.capturedAtMillis) } finally { bitmap.recycle() }
     }
 

@@ -332,9 +332,10 @@ private fun LensProfileEditor(
             val selected = manager.getCameraCharacteristics(camera.route.characteristicsCameraId)
             val opened = if (camera.route.openCameraId == camera.route.characteristicsCameraId) selected
                 else manager.getCameraCharacteristics(camera.route.openCameraId)
-            OpticalStabilizationSupport.available(selected, opened, Build.MANUFACTURER)
+            OpticalStabilizationSupport.available(selected, opened, Build.MANUFACTURER, camera.route.characteristicsCameraId)
         }.getOrDefault(false)
     }
+    val oisLocked = remember(camera) { OpticalStabilizationSupport.locked(camera.route.characteristicsCameraId) }
     val outputs = (camera.rawOutputs + listOfNotNull(LensProfiles.resolveRawOutput(stream, camera, profile.rawSession))).distinct()
     val sortedOutputs = outputs.sortedWith(compareByDescending<RawOutput> { it.size.area() }.thenBy { it.format.name })
     val selected = outputs.firstOrNull(stream::matches)
@@ -429,10 +430,10 @@ private fun LensProfileEditor(
         if (!supported(route, stream, profile.vendorOverrides)) DiagramHint(
             "This RAW configuration cannot be saved. Choose a compatible camera and RAW stream.", warning = true)
         LensSectionHeading(2, "Capture", tag = if (profile.mode == LensProfileMode.PHOTO) "Photo profile" else "Video profile")
-        CaptureStabilizationStage(profile, photoOisSupported)
-        if (profile.mode == LensProfileMode.PHOTO) PhotoOisControl(profile.photoOisEnabled, photoOisSupported) { enabled ->
+        CaptureStabilizationStage(profile, photoOisSupported, oisLocked)
+        if (profile.mode == LensProfileMode.PHOTO) PhotoOisControl(profile.photoOisEnabled, photoOisSupported, oisLocked) { enabled ->
             update { it.copy(photoOisEnabled = enabled) }
-        } else VideoStabilizationControls(profile.videoStabilization, photoOisSupported) { stabilization ->
+        } else VideoStabilizationControls(profile.videoStabilization, photoOisSupported, oisLocked) { stabilization ->
             update { it.copy(videoStabilization = stabilization) }
         }
         LensCaptureControls(camera, profile, rail, onCheckLensFrameRates, isActive = isActive) { updated -> update { updated } }
@@ -493,22 +494,26 @@ private fun LensProfileEditor(
 }
 
 @Composable
-internal fun PhotoOisControl(enabled: Boolean, supported: Boolean, onChange: (Boolean) -> Unit) {
-    DiagramSwitchRow("Photo OIS", enabled && supported, detail = "OIS is unavailable for this lens".takeUnless { supported },
-        enabled = supported, onChange = onChange)
+internal fun PhotoOisControl(enabled: Boolean, supported: Boolean, locked: Boolean = false, onChange: (Boolean) -> Unit) {
+    DiagramSwitchRow("Photo OIS", locked || (enabled && supported), detail = oisDetail(supported, locked),
+        enabled = supported && !locked, onChange = onChange)
 }
+
+private fun oisDetail(supported: Boolean, locked: Boolean) =
+    "OIS is unavailable for this lens".takeUnless { supported || locked }
 
 /**
  * Stabilization a video profile starts with. It follows the video menu: gyro capture turns OIS off, and live
  * stabilization replaces both with its own settings.
  */
 @Composable
-internal fun VideoStabilizationControls(value: VideoStabilization, oisSupported: Boolean, onChange: (VideoStabilization) -> Unit) {
+internal fun VideoStabilizationControls(value: VideoStabilization, oisSupported: Boolean, oisLocked: Boolean = false,
+    onChange: (VideoStabilization) -> Unit) {
     Column(Modifier.fillMaxWidth().testTag("Video profile stabilization")) {
         DiagramHint("This profile starts with these settings. Changes in the video menu last until you switch profiles or close the app.")
         if (!value.liveStabilization) {
-            if (!value.captureGyro) DiagramSwitchRow("OIS", value.ois && oisSupported,
-                detail = "OIS is unavailable for this lens".takeUnless { oisSupported }, enabled = oisSupported) {
+            if (!value.captureGyro) DiagramSwitchRow("OIS", oisLocked || (value.ois && oisSupported),
+                detail = oisDetail(oisSupported, oisLocked), enabled = oisSupported && !oisLocked) {
                 onChange(value.copy(ois = it))
             }
             DiagramSwitchRow("Capture gyro data", value.captureGyro, detail = "Save gyro data with video") {

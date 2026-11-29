@@ -286,7 +286,7 @@ class RawVulkanPreviewController(
     private val jpegWriter = JpegMediaStoreWriter(
         context.applicationContext.contentResolver,
         context.getSharedPreferences("capture-export-receipts", Context.MODE_PRIVATE),
-    )
+    ) { com.unspektrawesome.settings.CameraPreferencesStore(context.applicationContext).presetInFileNames() }
     private val applicationContext = context.applicationContext
     private val deferredWriter = com.unspektrawesome.gallery.DeferredCaptureWriter(applicationContext)
     private val processingNotifier = com.unspektrawesome.gallery.ImmediateProcessingNotifier(applicationContext)
@@ -1660,6 +1660,13 @@ class RawVulkanPreviewController(
         val merge = request.merge
         if (!merge.mergeEnabled || merge.mergeFrames < MultiFrameSelection.MIN_FRAMES) return false
         if (request.exposureTimeNs >= 1_000_000_000L || configuredPreferences.flashMode.usesCaptureFlash()) return false
+        // While earlier photos are still merging, the stored frames can fall behind. The photo then waits for
+        // fresh frames instead of falling back to a single frame without merge.
+        if (!mergeRing.hasFreshFrame(STALE_MERGE_FRAME_MS)) {
+            val waitStarted = SystemClock.elapsedRealtime()
+            val fresh = mergeRing.awaitFreshFrames(waitStarted, merge.mergeFrames, MERGE_FRESH_WAIT_MS)
+            InternalLogRecorder.event("MultiFrame", "waited_for_fresh frames=$fresh wait_ms=${SystemClock.elapsedRealtime() - waitStarted}")
+        }
         mergeRing.awaitPendingCopies(MERGE_COPY_WAIT_MS)
         val frames = mergeRing.snapshot(merge.mergeFrames)
         val expectedOutput = request.owner.key.rawLayoutOverride.output(request.captureOutput)
@@ -2525,7 +2532,7 @@ class RawVulkanPreviewController(
                 aperture = metadata.aperture,
                 equivalentFocalLengthMm = request.equivalentFocalLengthMm,
                 identity = CaptureIdentity.current,
-                spektra = SpektraShotMetadata.from(request.snapshot.params),
+                spektra = SpektraShotMetadata.from(request.snapshot.params, request.snapshot.profileName),
                 utcOffsetSeconds = java.util.TimeZone.getDefault().getOffset(request.capturedAtMillis) / 1000,
                 location = request.location,
                 colorCalibration = request.color.description,
@@ -2577,7 +2584,8 @@ class RawVulkanPreviewController(
                 ImageDiagnostics.output(file.nameWithoutExtension, bitmap)
                 InternalLogRecorder.event("ImmediateExport", "saving_jpeg id=${file.nameWithoutExtension} diagnostic=${currentRenderer.diagnostics()}")
                 processingNotifier.stage("Saving JPEG")
-                jpegWriter.write(bitmap, shot.metadata, capturedAtMillis = shot.capturedAtMillis,
+                jpegWriter.write(bitmap, shot.metadata, com.unspektrawesome.settings.CameraPreferencesStore(applicationContext).jpegQuality(),
+                    capturedAtMillis = shot.capturedAtMillis,
                     captureId = file.nameWithoutExtension)
             } finally { bitmap.recycle() }
             finish(uri)
@@ -2846,8 +2854,11 @@ class RawVulkanPreviewController(
                             val reported = metadata.stabilization?.oisMode
                             val supported = session.opticalStabilizationSupported()
                             val live = session.opticalStabilizationLive()
-                            if (state.oisReported != reported || state.oisSupported != supported || state.oisLive != live)
-                                mutableVideoState.value = state.copy(oisReported = reported, oisSupported = supported, oisLive = live)
+                            val locked = session.opticalStabilizationLocked()
+                            if (state.oisReported != reported || state.oisSupported != supported || state.oisLive != live ||
+                                state.oisLocked != locked)
+                                mutableVideoState.value = state.copy(oisReported = reported, oisSupported = supported, oisLive = live,
+                                    oisLocked = locked)
                         }
                         owner.samples.remove(metadata.sensorTimestampNs)
                     } ?: run {
@@ -2906,8 +2917,11 @@ class RawVulkanPreviewController(
                             val reported = metadata.stabilization?.oisMode
                             val supported = session.opticalStabilizationSupported()
                             val live = session.opticalStabilizationLive()
-                            if (state.oisReported != reported || state.oisSupported != supported || state.oisLive != live)
-                                mutableVideoState.value = state.copy(oisReported = reported, oisSupported = supported, oisLive = live)
+                            val locked = session.opticalStabilizationLocked()
+                            if (state.oisReported != reported || state.oisSupported != supported || state.oisLive != live ||
+                                state.oisLocked != locked)
+                                mutableVideoState.value = state.copy(oisReported = reported, oisSupported = supported, oisLive = live,
+                                    oisLocked = locked)
                         }
                         owner.samples.remove(metadata.sensorTimestampNs)
                     } ?: return
@@ -4059,6 +4073,8 @@ class RawVulkanPreviewController(
         const val NANOSECONDS_TO_SECONDS = 1e-9
         const val MERGE_COPY_WAIT_MS = 120L
         const val STALE_MERGE_FRAME_MS = 1_000L
+        // Longest wait for fresh frames while earlier photos merge; two queued merges take about this long.
+        const val MERGE_FRESH_WAIT_MS = 20_000L
         const val ISP_FAILURE_LIMIT = 3
 
         fun directBuffer(size: Int): ByteBuffer = ByteBuffer.allocateDirect(size)

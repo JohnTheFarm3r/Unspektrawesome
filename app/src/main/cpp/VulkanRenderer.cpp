@@ -73,24 +73,32 @@
 #include "focus_loupe_finish_compute_spv.h"
 #include "focus_loupe_fragment_spv.h"
 #include "FocusLoupe.h"
-#include "amaze_normalize_buffer_compute_spv.h"
-#include "amaze_normalize_image_compute_spv.h"
-#include "amaze_stage0_buffer_compute_spv.h"
-#include "amaze_stage0_image_compute_spv.h"
-#include "amaze_stage1_buffer_compute_spv.h"
-#include "amaze_stage1_image_compute_spv.h"
-#include "amaze_stage2_buffer_compute_spv.h"
-#include "amaze_stage2_image_compute_spv.h"
-#include "amaze_stage3_buffer_compute_spv.h"
-#include "amaze_stage3_image_compute_spv.h"
-#include "amaze_stage4_buffer_compute_spv.h"
-#include "amaze_stage4_image_compute_spv.h"
-#include "amaze_stage5_buffer_compute_spv.h"
-#include "amaze_stage5_image_compute_spv.h"
-#include "amaze_stage6_buffer_compute_spv.h"
-#include "amaze_stage6_image_compute_spv.h"
-#include "amaze_stage7_buffer_compute_spv.h"
-#include "amaze_stage7_image_compute_spv.h"
+#include "amz_demosaic_load_buffer_compute_spv.h"
+#include "amz_demosaic_load_image_compute_spv.h"
+#include "amz_demosaic_p1_compute_spv.h"
+#include "amz_demosaic_p1_tx_compute_spv.h"
+#include "amz_demosaic_p2_compute_spv.h"
+#include "amz_demosaic_p2_tx_compute_spv.h"
+#include "amz_demosaic_p3_compute_spv.h"
+#include "amz_demosaic_p3_tx_compute_spv.h"
+#include "amz_demosaic_p4_compute_spv.h"
+#include "amz_demosaic_p4_tx_compute_spv.h"
+#include "amz_demosaic_p5_compute_spv.h"
+#include "amz_demosaic_p5_tx_compute_spv.h"
+#include "amz_demosaic_p6_compute_spv.h"
+#include "amz_demosaic_p6_tx_compute_spv.h"
+#include "amz_demosaic_p7_compute_spv.h"
+#include "amz_demosaic_p7_tx_compute_spv.h"
+#include "amz_demosaic_p8_compute_spv.h"
+#include "amz_demosaic_p8_tx_compute_spv.h"
+#include "amz_demosaic_p9_compute_spv.h"
+#include "amz_demosaic_p9_tx_compute_spv.h"
+#include "amz_demosaic_p10_compute_spv.h"
+#include "amz_demosaic_p10_tx_compute_spv.h"
+#include "amz_demosaic_p11_compute_spv.h"
+#include "amz_demosaic_p11_tx_compute_spv.h"
+#include "amz_demosaic_p12_compute_spv.h"
+#include "amz_demosaic_p12_tx_compute_spv.h"
 #include "amaze_hr_opposed_seed_compute_spv.h"
 #include "amaze_hr_opposed_seed_raw_image_compute_spv.h"
 #include "amaze_hr_opposed_reduce_compute_spv.h"
@@ -418,24 +426,8 @@ VkShaderModule makeShader(
         {kPreviewBilinearSpirv.data(), "RAW preview buffer"},
         {kPreviewBilinearImageSpirv.data(), "RAW preview image"},
         {kCaptureColorSpirv.data(), "Capture color"},
-        {kAmazeNormalizeBufferSpirv.data(), "AMaZE normalize buffer"},
-        {kAmazeNormalizeImageSpirv.data(), "AMaZE normalize image"},
-        {kAmazeCandidatesBufferSpirv.data(), "AMaZE candidates buffer"},
-        {kAmazeCandidatesImageSpirv.data(), "AMaZE candidates image"},
-        {kAmazeDifferencesBufferSpirv.data(), "AMaZE differences buffer"},
-        {kAmazeDifferencesImageSpirv.data(), "AMaZE differences image"},
-        {kAmazeWeightsBufferSpirv.data(), "AMaZE weights buffer"},
-        {kAmazeWeightsImageSpirv.data(), "AMaZE weights image"},
-        {kAmazeGreenBufferSpirv.data(), "AMaZE green buffer"},
-        {kAmazeGreenImageSpirv.data(), "AMaZE green image"},
-        {kAmazeRefineBufferSpirv.data(), "AMaZE refine buffer"},
-        {kAmazeRefineImageSpirv.data(), "AMaZE refine image"},
-        {kAmazeDiagonalBufferSpirv.data(), "AMaZE diagonal buffer"},
-        {kAmazeDiagonalImageSpirv.data(), "AMaZE diagonal image"},
-        {kAmazeChromaBufferSpirv.data(), "AMaZE chroma buffer"},
-        {kAmazeChromaImageSpirv.data(), "AMaZE chroma image"},
-        {kAmazeOutputBufferSpirv.data(), "AMaZE output buffer"},
-        {kAmazeOutputImageSpirv.data(), "AMaZE output image"},
+        {kAmzLoadBufferSpirv.data(), "AMZ load buffer"},
+        {kAmzLoadImageSpirv.data(), "AMZ load image"},
         {kAmazeHrSeedBufferSpirv.data(), "AMaZE hrseed buffer"},
         {kAmazeHrSeedImageSpirv.data(), "AMaZE hrseed image"},
         {kAmazeHrReduceBufferSpirv.data(), "AMaZE hrreduce buffer"},
@@ -2589,19 +2581,13 @@ private:
     };
 
     enum AmazeStage : size_t {
-        AmazeNormalize = 0,
-        AmazeCandidates = 1,
-        AmazeDifferences = 2,
-        AmazeWeights = 3,
-        AmazeGreen = 4,
-        AmazeRefine = 5,
-        AmazeDiagonal = 6,
-        AmazeChroma = 7,
-        AmazeOutput = 8,
-        AmazeHrSeed = 9,
-        AmazeHrReduce = 10,
-        AmazeRecovery = 11,
-        AmazeStageCount = 12,
+        // Demosaic passes AmazeLoad to AmazeOutput run per tile.
+        AmazeLoad = 0,
+        AmazeOutput = 12,
+        AmazeHrSeed = 13,
+        AmazeHrReduce = 14,
+        AmazeRecovery = 15,
+        AmazeStageCount = 16,
     };
 
     enum AmazeInput : size_t {
@@ -3291,7 +3277,7 @@ private:
                     device_, &samplerInfo, nullptr, &rawIntegerSampler_),
                 "vkCreateSampler for integer RAW image");
 
-        std::array<VkDescriptorSetLayoutBinding, 14> amazeBindings{{
+        std::array<VkDescriptorSetLayoutBinding, 16> amazeBindings{{
             {0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1,
              VK_SHADER_STAGE_COMPUTE_BIT, nullptr},
             {1, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1,
@@ -3320,6 +3306,10 @@ private:
              VK_SHADER_STAGE_COMPUTE_BIT, nullptr},
             {13, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1,
              VK_SHADER_STAGE_COMPUTE_BIT, nullptr},
+            {14, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1,
+             VK_SHADER_STAGE_COMPUTE_BIT, nullptr},
+            {15, VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER, 1,
+             VK_SHADER_STAGE_COMPUTE_BIT, nullptr},
         }};
         VkDescriptorSetLayoutCreateInfo amazeLayoutInfo{
             VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
@@ -3331,8 +3321,9 @@ private:
                     &amazeDescriptorLayout_),
                 "vkCreateDescriptorSetLayout for staged AMAZE");
 
-        std::array<VkDescriptorPoolSize, 4> amazePoolSizes{{
-            {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, AmazeStageCount * 3},
+        std::array<VkDescriptorPoolSize, 5> amazePoolSizes{{
+            {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, AmazeStageCount * 4},
+            {VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER, AmazeStageCount},
             {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, AmazeStageCount * 3},
             {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, AmazeStageCount * 2},
             {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
@@ -4318,6 +4309,26 @@ private:
         return {16, 16};
     }
 
+    // The demosaic passes read the work buffer through a texel buffer view where the device
+    // allows one that large: the same values through the texture cache, much faster on some GPUs.
+    static constexpr VkDeviceSize amzWorkElements()
+    {
+        return VkDeviceSize(kAmazeTileCore + 2 * kAmazeTileHalo) * (kAmazeTileCore + 2 * kAmazeTileHalo) * kAmzPlanes;
+    }
+
+    bool amzTexelReads()
+    {
+        if (amzTexelReadsChecked_) return amzTexelReads_;
+        VkPhysicalDeviceProperties properties{};
+        vkGetPhysicalDeviceProperties(physicalDevice_, &properties);
+        VkFormatProperties format{};
+        vkGetPhysicalDeviceFormatProperties(physicalDevice_, VK_FORMAT_R32_SFLOAT, &format);
+        amzTexelReads_ = properties.limits.maxTexelBufferElements >= amzWorkElements() &&
+            (format.bufferFeatures & VK_FORMAT_FEATURE_UNIFORM_TEXEL_BUFFER_BIT) != 0;
+        amzTexelReadsChecked_ = true;
+        return amzTexelReads_;
+    }
+
     VkPipeline createAmazePipeline(
         const uint32_t* code,
         size_t wordCount,
@@ -4406,48 +4417,68 @@ private:
             const uint32_t* data;
             size_t size;
         };
-        const std::array<std::array<SpirvView, AmazeStageCount>, AmazeInputCount> shaders{{
+        const std::array<SpirvView, AmazeInputCount> loadShaders{{
+            {kAmzLoadBufferSpirv.data(), kAmzLoadBufferSpirv.size()},
+            {kAmzLoadImageSpirv.data(), kAmzLoadImageSpirv.size()},
+        }};
+        const std::array<SpirvView, AmazeOutput> passShaders{{
+            {kAmzPass1Spirv.data(), kAmzPass1Spirv.size()},
+            {kAmzPass2Spirv.data(), kAmzPass2Spirv.size()},
+            {kAmzPass3Spirv.data(), kAmzPass3Spirv.size()},
+            {kAmzPass4Spirv.data(), kAmzPass4Spirv.size()},
+            {kAmzPass5Spirv.data(), kAmzPass5Spirv.size()},
+            {kAmzPass6Spirv.data(), kAmzPass6Spirv.size()},
+            {kAmzPass7Spirv.data(), kAmzPass7Spirv.size()},
+            {kAmzPass8Spirv.data(), kAmzPass8Spirv.size()},
+            {kAmzPass9Spirv.data(), kAmzPass9Spirv.size()},
+            {kAmzPass10Spirv.data(), kAmzPass10Spirv.size()},
+            {kAmzPass11Spirv.data(), kAmzPass11Spirv.size()},
+            {kAmzPass12Spirv.data(), kAmzPass12Spirv.size()},
+        }};
+        const std::array<SpirvView, AmazeOutput> texelPassShaders{{
+            {kAmzPass1TexelSpirv.data(), kAmzPass1TexelSpirv.size()},
+            {kAmzPass2TexelSpirv.data(), kAmzPass2TexelSpirv.size()},
+            {kAmzPass3TexelSpirv.data(), kAmzPass3TexelSpirv.size()},
+            {kAmzPass4TexelSpirv.data(), kAmzPass4TexelSpirv.size()},
+            {kAmzPass5TexelSpirv.data(), kAmzPass5TexelSpirv.size()},
+            {kAmzPass6TexelSpirv.data(), kAmzPass6TexelSpirv.size()},
+            {kAmzPass7TexelSpirv.data(), kAmzPass7TexelSpirv.size()},
+            {kAmzPass8TexelSpirv.data(), kAmzPass8TexelSpirv.size()},
+            {kAmzPass9TexelSpirv.data(), kAmzPass9TexelSpirv.size()},
+            {kAmzPass10TexelSpirv.data(), kAmzPass10TexelSpirv.size()},
+            {kAmzPass11TexelSpirv.data(), kAmzPass11TexelSpirv.size()},
+            {kAmzPass12TexelSpirv.data(), kAmzPass12TexelSpirv.size()},
+        }};
+        const std::array<std::array<SpirvView, 3>, AmazeInputCount> recoveryShaders{{
             {{
-                {kAmazeNormalizeBufferSpirv.data(), kAmazeNormalizeBufferSpirv.size()},
-                {kAmazeCandidatesBufferSpirv.data(), kAmazeCandidatesBufferSpirv.size()},
-                {kAmazeDifferencesBufferSpirv.data(), kAmazeDifferencesBufferSpirv.size()},
-                {kAmazeWeightsBufferSpirv.data(), kAmazeWeightsBufferSpirv.size()},
-                {kAmazeGreenBufferSpirv.data(), kAmazeGreenBufferSpirv.size()},
-                {kAmazeRefineBufferSpirv.data(), kAmazeRefineBufferSpirv.size()},
-                {kAmazeDiagonalBufferSpirv.data(), kAmazeDiagonalBufferSpirv.size()},
-                {kAmazeChromaBufferSpirv.data(), kAmazeChromaBufferSpirv.size()},
-                {kAmazeOutputBufferSpirv.data(), kAmazeOutputBufferSpirv.size()},
                 {kAmazeHrSeedBufferSpirv.data(), kAmazeHrSeedBufferSpirv.size()},
                 {kAmazeHrReduceBufferSpirv.data(), kAmazeHrReduceBufferSpirv.size()},
                 {kAmazeRecoveryBufferSpirv.data(), kAmazeRecoveryBufferSpirv.size()},
             }},
             {{
-                {kAmazeNormalizeImageSpirv.data(), kAmazeNormalizeImageSpirv.size()},
-                {kAmazeCandidatesImageSpirv.data(), kAmazeCandidatesImageSpirv.size()},
-                {kAmazeDifferencesImageSpirv.data(), kAmazeDifferencesImageSpirv.size()},
-                {kAmazeWeightsImageSpirv.data(), kAmazeWeightsImageSpirv.size()},
-                {kAmazeGreenImageSpirv.data(), kAmazeGreenImageSpirv.size()},
-                {kAmazeRefineImageSpirv.data(), kAmazeRefineImageSpirv.size()},
-                {kAmazeDiagonalImageSpirv.data(), kAmazeDiagonalImageSpirv.size()},
-                {kAmazeChromaImageSpirv.data(), kAmazeChromaImageSpirv.size()},
-                {kAmazeOutputImageSpirv.data(), kAmazeOutputImageSpirv.size()},
                 {kAmazeHrSeedImageSpirv.data(), kAmazeHrSeedImageSpirv.size()},
                 {kAmazeHrReduceImageSpirv.data(), kAmazeHrReduceImageSpirv.size()},
                 {kAmazeRecoveryImageSpirv.data(), kAmazeRecoveryImageSpirv.size()},
             }}
         }};
+        const bool texelReads = amzTexelReads();
+        auto shaderFor = [&](size_t stage) -> SpirvView {
+            if (stage == AmazeLoad) return loadShaders[input];
+            if (stage <= AmazeOutput) return (texelReads ? texelPassShaders : passShaders)[stage - 1];
+            return recoveryShaders[input][stage - AmazeHrSeed];
+        };
         const AmazeWorkgroup workgroup = chooseAmazeWorkgroup();
         const std::array<const char*, AmazeStageCount> stageNames{
-            "normalize", "candidates", "differences", "weights", "green", "refine", "diagonal", "chroma", "output", "hrseed", "hrreduce", "recovery"};
+            "load", "directional", "lowpass", "chroma rows", "chroma columns", "area green", "weights",
+            "refine", "green", "diagonal chroma", "green chroma", "zipper", "output", "hrseed", "hrreduce", "recovery"};
         try {
             for (size_t stage = 0; stage < AmazeStageCount; ++stage) {
                 if (pipelines[stage] == VK_NULL_HANDLE &&
                     (stage < AmazeHrSeed || captureHighlightRecovery_ || includeHighlightRecovery)) {
                     try {
+                        const SpirvView shader = shaderFor(stage);
                         pipelines[stage] = createAmazePipeline(
-                            shaders[input][stage].data,
-                            shaders[input][stage].size,
-                            cfaPattern, workgroup);
+                            shader.data, shader.size, cfaPattern, workgroup);
                     } catch (const std::exception& error) {
                         throw std::runtime_error(std::string("AMAZE ") + stageNames[stage] +
                             (input == 0 ? " (buffer): " : " (image): ") + error.what());
@@ -6006,11 +6037,21 @@ private:
         destroyAmazeResources();
 
         try {
-            const uint32_t tileWidth = std::min(width, kAmazeTileCore) + kAmazeTileHalo * 2;
-            const uint32_t tileHeight = std::min(height, kAmazeTileCore) + kAmazeTileHalo * 2;
-            for (auto& image : amazeScratch_)
-                createAmazeImage(tileWidth, tileHeight, VK_FORMAT_R16G16B16A16_SFLOAT,
-                                 image.image, image.memory, image.view);
+            const VkDeviceSize tileWidth = std::min(width, kAmazeTileCore) + kAmazeTileHalo * 2;
+            const VkDeviceSize tileHeight = std::min(height, kAmazeTileCore) + kAmazeTileHalo * 2;
+            const bool texelReads = amzTexelReads();
+            makeBuffer(tileWidth * tileHeight * kAmzPlanes * sizeof(float),
+                       VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
+                           (texelReads ? VK_BUFFER_USAGE_UNIFORM_TEXEL_BUFFER_BIT : 0),
+                       VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, amzWorkBuffer_, amzWorkMemory_, nullptr);
+            if (texelReads) {
+                VkBufferViewCreateInfo viewInfo{VK_STRUCTURE_TYPE_BUFFER_VIEW_CREATE_INFO};
+                viewInfo.buffer = amzWorkBuffer_;
+                viewInfo.format = VK_FORMAT_R32_SFLOAT;
+                viewInfo.range = VK_WHOLE_SIZE;
+                require(vkCreateBufferView(device_, &viewInfo, nullptr, &amzWorkView_),
+                        "vkCreateBufferView for AMZ work");
+            }
             createAmazeImage(width, height, VK_FORMAT_R16G16B16A16_SFLOAT,
                              amazeDemosaicImage_, amazeDemosaicMemory_, amazeDemosaicView_);
         } catch (...) {
@@ -6064,12 +6105,12 @@ private:
             if (memory != VK_NULL_HANDLE)
                 vkFreeMemory(device_, memory, nullptr);
         }
-        for (auto& image : amazeScratch_) {
-            if (image.view) vkDestroyImageView(device_, image.view, nullptr);
-            if (image.image) vkDestroyImage(device_, image.image, nullptr);
-            if (image.memory) vkFreeMemory(device_, image.memory, nullptr);
-            image = {};
-        }
+        if (amzWorkView_ != VK_NULL_HANDLE) vkDestroyBufferView(device_, amzWorkView_, nullptr);
+        if (amzWorkBuffer_ != VK_NULL_HANDLE) vkDestroyBuffer(device_, amzWorkBuffer_, nullptr);
+        if (amzWorkMemory_ != VK_NULL_HANDLE) vkFreeMemory(device_, amzWorkMemory_, nullptr);
+        amzWorkView_ = VK_NULL_HANDLE;
+        amzWorkBuffer_ = VK_NULL_HANDLE;
+        amzWorkMemory_ = VK_NULL_HANDLE;
         amazeDemosaicImage_ = VK_NULL_HANDLE;
         amazeDemosaicMemory_ = VK_NULL_HANDLE;
         amazeDemosaicView_ = VK_NULL_HANDLE;
@@ -6112,7 +6153,7 @@ private:
         VkDescriptorImageInfo hrMaskStorage{VK_NULL_HANDLE, hrMaskView_, VK_IMAGE_LAYOUT_GENERAL};
         VkDescriptorImageInfo hrMaskSampled{rawIntegerSampler_, hrMaskView_, VK_IMAGE_LAYOUT_GENERAL};
         VkDescriptorBufferInfo hrReduce{hrReduceBuffer_, 0, 24};
-        std::array<VkWriteDescriptorSet, 12> writes{};
+        std::array<VkWriteDescriptorSet, 16> writes{};
         uint32_t writeCount = 0;
         auto& rawWrite = writes[writeCount++];
         rawWrite.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
@@ -6154,8 +6195,6 @@ private:
             write.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
             write.pImageInfo = info;
         };
-        VkDescriptorImageInfo normalizedImage{rawIntegerSampler_, amazeScratch_[7].view, VK_IMAGE_LAYOUT_GENERAL};
-        if (stage > AmazeNormalize && stage <= AmazeOutput) addSampled(13, &normalizedImage);
         if (source0 != VK_NULL_HANDLE)
             addSampled(6, &source0Image);
         if (source1 != VK_NULL_HANDLE)
@@ -6174,6 +6213,17 @@ private:
         addBuffer(3, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, &colorUniform);
         addBuffer(4, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, &shadingBuffer);
         addBuffer(9, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, &geometryUniform);
+        VkDescriptorBufferInfo amzWork{amzWorkBuffer_, 0, VK_WHOLE_SIZE};
+        if (stage <= AmazeOutput) addBuffer(14, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, &amzWork);
+        if (stage > AmazeLoad && stage <= AmazeOutput && amzWorkView_ != VK_NULL_HANDLE) {
+            auto& write = writes[writeCount++];
+            write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+            write.dstSet = amazeDescriptorSets_[stage];
+            write.dstBinding = 15;
+            write.descriptorCount = 1;
+            write.descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER;
+            write.pTexelBufferView = &amzWorkView_;
+        }
         if (stage == AmazeRecovery || stage == AmazeHrReduce)
             addBuffer(11, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, &hrReduce);
         if (stage == AmazeHrReduce)
@@ -6196,23 +6246,9 @@ private:
 
     void updateAmazeDescriptors(Frame& frame)
     {
-        updateAmazeDescriptorSet(frame, AmazeNormalize, amazeScratch_[7].view, VK_NULL_HANDLE, VK_NULL_HANDLE, VK_NULL_HANDLE);
-        updateAmazeDescriptorSet(frame, AmazeCandidates, amazeScratch_[0].view,
-            VK_NULL_HANDLE, VK_NULL_HANDLE, VK_NULL_HANDLE);
-        updateAmazeDescriptorSet(frame, AmazeDifferences, amazeScratch_[1].view,
-            amazeScratch_[0].view, VK_NULL_HANDLE, VK_NULL_HANDLE);
-        updateAmazeDescriptorSet(frame, AmazeWeights, amazeScratch_[2].view,
-            amazeScratch_[1].view, VK_NULL_HANDLE, VK_NULL_HANDLE);
-        updateAmazeDescriptorSet(frame, AmazeGreen, amazeScratch_[3].view,
-            amazeScratch_[1].view, amazeScratch_[2].view, VK_NULL_HANDLE);
-        updateAmazeDescriptorSet(frame, AmazeRefine, amazeScratch_[4].view,
-            amazeScratch_[1].view, amazeScratch_[3].view, VK_NULL_HANDLE);
-        updateAmazeDescriptorSet(frame, AmazeDiagonal, amazeScratch_[5].view,
-            VK_NULL_HANDLE, VK_NULL_HANDLE, VK_NULL_HANDLE);
-        updateAmazeDescriptorSet(frame, AmazeChroma, amazeScratch_[6].view,
-            amazeScratch_[4].view, amazeScratch_[3].view, amazeScratch_[5].view);
-        updateAmazeDescriptorSet(frame, AmazeOutput, amazeDemosaicView_,
-            VK_NULL_HANDLE, amazeScratch_[6].view, VK_NULL_HANDLE);
+        for (size_t stage = AmazeLoad; stage <= AmazeOutput; ++stage)
+            updateAmazeDescriptorSet(frame, static_cast<AmazeStage>(stage), amazeDemosaicView_,
+                VK_NULL_HANDLE, VK_NULL_HANDLE, VK_NULL_HANDLE);
         if (captureHighlightRecovery_) {
             updateAmazeDescriptorSet(frame, AmazeHrSeed, hrTmpView_, VK_NULL_HANDLE, amazeDemosaicView_, VK_NULL_HANDLE);
             updateAmazeDescriptorSet(frame, AmazeHrReduce, hrTmpView_, hrTmpView_, amazeDemosaicView_, VK_NULL_HANDLE);
@@ -6900,7 +6936,7 @@ private:
 
     void recordAmazeStages(VkCommandBuffer commandBuffer, Frame& frame, camera_gpu::ComputeRecorder& recorder)
     {
-        std::array<VkImageMemoryBarrier, 9> initialize{};
+        std::array<VkImageMemoryBarrier, 1> initialize{};
         for (size_t i = 0; i < initialize.size(); ++i) {
             auto& barrier = initialize[i];
             barrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
@@ -6910,12 +6946,15 @@ private:
             barrier.newLayout = VK_IMAGE_LAYOUT_GENERAL;
             barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
             barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-            barrier.image = i < 8 ? amazeScratch_[i].image : amazeDemosaicImage_;
+            barrier.image = amazeDemosaicImage_;
             barrier.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
         }
+        VkMemoryBarrier workReady{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
+        workReady.srcAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
+        workReady.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
         vkCmdPipelineBarrier(commandBuffer,
-            amazeLayoutsInitialized_ ? VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT : VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
-            VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 0, nullptr, 0, nullptr,
+            VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+            VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 1, &workReady, 0, nullptr,
             static_cast<uint32_t>(initialize.size()), initialize.data());
         amazeLayoutsInitialized_ = true;
         const size_t input = processedRawKind(frame) == RawImportKind::Image ? AmazeImageInput : AmazeBufferInput;
@@ -6936,8 +6975,8 @@ private:
                     recorder.bindDescriptors(commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE,
                         amazePipelineLayout_, 0, 1, &amazeDescriptorSets_[stage], 0, nullptr);
                     recorder.dispatch(commandBuffer,
-                        ((tile[2] + 1) / 2 + amazeWorkgroup_.x - 1) / amazeWorkgroup_.x,
-                        ((tile[3] + 1) / 2 + amazeWorkgroup_.y - 1) / amazeWorkgroup_.y, 1);
+                        (static_cast<uint32_t>(tile[2]) + amazeWorkgroup_.x - 1) / amazeWorkgroup_.x,
+                        (static_cast<uint32_t>(tile[3]) + amazeWorkgroup_.y - 1) / amazeWorkgroup_.y, 1);
                     vkCmdPipelineBarrier(commandBuffer, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
                         VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 1, &ready, 0, nullptr, 0, nullptr);
                 }
@@ -10002,8 +10041,12 @@ private:
     VkImageView captureSpektraView_ = VK_NULL_HANDLE;
     static constexpr uint32_t kAmazeTileCore = 512;
     static constexpr uint32_t kAmazeTileHalo = 32;
-    struct AmazeScratch { VkImage image{}; VkDeviceMemory memory{}; VkImageView view{}; };
-    std::array<AmazeScratch, 8> amazeScratch_{};
+    static constexpr uint32_t kAmzPlanes = 23;
+    VkBuffer amzWorkBuffer_ = VK_NULL_HANDLE;
+    VkDeviceMemory amzWorkMemory_ = VK_NULL_HANDLE;
+    VkBufferView amzWorkView_ = VK_NULL_HANDLE;
+    bool amzTexelReads_ = false;
+    bool amzTexelReadsChecked_ = false;
     VkImage amazeDemosaicImage_ = VK_NULL_HANDLE;
     VkDeviceMemory amazeDemosaicMemory_ = VK_NULL_HANDLE;
     VkImageView amazeDemosaicView_ = VK_NULL_HANDLE;

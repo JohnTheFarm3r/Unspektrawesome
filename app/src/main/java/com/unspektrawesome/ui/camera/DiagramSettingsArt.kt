@@ -512,6 +512,60 @@ internal fun SetupThumbnailStage(later: Boolean) {
     }
 }
 
+/** A saved file name, with the preset name at its end when that is switched on. */
+@Composable
+internal fun SetupFileNameStage(preset: Boolean) {
+    val renderer = LocalAppLanguage.current.renderer
+    SetupStage(96) {
+        DiagramDrawing {
+            rbox(14, 20, 34, 44, 4, Diagram.Ink, fill = Color.Black)
+            ln(22, 34, 40, 34, Dim, 1)
+            ln(22, 42, 40, 42, Dim, 1)
+            ln(22, 50, 34, 50, Dim, 1)
+            ln(62, 72, 310, 72, Rule, 1)
+        }
+        Txt("Unspektrawesome_20261129_194535", 62, 24, CameraColors.Text, 10f, translate = false, mono = true,
+            maxWidth = 260, maxLines = 1)
+        Txt("_" + renderer.text("Preset").replace(' ', '-') + ".jpg", 62, 42, if (preset) Lime else Dim, 10f,
+            translate = false, mono = true, maxWidth = 260, maxLines = 1)
+        Txt(if (preset) "On" else "Off", 62, 78, if (preset) Lime else Dim, 9f, maxWidth = 120)
+        Num(1, 40, 12)
+    }
+}
+
+/** A photo whose compression blocks grow coarser as the JPEG quality drops, beside a size gauge. */
+@Composable
+internal fun SetupJpegQualityStage(quality: Int) {
+    val renderer = LocalAppLanguage.current.renderer
+    val q = quality.coerceIn(com.unspektrawesome.settings.JPEG_QUALITY_MIN, com.unspektrawesome.settings.JPEG_QUALITY_MAX)
+    val loss = (100 - q) / 50f
+    val fraction = (q - 50) / 50f
+    SetupStage(132) {
+        DiagramDrawing {
+            rbox(14, 22, 128, 92, 6, Diagram.Ink, fill = Color.Black)
+            mountains(pts(20, 100, 50, 68, 70, 86, 96, 58, 136, 100), if (q == 100) Soft else Diagram.Line)
+            ring(110, 44, 8, if (q == 100) Soft else Diagram.Line, 1.2)
+            if (q < 100) {
+                val cell = 6f + loss * 16f
+                var x = 14f + cell
+                while (x < 142f) { ln(x, 23, x, 113, Faint, 1); x += cell }
+                var y = 22f + cell
+                while (y < 114f) { ln(15, y, 141, y, Faint, 1); y += cell }
+            }
+            rbox(168, 92, 140, 8, 4, Diagram.Line, 1, fill = null)
+            fill(168, 92, 12 + 128 * fraction, 8, Lime, 4)
+        }
+        Lab("JPEG quality", renderer.format("{value1}%", mapOf("value1" to q)), when {
+            q == 100 -> "Most detail, largest files"
+            q >= 80 -> "Smaller files, slight loss of fine detail"
+            else -> "Much smaller files, blocky fine detail"
+        }, 168, 20, valueTranslate = false, maxWidth = 150)
+        Txt("Smaller", 168, 104, Diagram.Hint, 9f, maxWidth = 70)
+        Txt("Larger", 238, 104, Diagram.Hint, 9f, width = 70, align = TextAlign.End)
+        Num(1, 150, 14)
+    }
+}
+
 @Composable
 internal fun SetupBurstStage(seconds: Int, memoryBytes: Long) {
     val renderer = LocalAppLanguage.current.renderer
