@@ -343,6 +343,8 @@ public final class Camera2RawSession implements AutoCloseable {
     private RawSessionListener listener;
     private String physicalCameraId;
     private boolean missingWhiteBalanceLogged;
+    private long lastExposureDiagnosticMs;
+    private boolean exposureCharacteristicsLogged;
     private boolean rawLayoutLogged;
     private boolean requestLensShadingMap;
     private Integer opticalStabilizationMode;
@@ -2400,6 +2402,72 @@ public final class Camera2RawSession implements AutoCloseable {
         }
     }
 
+    private void logExposureDiagnostics(CaptureRequest request, TotalCaptureResult result, CaptureResult sensorResult) {
+        long now = SystemClock.elapsedRealtime();
+        Integer requestedAe = request.get(CaptureRequest.CONTROL_AE_MODE);
+        Integer requestedIso = request.get(CaptureRequest.SENSOR_SENSITIVITY);
+        Integer resultIso = sensorResult.get(CaptureResult.SENSOR_SENSITIVITY);
+        Integer boost = sensorResult.get(CaptureResult.CONTROL_POST_RAW_SENSITIVITY_BOOST);
+        // Report sooner when the camera does not apply a manual exposure as requested.
+        boolean manual = Integer.valueOf(CameraMetadata.CONTROL_AE_MODE_OFF).equals(requestedAe);
+        String alert = boost != null && boost > 100 ? "post_raw_boost"
+                : manual && resultIso != null && requestedIso != null && Math.abs(resultIso - requestedIso) > Math.max(2, requestedIso / 33) ? "iso_mismatch"
+                : manual && !Objects.equals(requestedAe, sensorResult.get(CaptureResult.CONTROL_AE_MODE)) ? "ae_mode_mismatch" : null;
+        if (!exposureCharacteristicsLogged) lastExposureDiagnosticMs = 0L;
+        if (!com.unspektrawesome.diagnostics.DiagnosticCadence.due(now, lastExposureDiagnosticMs, alert != null)) return;
+        lastExposureDiagnosticMs = now;
+        try {
+            if (!exposureCharacteristicsLogged) {
+                exposureCharacteristicsLogged = true;
+                CameraCharacteristics selected = requiredCharacteristics(route.characteristicsCameraId);
+                CameraCharacteristics opened = route.openCameraId.equals(route.characteristicsCameraId) ? selected
+                        : requiredCharacteristics(route.openCameraId);
+                InternalLogRecorder.event("AeDiagCamera", "route=" + route.routeId + " open=" + route.openCameraId
+                        + " physical=" + route.physicalCameraId + " characteristics=" + route.characteristicsCameraId
+                        + " raw=" + output.format + ":" + output.size + " max_resolution=" + output.maximumResolutionMode
+                        + " " + exposureCharacteristics("selected", selected) + " " + exposureCharacteristics("opened", opened));
+            }
+            InternalLogRecorder.event("AeDiagResult", "reason=" + (alert == null ? "summary" : alert)
+                    + " route=" + route.routeId + " frame=" + result.getFrameNumber()
+                    + " request_ae=" + request.get(CaptureRequest.CONTROL_AE_MODE)
+                    + " request_iso=" + request.get(CaptureRequest.SENSOR_SENSITIVITY)
+                    + " request_exposure_ns=" + request.get(CaptureRequest.SENSOR_EXPOSURE_TIME)
+                    + " request_duration_ns=" + request.get(CaptureRequest.SENSOR_FRAME_DURATION)
+                    + " request_boost=" + request.get(CaptureRequest.CONTROL_POST_RAW_SENSITIVITY_BOOST)
+                    + " request_ev=" + request.get(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION)
+                    + " request_capture_intent=" + request.get(CaptureRequest.CONTROL_CAPTURE_INTENT)
+                    + " " + exposureResult("logical", result)
+                    + (sensorResult != result ? " " + exposureResult("physical", sensorResult) : " physical=same"));
+        } catch (CameraAccessException | RuntimeException error) {
+            InternalLogRecorder.warning("AeDiagResult", "route=" + route.routeId + " unavailable=" + error);
+        }
+    }
+
+    private static String exposureCharacteristics(String label, CameraCharacteristics characteristics) {
+        return label + "_iso_range=" + characteristics.get(CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE)
+                + " " + label + "_max_analog_iso=" + characteristics.get(CameraCharacteristics.SENSOR_MAX_ANALOG_SENSITIVITY)
+                + " " + label + "_exposure_range=" + characteristics.get(CameraCharacteristics.SENSOR_INFO_EXPOSURE_TIME_RANGE)
+                + " " + label + "_boost_range=" + characteristics.get(CameraCharacteristics.CONTROL_POST_RAW_SENSITIVITY_BOOST_RANGE)
+                + " " + label + "_white=" + characteristics.get(CameraCharacteristics.SENSOR_INFO_WHITE_LEVEL)
+                + " " + label + "_black=" + characteristics.get(CameraCharacteristics.SENSOR_BLACK_LEVEL_PATTERN)
+                + " " + label + "_ev_step=" + characteristics.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_STEP)
+                + " " + label + "_ev_range=" + characteristics.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_RANGE);
+    }
+
+    private static String exposureResult(String label, CaptureResult result) {
+        float[] black = result.get(CaptureResult.SENSOR_DYNAMIC_BLACK_LEVEL);
+        return label + "_ae=" + result.get(CaptureResult.CONTROL_AE_MODE)
+                + " " + label + "_ae_state=" + result.get(CaptureResult.CONTROL_AE_STATE)
+                + " " + label + "_iso=" + result.get(CaptureResult.SENSOR_SENSITIVITY)
+                + " " + label + "_exposure_ns=" + result.get(CaptureResult.SENSOR_EXPOSURE_TIME)
+                + " " + label + "_duration_ns=" + result.get(CaptureResult.SENSOR_FRAME_DURATION)
+                + " " + label + "_boost=" + result.get(CaptureResult.CONTROL_POST_RAW_SENSITIVITY_BOOST)
+                + " " + label + "_ev=" + result.get(CaptureResult.CONTROL_AE_EXPOSURE_COMPENSATION)
+                + " " + label + "_aperture=" + result.get(CaptureResult.LENS_APERTURE)
+                + " " + label + "_dynamic_white=" + result.get(CaptureResult.SENSOR_DYNAMIC_WHITE_LEVEL)
+                + " " + label + "_dynamic_black=" + (black == null ? "null" : Arrays.toString(black));
+    }
+
     private RawCaptureMetadata captureMetadata(TotalCaptureResult result,
                                                String physicalCameraId) {
         CaptureResult sensorResult = sensorCaptureResult(result, physicalCameraId);
@@ -2481,7 +2549,8 @@ public final class Camera2RawSession implements AutoCloseable {
                 }
             }
         }
-        return new RawCaptureMetadata(timestamp, result.getFrameNumber(),
+        logExposureDiagnostics(request, result, sensorResult);
+        RawCaptureMetadata metadata = new RawCaptureMetadata(timestamp, result.getFrameNumber(),
                 captureValue(sensorResult, result, CaptureResult.SENSOR_EXPOSURE_TIME),
                 captureValue(sensorResult, result, CaptureResult.SENSOR_FRAME_DURATION),
                 captureValue(sensorResult, result, CaptureResult.SENSOR_SENSITIVITY),
@@ -2500,6 +2569,8 @@ public final class Camera2RawSession implements AutoCloseable {
                 new StabilizationCapture(sensorResult, sensorResult != result ? physicalCameraId
                         : result.get(CaptureResult.LOGICAL_MULTI_CAMERA_ACTIVE_PHYSICAL_ID),
                         sensorResult != result ? physicalCameraId : route.openCameraId), panoramaControlsApplied(sensorResult, result));
+        metadata.postRawSensitivityBoost = captureValue(sensorResult, result, CaptureResult.CONTROL_POST_RAW_SENSITIVITY_BOOST);
+        return metadata;
     }
 
     @SuppressWarnings("deprecation")

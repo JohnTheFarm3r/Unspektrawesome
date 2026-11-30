@@ -4,6 +4,7 @@ import android.content.Context
 import android.hardware.camera2.CameraManager
 import android.net.Uri
 import android.os.SystemClock
+import com.unspektrawesome.diagnostics.DiagnosticCadence
 import com.unspektrawesome.diagnostics.InternalLogRecorder
 import com.unspektrawesome.diagnostics.ImageDiagnostics
 import android.view.Surface
@@ -278,6 +279,8 @@ class RawVulkanPreviewController(
     @Volatile private var lastRenderStartedAtMs = 0L
     @Volatile private var lastRenderCompletedAtMs = 0L
     private var lastRawSampleAtMs = 0L
+    private var lastAeRawSampleAtMs = 0L
+    private var lastAeDiagnosticAtMs = 0L
     private var lastSpektraLogAtMs = 0L
     private var loggedSpektraRevision = Long.MIN_VALUE
     private var loggedSpektraGeneration = Long.MIN_VALUE
@@ -3268,7 +3271,7 @@ class RawVulkanPreviewController(
     }
 
     private fun prepareCustomMeterLocked(
-        owner: ActiveSession, metadata: com.unspektrawesome.camera.session.RawCaptureMetadata,
+        owner: ActiveSession, metadata: com.unspektrawesome.camera.session.RawCaptureMetadata, ispMeter: Boolean,
     ): ((Double) -> Unit)? {
         val controls = mutableCameraControls.value
         val recording = videoRecorder != null
@@ -3277,13 +3280,26 @@ class RawVulkanPreviewController(
             metadata.exposureControlGeneration != owner.exposureController.generation ||
             metadata.sensorTimestampNs - owner.lastExposureSampleNs < SpektraExposureController.METER_INTERVAL_NS) return null
         owner.lastExposureSampleNs = metadata.sensorTimestampNs
-        val bounds = configuredPreferences.aeLimits().resolve(exposureBounds())
+        val requestedIso = metadata.requestedSensitivityIso
+        val boost = metadata.postRawSensitivityBoost
+        // Some camera modes report part of a manual ISO as brightening after the RAW image.
+        val frameIso = RawSensitivity.effective(requestedIso, boost)
+        if (frameIso < requestedIso && requestedIso >= controls.isoMin * 2)
+            owner.rawIsoCeiling = minOf(owner.rawIsoCeiling ?: Int.MAX_VALUE, frameIso)
+        val resolvedBounds = configuredPreferences.aeLimits().resolve(exposureBounds())
+        val isoCeiling = owner.rawIsoCeiling?.takeUnless { owner.exposureController.mode.isoLocked }
+        val bounds = if (isoCeiling == null) resolvedBounds else resolvedBounds.copy(
+            maxIso = isoCeiling.coerceIn(resolvedBounds.minIso, resolvedBounds.maxIso),
+            reportedMaxIso = minOf(resolvedBounds.reportedMaxIso, isoCeiling.coerceIn(resolvedBounds.minIso, resolvedBounds.maxIso)))
         val compensation = (controls.exposureCompensation * controls.exposureCompensationStepEv).toDouble()
+        val highlights = owner.rawHighlights?.takeIf { SystemClock.elapsedRealtime() - it.timeMs <= 500 }
         val point = owner.exposurePoint
         val generation = owner.exposureController.generation
         val meteringRevision = owner.exposureController.meteringRevision
-        return { meteredEv ->
+        return { averageEv ->
             synchronized(lock) {
+                val meteredEv = if (highlights == null) averageEv
+                    else AeHighlightProtection.correction(averageEv, highlights.p98, highlights.clipped)
                 if (active !== owner || !mutableCameraControls.value.customAe || pendingCapture != null ||
                     owner.exposureController.generation != generation ||
                     owner.exposureController.meteringRevision != meteringRevision) return@synchronized
@@ -3291,8 +3307,43 @@ class RawVulkanPreviewController(
                     SensorExposure(metadata.sensitivityIso, metadata.exposureTimeNs), metadata.sensorTimestampNs,
                     metadata.exposureControlGeneration, bounds, compensation, configuredPreferences.aeBalance(),
                     mutableCameraControls.value.isoMin, owner.camera.equivalentFocalLengthMm,
-                    frameRequestedIso = metadata.requestedSensitivityIso, recording = recording)
+                    frameRequestedIso = frameIso, recording = recording)
                 if (next != null) owner.session.setSensorExposure(next.iso, next.timeNs, owner.exposureController.generation)
+                val now = SystemClock.elapsedRealtime()
+                val lumaPerRawGreen = highlights?.centerGreen?.takeIf { it > 1e-4 }?.let { 0.184 * Math.pow(2.0, -averageEv) / it }
+                val meterMismatch = lumaPerRawGreen != null && owner.aeLumaPerRawGreen?.let { average ->
+                    lumaPerRawGreen > average * 2.0 || lumaPerRawGreen < average * .5 } == true
+                if (lumaPerRawGreen != null && lumaPerRawGreen.isFinite())
+                    owner.aeLumaPerRawGreen = owner.aeLumaPerRawGreen?.let { it + (lumaPerRawGreen - it) * .1 } ?: lumaPerRawGreen
+                val alerts = buildList {
+                    if (owner.exposureController.limited) add("exposure_limit")
+                    if ((highlights?.clipped ?: 0.0) > .05) add("clipping")
+                    if ((boost ?: 100) > 100) add("post_raw_boost")
+                    if (meterMismatch) add("meter_mismatch")
+                }
+                if (DiagnosticCadence.due(now, lastAeDiagnosticAtMs, alerts.isNotEmpty())) {
+                    lastAeDiagnosticAtMs = now
+                    val requested = owner.exposureController.requestedExposure
+                    InternalLogRecorder.event("AeDiag", "reason=${alerts.joinToString(",").ifEmpty { "summary" }} " +
+                        "route=${owner.camera.route.routeId} frame=${metadata.frameNumber} " +
+                        "mode=${owner.exposureController.mode} meter=${configuredPreferences.aeMeter} " +
+                        "meter_source=${if (ispMeter) "camera_preview" else "raw"} average_ev=$averageEv " +
+                        "meter_luma=${0.184 * Math.pow(2.0, -averageEv)} metered_ev=$meteredEv " +
+                        "highlight_pull_ev=${meteredEv - averageEv} " +
+                        "raw_p98=${highlights?.p98} raw_clipped=${highlights?.clipped} raw_center_green=${highlights?.centerGreen} " +
+                        "luma_per_raw_green=$lumaPerRawGreen session_luma_per_raw_green=${owner.aeLumaPerRawGreen} " +
+                        "post_raw_boost=$boost effective_iso=$frameIso iso_ceiling=${owner.rawIsoCeiling} " +
+                        "compensation_ev=$compensation balance=${configuredPreferences.aeBalance()} " +
+                        "frame_request_iso=${metadata.requestedSensitivityIso} result_iso=${metadata.sensitivityIso} " +
+                        "result_exposure_ns=${metadata.exposureTimeNs} result_duration_ns=${metadata.frameDurationNs} " +
+                        "next=${next?.let { "${it.iso}/${it.timeNs}" }} holding=${requested.iso}/${requested.timeNs} " +
+                        "error_ev=${owner.exposureController.correctionEv} limited=${owner.exposureController.limited} " +
+                        "bounds_iso=${bounds.minIso}..${bounds.maxIso} reported_max_iso=${bounds.reportedMaxIso} " +
+                        "bounds_ns=${bounds.minShutterNs}..${bounds.maxShutterNs} base_iso=${mutableCameraControls.value.isoMin} " +
+                        "dynamic_white=${metadata.dynamicWhiteLevel} binning_used=${metadata.rawBinningFactorUsed} " +
+                        "vendor_opmode=${configuredPreferences.vendorOverrides().active().opMode} " +
+                        "vendor_tags=${configuredPreferences.vendorOverrides().active().tags.size} recording=$recording")
+                }
                 publishCustomControlsLocked(owner)
                 if (point != null && kotlin.math.abs(owner.exposureController.correctionEv) < .12) {
                     mutableExposureMeteringStatus.value = mutableExposureMeteringStatus.value.copy(phase = TapMeteringPhase.SUCCESS)
@@ -3478,6 +3529,24 @@ class RawVulkanPreviewController(
                     }
                     raw.writeTo(rawParameterBuffer)
                     val sampleAt = SystemClock.elapsedRealtime()
+                    if (pixels != null && mutableCameraControls.value.customAe &&
+                        sampleAt - (owner.rawHighlights?.timeMs ?: 0L) >= 100) {
+                        owner.rawHighlights = runCatching { RawSceneSampler.highlights(pixels, raw, sampleAt) }.getOrNull()
+                    }
+                    if (mutableCameraControls.value.customAe &&
+                        DiagnosticCadence.due(sampleAt, lastAeRawSampleAtMs, (owner.rawHighlights?.clipped ?: 0.0) > .05)) {
+                        lastAeRawSampleAtMs = sampleAt
+                        InternalLogRecorder.event("AeDiagRaw", "route=${owner.camera.route.routeId} frame=${metadata.frameNumber} " +
+                            "format=${output.format} raster=${raw.rawWidth}x${raw.rawHeight} block=${raw.cfaBlockSize} " +
+                            "iso=${metadata.sensitivityIso} request_iso=${metadata.requestedSensitivityIso} " +
+                            "exposure_ns=${metadata.exposureTimeNs} dynamic_white=${metadata.dynamicWhiteLevel} " +
+                            "dynamic_black=${metadata.dynamicBlackLevel()?.joinToString(",")} " +
+                            "static_white=${owner.camera.sensorMetadata.whiteLevel} binning_used=${metadata.rawBinningFactorUsed} " +
+                            "shader_black=${raw.blackLevelR},${raw.blackLevelG1},${raw.blackLevelG2},${raw.blackLevelB} " +
+                            "shader_white=${raw.whiteLevelR},${raw.whiteLevelG1},${raw.whiteLevelG2},${raw.whiteLevelB} " +
+                            (if (pixels != null) runCatching { RawSceneSampler.levelSummary(pixels, raw) }.getOrElse { "stats_failed=$it" }
+                                else "stats=unavailable_gpu_upload"))
+                    }
                     if (sampleAt - lastRawSampleAtMs >= 30_000) {
                         lastRawSampleAtMs = sampleAt
                         if (pixels != null)
@@ -3497,7 +3566,7 @@ class RawVulkanPreviewController(
                     val spektraParameters = previewSpektraParameters(previewState)
                     val shadingParameters = lensShadingByteBuffer()
                     val timingOutput = performanceOutput.takeIf { measuresPerformanceLocked() || focusPeaking }
-                    val meter = prepareCustomMeterLocked(owner, metadata)
+                    val meter = prepareCustomMeterLocked(owner, metadata, isp != null)
                     val meterId = if (meter != null) ++exposureMeterSequence else 0L
                     val meterMethod = configuredPreferences.aeMeter.ordinal
                     val meterPoint = owner.exposurePoint ?: faceMeterPointLocked(owner)
@@ -4028,6 +4097,11 @@ class RawVulkanPreviewController(
         @Volatile var packedFrameBytes: Int = 0,
         val exposureController: SpektraExposureController = SpektraExposureController(),
         var lastExposureSampleNs: Long = 0,
+        /** Highest ISO that still reaches the RAW image, learned from the camera's reported brightening. */
+        var rawIsoCeiling: Int? = null,
+        @Volatile var rawHighlights: RawSceneSampler.Highlights? = null,
+        /** Running ratio of metered brightness to RAW brightness, to spot a meter reading the wrong picture. */
+        var aeLumaPerRawGreen: Double? = null,
         var exposurePoint: Pair<Float, Float>? = null,
         /** Face that focus and exposure follow, as active-array fractions. */
         var trackedFace: FloatArray? = null,

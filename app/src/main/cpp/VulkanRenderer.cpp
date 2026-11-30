@@ -9065,7 +9065,8 @@ private:
             VkRect2D region{{0, 0}, {processingWidth_, processingHeight_}};
             const bool image = processedRawKind(frame) == RawImportKind::Image;
             const auto pipeline = frame.ispActive ? (frame.ispImageInput ? isp_.imageMeterPipeline : isp_.bufferMeterPipeline) :
-                prepareMeterPipeline(frame.bayerCells ? (videoOutput_ ? 4 : 3) :
+                // Downsampled recording input builds cells at a fixed two-pixel step, which only the full-cell meter reads.
+                prepareMeterPipeline(frame.bayerCells ? (videoOutput_ || frame.recordingDownsample ? 4 : 3) :
                 frame.remosaic.previewSized ? 2 : image ? 1 : 0);
             const VkPipelineLayout meterLayout = frame.ispActive ? ispPipelineLayout(frame) : computePipelineLayout_;
             const VkDescriptorSet* meterSet = frame.ispActive ? &ispDescriptor(frame) : &frame.computeDescriptor;

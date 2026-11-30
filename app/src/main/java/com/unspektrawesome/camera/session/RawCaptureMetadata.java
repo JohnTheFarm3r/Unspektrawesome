@@ -12,6 +12,8 @@ public final class RawCaptureMetadata {
     public final Integer sensitivityIso;
     /** ISO from this frame's manual request, absent when Android AE controls exposure. */
     public final Integer requestedSensitivityIso;
+    /** Brightening applied after the RAW image, in ISO units where 100 means none. */
+    public Integer postRawSensitivityBoost;
     public final Float focusDistanceDiopters;
     public final Float aperture;
     public final Float focalLengthMm;

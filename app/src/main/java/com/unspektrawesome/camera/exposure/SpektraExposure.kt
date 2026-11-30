@@ -68,6 +68,27 @@ object AeBalance {
     }
 }
 
+/** Gently lowers the metered exposure when the brightest part of the RAW frame is clipping. */
+object AeHighlightProtection {
+    /** The largest reduction below the average-based reading, in stops. */
+    const val MAX_PULL_EV = 1.0
+    private const val CLIPPED_ALLOWANCE = .02
+    private const val PEAK_TARGET = .95
+
+    fun correction(meteredEv: Double, p98: Double, clipped: Double): Double {
+        if (!meteredEv.isFinite() || !p98.isFinite() || !clipped.isFinite()) return meteredEv
+        val highlightEv = if (clipped <= CLIPPED_ALLOWANCE) log2(PEAK_TARGET / p98.coerceAtLeast(1e-4))
+            else -minOf(MAX_PULL_EV, .15 + 5.0 * (clipped - CLIPPED_ALLOWANCE))
+        return minOf(meteredEv, maxOf(highlightEv, meteredEv - MAX_PULL_EV))
+    }
+}
+
+/** ISO that actually reaches the RAW image when the camera reports brightening applied after it. */
+object RawSensitivity {
+    fun effective(iso: Int, postRawBoost: Int?): Int =
+        if (postRawBoost != null && postRawBoost > 100) maxOf(1, (iso.toLong() * 100 / postRawBoost).toInt()) else iso
+}
+
 class SpektraExposureController {
     var mode = AeMode.AUTO
         private set
