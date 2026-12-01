@@ -1,0 +1,509 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Unspektrawesome</title>
+<meta name="description" content="A RAW camera for Android that develops every frame through a film simulation pipeline, live in the viewfinder.">
+<meta name="theme-color" content="#070908">
+<meta property="og:title" content="Unspektrawesome">
+<meta property="og:description" content="A RAW camera for Android that develops every frame through a film simulation pipeline, live in the viewfinder.">
+<meta property="og:type" content="website">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 108 108'><rect width='108' height='108' rx='26' fill='%23070908'/><circle cx='54' cy='54' r='46' fill='%23152017'/><path fill='%23DDFE52' fill-rule='evenodd' d='M54,24A30,30 0,1 0,54 84A30,30 0,1 0,54 24M54,32A22,22 0,1 1,54 76A22,22 0,1 1,54 32'/><path fill='%23DDFE52' d='M50,34L66,34L58,48L42,48z'/><path fill='%23AFC83F' d='M69,38L77,52L61,52L53,38z'/><path fill='%23DDFE52' d='M76,57L68,71L60,57L68,43z'/><path fill='%23AFC83F' d='M58,74L42,74L50,60L66,60z'/><path fill='%23DDFE52' d='M39,70L31,56L47,56L55,70z'/><path fill='%23AFC83F' d='M32,51L40,37L48,51L40,65z'/><circle cx='54' cy='54' r='10' fill='%23070908'/></svg>">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700;800&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--bg:#070908;--film:#101411;--ink:#e9e6dc;--dim:#a3a89b;--lime:#DDFE52;--olive:#AFC83F;--line:#232a24}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+body{background:var(--bg);color:var(--ink);font:16px/1.6 Inter,system-ui,sans-serif;overflow-x:clip;margin:0}
+a{color:var(--lime)}
+.band{padding-block:clamp(36px,5vw,80px);padding-left:max(5vw,16px,env(safe-area-inset-left,0px));padding-right:max(5vw,16px,env(safe-area-inset-right,0px))}
+.wrap{max-width:1240px;margin:0 auto}
+.mono{font-family:"JetBrains Mono",ui-monospace,monospace}
+nav{display:flex;align-items:center;gap:20px;flex-wrap:wrap;padding-block:18px}
+nav .brand{display:flex;align-items:center;gap:10px;font-family:"JetBrains Mono",monospace;font-weight:700;color:var(--ink);text-decoration:none;margin-right:auto}
+nav .brand svg{width:34px;height:34px}
+nav a.l{color:var(--dim);text-decoration:none;font-size:15px}
+nav a.l:hover{color:var(--ink)}
+h1{font-family:"JetBrains Mono",monospace;font-weight:800;font-size:clamp(26px,2.6vw + 16px,56px);line-height:1.08;letter-spacing:-.035em;margin:0}
+h2{font-family:"JetBrains Mono",monospace;font-weight:700;font-size:clamp(22px,1.8vw + 15px,40px);line-height:1.1;letter-spacing:-.02em;margin:0 0 14px}
+h3{font-family:"JetBrains Mono",monospace;font-size:18px;margin:0 0 6px}
+.hero{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);gap:32px 56px;align-items:end;padding-bottom:28px}
+.hero p{font-size:clamp(17px,1.6vw,20px);color:var(--dim);max-width:34em;margin:0}
+.cta{display:flex;gap:12px;flex-wrap:wrap;margin-top:22px}
+.btn{display:inline-flex;align-items:center;gap:10px;min-height:48px;padding:0 22px;border-radius:999px;font-weight:600;text-decoration:none;font-size:16px}
+.btn.p{background:var(--lime);color:#070908}
+.btn.p:hover{background:#ecff8a}
+.btn.s{border:1px solid var(--line);color:var(--ink)}
+.btn.s:hover{border-color:var(--dim)}
+.ver{font-size:13px;color:var(--dim);margin-top:10px}
+/* film strip */
+.strip{background:var(--film);position:relative;padding:0 0 30px;border-block:1px solid var(--line)}
+.strip::before,.strip::after{content:"";position:absolute;left:0;right:0;height:10px;background-image:linear-gradient(90deg,#2b322c 0 14px,transparent 14px);background-size:30px 10px;background-repeat:repeat-x}
+.strip::before{top:10px}.strip::after{bottom:10px}
+.edge{position:absolute;left:0;right:0;font:500 11px/1 "JetBrains Mono",monospace;color:#e9b64a;opacity:.75;white-space:nowrap;overflow:hidden;letter-spacing:.06em}
+.edge.t{top:-1px;padding:0 3vw}.edge.b{bottom:-1px;padding:0 6vw}
+.frames{display:flex;gap:14px;overflow-x:auto;scroll-snap-type:x mandatory;padding-inline:max(5vw,16px);scrollbar-width:none}
+.frames::-webkit-scrollbar{display:none}
+.frames{--fh:clamp(190px,24vw,330px);position:relative;scroll-padding-inline:max(5vw,16px)}
+.cell{flex:0 0 auto;scroll-snap-align:start;position:relative;padding-top:30px}
+.cell .fr{height:var(--fh)}
+.en{position:absolute;top:0;left:2px;font:500 11px/1 "JetBrains Mono",monospace;color:#e9b64a;opacity:.75;letter-spacing:.06em;white-space:nowrap}
+.frames{cursor:grab;user-select:none}
+.frames.drag{cursor:grabbing;scroll-snap-type:none;scroll-behavior:auto}
+.frames.drag .fr{cursor:grabbing}
+.fr img{-webkit-user-drag:none}
+.warn{background:var(--film);border:1px solid var(--line);border-radius:12px;padding:20px 22px}
+.warn p{margin:0 0 12px;color:var(--dim)}
+.warn p:last-child{margin:0}
+ul.req li b{color:var(--ink);font-weight:600}
+.fr{border-radius:3px;position:relative;overflow:hidden;background:#1a201b;margin:0}
+.fr span{position:absolute;left:12px;bottom:10px;font:500 12px "JetBrains Mono",monospace;color:var(--dim)}
+.fr b{position:absolute;inset:0;display:grid;place-items:center;font:500 13px "JetBrains Mono",monospace;color:#5f6a5d}
+.fr img{width:100%;height:100%;object-fit:cover;display:block}
+.stripnav{display:flex;justify-content:flex-end;gap:8px;padding:14px max(5vw,16px) 0}
+.stripnav button{width:44px;height:44px;border-radius:50%;border:1px solid var(--line);background:transparent;color:var(--ink);cursor:pointer;display:grid;place-items:center;padding:0}
+.stripnav svg{width:20px;height:20px;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;display:block}
+.stripnav button:hover{border-color:var(--lime);color:var(--lime)}
+/* pipeline */
+.pipe{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:2px;margin-top:28px;counter-reset:s}
+.st{background:var(--film);padding:22px 20px 24px;position:relative}
+.st:first-child{border-radius:12px 0 0 12px}.st:last-child{border-radius:0 12px 12px 0}
+.st svg{width:56px;height:56px;margin-bottom:12px}
+.st p{margin:0;color:var(--dim);font-size:15px}
+/* contact sheet */
+.sheet{background:#0c0f0d;border:1px solid var(--line);border-radius:6px;padding:12px;margin-top:28px;display:grid;gap:12px}
+.row{background:var(--film);position:relative;padding:22px 10px;display:flex;gap:8px}
+.row::before,.row::after{content:"";position:absolute;left:0;right:0;height:7px;background-image:linear-gradient(90deg,#2b322c 0 10px,transparent 10px);background-size:20px 7px}
+.row::before{top:8px}.row::after{bottom:8px}
+.row .fr{min-width:0}
+.sheetnote{color:var(--dim);font-size:14px;margin-top:12px}
+/* features */
+.feat{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 48px;margin-top:20px}
+.feat div{padding:18px 0;border-top:1px solid var(--line)}
+.feat p{margin:0;color:var(--dim)}
+.two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:48px}
+ul.req{list-style:none;padding:0;margin:0}
+ul.req li{padding:12px 0;border-top:1px solid var(--line);display:flex;gap:12px}
+ul.req li::before{content:"";flex:none;width:10px;height:10px;margin-top:8px;border-radius:2px;background:var(--lime)}
+.muted{color:var(--dim)}
+.final{background:var(--lime);color:#070908}
+.final h2{font-size:clamp(28px,3.6vw + 14px,60px);letter-spacing:-.03em}
+.final .btn.p{background:#070908;color:var(--lime)}
+.final .btn.s{border-color:#070908;color:#070908}
+footer{font-size:14px;color:var(--dim)}
+footer .wrap{display:flex;gap:16px 32px;flex-wrap:wrap;justify-content:space-between}
+@media(max-width:900px){.hero{grid-template-columns:1fr}.pipe{grid-template-columns:repeat(2,minmax(0,1fr))}.st:first-child{border-radius:12px 0 0 0}.st:nth-child(2){border-radius:0 12px 0 0}.st:nth-child(3){border-radius:0 0 0 12px}.st:last-child{border-radius:0 0 12px 0}.two{grid-template-columns:1fr;gap:32px}}
+@media(max-width:600px){nav a.l{display:none}.feat{grid-template-columns:1fr}.pipe{grid-template-columns:1fr}.st,.st:first-child,.st:nth-child(2),.st:nth-child(3),.st:last-child{border-radius:10px}.pipe{gap:8px}}
+@media(max-width:600px){.band{padding-block:36px}.hero{text-align:center;justify-items:center;gap:18px}.hero p{margin-inline:auto;font-size:16px}.cta{justify-content:center;gap:10px}.btn{min-height:44px;padding:0 18px;font-size:15px}.ver{text-align:center;font-size:12px}.final .wrap{text-align:center}.final p{margin-inline:auto}.stripnav{justify-content:center}.sheet{padding:8px;gap:8px}.row{padding:18px 6px;gap:6px}nav{padding-block:14px}nav .brand svg{width:30px;height:30px}h3{font-size:17px}}
+@media(prefers-reduced-motion:no-preference){.frames{scroll-behavior:smooth}}
+</style>
+</head>
+<body>
+<div class="band" style="padding-block:0">
+  <nav class="wrap">
+    <a class="brand" href="#top" aria-label="Unspektrawesome home">
+      <svg viewBox="0 0 108 108" aria-hidden="true"><rect width="108" height="108" rx="26" fill="#070908"/><circle cx="54" cy="54" r="46" fill="#152017"/><path fill="#DDFE52" fill-rule="evenodd" d="M54,24A30,30 0,1 0,54 84A30,30 0,1 0,54 24M54,32A22,22 0,1 1,54 76A22,22 0,1 1,54 32"/><path fill="#DDFE52" d="M50,34L66,34L58,48L42,48z"/><path fill="#AFC83F" d="M69,38L77,52L61,52L53,38z"/><path fill="#DDFE52" d="M76,57L68,71L60,57L68,43z"/><path fill="#AFC83F" d="M58,74L42,74L50,60L66,60z"/><path fill="#DDFE52" d="M39,70L31,56L47,56L55,70z"/><path fill="#AFC83F" d="M32,51L40,37L48,51L40,65z"/><circle cx="54" cy="54" r="10" fill="#070908"/></svg>
+      Unspektrawesome
+    </a>
+    <a class="l" href="#samples">Samples</a>
+    <a class="l" href="#how">How it works</a>
+    <a class="l" href="#features">Features</a>
+  </nav>
+</div>
+
+<header class="band" id="top" style="padding-top:clamp(24px,4vw,56px)">
+  <div class="wrap hero">
+    <h1>Every frame, developed through a film simulation pipeline.</h1>
+    <div>
+      <p>A RAW camera for Android. It reads the sensor data and runs it through a simulation of real film stock, live in the viewfinder.</p>
+      <div class="cta">
+        <a class="btn p" href="https://github.com/JohnTheFarm3r/Unspektrawesome/releases/download/v1.3.7/Unspektrawesome-1.3.7.apk">Download v1.3.7</a>
+        <a class="btn s" href="https://github.com/JohnTheFarm3r/Unspektrawesome">View source</a>
+      </div>
+      <div class="ver mono">v1.3.7 · Android 11+ · free and open source (GPLv3)</div>
+    </div>
+  </div>
+</header>
+
+<section aria-label="Sample shots">
+  <div class="strip">
+    <div class="frames" id="frames"></div>
+  </div>
+  <div class="stripnav"><button id="prev" aria-label="Previous frame"><svg viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg></button><button id="next" aria-label="Next frame"><svg viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></button></div>
+</section>
+
+<section class="band" id="how">
+  <div class="wrap">
+    <h2>From sensor to print, in your pocket</h2>
+    <p class="muted" style="max-width:44em;margin:0">Most phone cameras hand you a finished picture. Unspektrawesome takes the raw data and runs it through spektrafilm's virtual negative, print and scan pipeline, built on spectral data from film and paper manufacturer data sheets. The Android port simplifies some steps to run in real time, so results can differ from the desktop version.</p>
+    <div class="pipe" id="pipe"></div>
+  </div>
+</section>
+
+<section class="band" id="samples" style="padding-top:0">
+  <div class="wrap">
+    <h2>Contact sheet</h2>
+    <p class="muted" style="margin:0">JPEGs straight out of the app. Click any frame to see it in full resolution.</p>
+    <div class="sheet" id="sheet"></div>
+  </div>
+</section>
+
+<section class="band" id="features" style="padding-top:0">
+  <div class="wrap">
+    <h2>What it does</h2>
+    <div class="feat" id="feat"></div>
+  </div>
+</section>
+
+<section class="band" style="padding-top:0" id="compat">
+  <div class="wrap">
+    <h2>Will it run on my phone?</h2>
+    <div class="two" style="margin-top:20px;align-items:center">
+      <ul class="req">
+        <li>Android 11 or newer</li>
+        <li>A 64-bit ARM phone</li>
+        <li><span><b>Minimum:</b> a GPU with Vulkan 1.1, Adreno 650 (Snapdragon 865) or equivalent</span></li>
+        <li><span><b>Recommended:</b> Adreno 7xx series or equivalent and above, for a smoother experience</span></li>
+        <li>A camera that gives apps raw sensor data</li>
+      </ul>
+      <div class="warn">
+        <h3>This app is demanding</h3>
+        <p>It's tested on current flagships down to the Snapdragon 865. Older and low-end phones may run slowly, or not at all, since the film simulation needs a strong GPU.</p>
+        <p>Snapdragon phones get the most testing. Phones with MediaTek or Google Tensor chips may run into issues that don't show up on Snapdragon. Every GPU brings its own drivers and quirks, which makes supporting a wide range of devices hard.</p>
+        <p>Expect more heat and battery drain than with your stock camera.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="band" style="padding-top:0">
+  <div class="wrap two">
+    <h2>Where the look comes from</h2>
+    <div><p class="muted" style="margin-top:0">The film simulation is <a href="https://github.com/andreavolpato/spektrafilm">spektrafilm</a> by Andrea Volpato, ported from <a href="https://spektrafilm.114c.de/">spektrafilm OFX</a> by chaert-s. Unspektrawesome is an unofficial, partial Android port and is not affiliated with the original project. All credit for the science and the profiles goes to them.</p>
+      <p class="muted" style="margin:0">Results can differ from the original spektrafilm pipeline. Running it on a wide range of smartphones took a lot of adapting: lighter number formats on the GPU, shortcuts in the viewfinder on older phones, and parts reshaped to fit how Android cameras deliver their data. Quality always comes first, but sometimes a trade-off is needed to make it run at all.</p></div>
+  </div>
+</section>
+
+<section class="band final">
+  <div class="wrap">
+    <h2>Load a roll.</h2>
+    <p style="max-width:36em;margin:0 0 20px">Free, open source, made in spare time out of love for film. A work in progress: things change often and some corners are rough.</p>
+    <div class="cta" style="margin-top:0">
+      <a class="btn p" href="https://github.com/JohnTheFarm3r/Unspektrawesome/releases/download/v1.3.7/Unspektrawesome-1.3.7.apk">Download v1.3.7</a>
+      <a class="btn s" href="https://github.com/JohnTheFarm3r/Unspektrawesome/releases">All releases</a>
+    </div>
+  </div>
+</section>
+
+<footer class="band" style="padding-block:28px">
+  <div class="wrap">
+    <span>© 2026 JohnTheFarm3r · GPLv3</span>
+    <span><a href="https://github.com/JohnTheFarm3r">github.com/JohnTheFarm3r</a></span>
+  </div>
+</footer>
+
+<script>
+{
+  const P = [[4096,3072],[4096,3072],[3072,4096],[4096,3072],[4096,3072],[4096,3072],[3072,3072],[4080,3072],[4080,3072],[4080,2294],[3072,4096],[4080,2914],[2914,4080],[2914,4080],[2720,4080],[4080,2720],[3064,4080],[2720,4080],[4080,3072],[2720,4080],[2720,4080],[2720,4080],[4080,2720],[2720,4080],[2720,4080],[2720,4080],[4080,2720],[2832,1888]];
+  const ph = i => ({n: "p" + String(i).padStart(2, "0") + ".jpg", r: P[i - 1][0] / P[i - 1][1]});
+  const frame = (i, g, style) => { const p = ph(i); return `<figure class="fr" style="${style}" data-lb="${g}" data-src="photos/thumb/${p.n}" data-full="photos/full/${p.n}" data-w="${P[i - 1][0]}" data-h="${P[i - 1][1]}" tabindex="0" role="button" aria-label="View photo full size"><img src="photos/thumb/${p.n}" alt="Sample photo" loading="lazy" decoding="async" draggable="false"></figure>`; };
+  const pick = [5, 9, 10, 13, 12, 16, 17, 19, 22, 23, 26, 28];
+  document.getElementById("frames").innerHTML = pick.map((n, i) => `<div class="cell"><i class="en">${i + 1} ▸ ${i + 1}A</i>${frame(n, "strip", `width:calc(var(--fh) * ${ph(n).r.toFixed(4)})`)}</div>`).join("");
+  const sheetEl = document.getElementById("sheet");
+  let target = 0;
+  const layout = () => {
+    const t = innerWidth < 600 ? 2 : innerWidth < 900 ? 3 : 4.4;
+    if (t === target) return;
+    target = t;
+    const rows = []; let row = [], sum = 0;
+    for (let i = 1; i <= P.length; i++) { row.push(i); sum += ph(i).r; if (sum >= t) { rows.push([row, sum]); row = []; sum = 0; } }
+    if (row.length) rows.push([row, sum]);
+    sheetEl.innerHTML = rows.map(([r, s]) => `<div class="row">${r.map(i => frame(i, "sheet", `flex:${ph(i).r.toFixed(4)} 1 0;aspect-ratio:${ph(i).r.toFixed(4)}`)).join("")}${s < t * .75 ? `<span style="flex:${(t - s).toFixed(3)} 1 0"></span>` : ""}</div>`).join("");
+  };
+  layout();
+  addEventListener("resize", layout);
+
+  const ic = {
+    exp: '<circle cx="28" cy="28" r="20" fill="none" stroke="#DDFE52" stroke-width="3"/><path d="M28 8v40M8 28h40" stroke="#AFC83F" stroke-width="2"/><circle cx="28" cy="28" r="6" fill="#DDFE52"/>',
+    dev: '<rect x="10" y="20" width="36" height="26" rx="4" fill="none" stroke="#DDFE52" stroke-width="3"/><path d="M14 34q7-6 14 0t14 0" fill="none" stroke="#AFC83F" stroke-width="3"/><path d="M18 20v-8h20v8" fill="none" stroke="#DDFE52" stroke-width="3"/>',
+    prn: '<rect x="12" y="10" width="32" height="38" rx="2" fill="none" stroke="#DDFE52" stroke-width="3"/><rect x="17" y="15" width="22" height="20" fill="#AFC83F"/>',
+    scn: '<path d="M8 40h40" stroke="#DDFE52" stroke-width="3"/><path d="M14 40l14-26 14 26" fill="none" stroke="#AFC83F" stroke-width="3"/><circle cx="28" cy="14" r="4" fill="#DDFE52"/>'
+  };
+  const steps = [
+    ["exp", "Exposure", "The linear RAW data is turned into spectral light and exposed onto a virtual negative, each layer with its own spectral sensitivity."],
+    ["dev", "Development", "Density curves form the dyes, and couplers model how the layers affect each other, shaping saturation and sharpness. Grain forms on the negative."],
+    ["prn", "Printing", "The negative is projected through a virtual enlarger with color filters onto print paper, which develops with its own density curves."],
+    ["scn", "Scanning", "The finished print is scanned with light reflected off it, giving the final image."]
+  ];
+  document.getElementById("pipe").innerHTML = steps.map(s => `<div class="st"><svg viewBox="0 0 56 56" aria-hidden="true">${ic[s[0]]}</svg><h3>${s[1]}</h3><p>${s[2]}</p></div>`).join("");
+
+  const feats = [
+    ["Live RAW viewfinder", "The film simulation runs on the GPU while you frame, through the same pipeline as your saved photos at a lower resolution."],
+    ["ISP viewfinder", "A lighter option that starts from the phone's own processed camera feed. It's an approximation, not an exact preview."],
+    ["20+ film stocks, several print papers", "From Portra and Ektar to Velvia and Tri-X, with controls for grain, diffusion and the look of the print."],
+    ["JPEG plus DNG", "Photos are saved as JPEG, with the original raw DNG kept alongside if you want it."],
+    ["Shoot now, develop later", "Save the raw shots and let the Gallery develop them afterward, entirely offline on your phone."],
+    ["Video", "The film look on video, with gyro-based stabilization and a choice of compressed or uncompressed audio."],
+    ["Panorama and 3×3", "Stitch several shots into a wide panorama or a 3×3 grid."],
+    ["Multi-frame merge", "Combines several frames of the same scene to reduce noise, for cleaner low-light shots."],
+    ["Focus tools", "Focus peaking and a focus loupe for precise manual focus."],
+    ["Lens profiles and color calibration", "Load lens profiles and color calibration files to match your phone's camera."],
+    ["Hot pixel removal", "Cleans up stuck bright pixels from the sensor."],
+    ["Custom film profiles", "Save your own film profiles, share them and import ones made by others."],
+    ["13 languages", "Plus your own translation, which you can import as a custom language."]
+  ];
+  document.getElementById("feat").innerHTML = feats.map(f => `<div><h3>${f[0]}</h3><p>${f[1]}</p></div>`).join("");
+
+  const fr = document.getElementById("frames");
+  const cells = () => [...fr.querySelectorAll(".cell")];
+  const pad = () => parseFloat(getComputedStyle(fr).paddingLeft) || 0;
+  const near = () => { let b = 0, bd = 1e9; cells().forEach((c, i) => { const d = Math.abs(c.offsetLeft - pad() - fr.scrollLeft); if (d < bd) { bd = d; b = i; } }); return b; };
+  const go = i => { const c = cells(); i = Math.max(0, Math.min(c.length - 1, i)); fr.scrollTo({left: c[i].offsetLeft - pad()}); };
+  const step = d => go(near() + d);
+  document.getElementById("prev").onclick = () => step(-1);
+  document.getElementById("next").onclick = () => step(1);
+  let dn = null, moved = false;
+  fr.addEventListener("pointerdown", e => { if (e.pointerType !== "mouse" || e.button !== 0) return; dn = {x: e.clientX, l: fr.scrollLeft}; moved = false; });
+  addEventListener("pointermove", e => {
+    if (!dn) return;
+    const dx = e.clientX - dn.x;
+    if (!moved && Math.abs(dx) > 5) { moved = true; fr.classList.add("drag"); }
+    if (moved) fr.scrollLeft = dn.l - dx;
+  });
+  addEventListener("pointerup", () => {
+    if (!dn) return;
+    dn = null;
+    if (!moved) return;
+    fr.classList.remove("drag");
+    go(near());
+  });
+  fr.addEventListener("click", e => { if (moved) { e.stopPropagation(); e.preventDefault(); moved = false; } }, true);
+  fr.addEventListener("dragstart", e => e.preventDefault());
+  fr.tabIndex = 0;
+  fr.addEventListener("keydown", e => { if (e.key === "ArrowLeft") step(-1); if (e.key === "ArrowRight") step(1); });
+}
+</script>
+
+<style>
+.lb{position:fixed;inset:0;z-index:100;background:#050605;display:grid;grid-template-rows:auto minmax(0,1fr);color:#f3f4ee;font:15px/1.4 Inter,system-ui,sans-serif;touch-action:none;overscroll-behavior:contain}
+.lb-top{display:flex;align-items:center;gap:8px;padding:calc(env(safe-area-inset-top,0px) + 10px) max(12px,env(safe-area-inset-right,0px)) 10px max(12px,env(safe-area-inset-left,0px));position:relative;z-index:3}
+.lb-count{font-variant-numeric:tabular-nums;color:#c9ccc2;white-space:nowrap}
+.lb-st{color:#7d8878;font-size:13px;margin-right:auto;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding-left:6px}
+.lb-zoom{display:flex;align-items:center;gap:2px;background:#ffffff10;border-radius:999px;padding:2px}
+.lb-pct{min-width:3.4em;height:36px;padding:0 4px;text-align:center;font:500 13px Inter,system-ui,sans-serif;font-variant-numeric:tabular-nums;color:#e6e8e0;background:none;border:0;cursor:pointer;border-radius:999px}
+.lb-pct:hover{color:#DDFE52}
+.lb-ib{width:40px;height:40px;border-radius:50%;border:1px solid #3a423a;background:#0b0d0bcc;color:#f3f4ee;display:grid;place-items:center;padding:0;cursor:pointer;flex:none;transition:color .15s,border-color .15s,opacity .15s}
+.lb-ib svg{width:20px;height:20px;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;display:block}
+.lb-ib:hover:not(:disabled){color:#DDFE52;border-color:#DDFE52}
+.lb-ib:disabled{opacity:.3;cursor:default}
+.lb-zoom .lb-ib{width:36px;height:36px;border:0;background:none}
+.lb-stage{position:relative;overflow:hidden;min-height:0}
+.lb-stage.zin{cursor:zoom-in}
+.lb-stage.zout{cursor:grab}
+.lb-stage.dragging{cursor:grabbing}
+.lb-track{display:flex;height:100%;will-change:transform;transition:transform .4s cubic-bezier(.2,.8,.2,1)}
+.lb-slide{flex:0 0 100%;height:100%;display:grid;place-items:center;padding:0 max(12px,4vw) calc(env(safe-area-inset-bottom,0px) + 12px);overflow:hidden}
+.lb-slide img{max-width:none;max-height:none;display:block;user-select:none;-webkit-user-drag:none;transform-origin:50% 50%;transition:transform .34s cubic-bezier(.2,.8,.2,1);will-change:transform}
+.lb.live .lb-track,.lb.live .lb-slide img{transition:none}
+.lb-nav{position:absolute;top:50%;margin-top:-24px;width:48px;height:48px;z-index:2}
+.lb-prev{left:max(12px,env(safe-area-inset-left,0px))}
+.lb-next{right:max(12px,env(safe-area-inset-right,0px))}
+.lb-hint{position:absolute;left:50%;bottom:calc(env(safe-area-inset-bottom,0px) + 22px);transform:translateX(-50%);background:#0b0d0be6;border:1px solid #3a423a;border-radius:999px;padding:9px 16px;font-size:13px;color:#e6e8e0;white-space:nowrap;pointer-events:none;transition:opacity .5s;z-index:2;max-width:calc(100% - 32px);overflow:hidden;text-overflow:ellipsis}
+.lb-hint.off{opacity:0}
+[data-lb]{cursor:zoom-in}
+[data-lb]:focus-visible{outline:3px solid #DDFE52;outline-offset:3px}
+@media(max-width:600px){.lb-nav{display:none}.lb-st{display:none}.lb-count{margin-right:auto}.lb-ib{width:38px;height:38px}}
+@media(prefers-reduced-motion:reduce){.lb-track,.lb-slide img,.lb-hint{transition:none}}
+</style>
+<div class="lb" id="lb" hidden role="dialog" aria-modal="true" aria-label="Photo viewer">
+  <div class="lb-top">
+    <span class="lb-count" id="lbCount"></span><span class="lb-st" id="lbSt"></span>
+    <div class="lb-zoom">
+      <button class="lb-ib" id="lbOut" aria-label="Zoom out"><svg viewBox="0 0 24 24"><path d="M5 12h14"/></svg></button>
+      <button class="lb-pct" id="lbPct" aria-label="Fit to screen">Fit</button>
+      <button class="lb-ib" id="lbIn" aria-label="Zoom in"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
+    </div>
+    <button class="lb-ib" id="lbClose" aria-label="Close viewer"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+  </div>
+  <div class="lb-stage" id="lbStage">
+    <div class="lb-track" id="lbTrack"></div>
+    <button class="lb-ib lb-nav lb-prev" id="lbPrev" aria-label="Previous photo"><svg viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg></button>
+    <button class="lb-ib lb-nav lb-next" id="lbNext" aria-label="Next photo"><svg viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></button>
+    <div class="lb-hint off" id="lbHint"></div>
+  </div>
+</div>
+<script>
+{
+  const $ = id => document.getElementById(id);
+  const lb = $("lb"), stage = $("lbStage"), tr = $("lbTrack"), cnt = $("lbCount"), st = $("lbSt"), pct = $("lbPct"), hint = $("lbHint");
+  const coarse = () => matchMedia("(pointer:coarse)").matches;
+  let items = [], cur = 0, back = null, z = {s: 1, x: 0, y: 0}, hintT = 0, wheelT = 0;
+  const img = i => tr.children[i] && tr.children[i].querySelector("img");
+  const fitW = () => (img(cur) && img(cur).clientWidth) || 1;
+  const fullW = () => +(items[cur] && items[cur].dataset.w) || fitW();
+  const maxS = () => Math.max(3, fullW() / fitW() * 1.5);
+  const oneToOne = () => Math.max(2, fullW() / fitW());
+  const live = on => lb.classList.toggle("live", on);
+  const clampXY = () => {
+    const im = img(cur); if (!im) return;
+    const sl = im.parentElement, mx = Math.max(0, (im.clientWidth * z.s - sl.clientWidth) / 2), my = Math.max(0, (im.clientHeight * z.s - sl.clientHeight) / 2);
+    z.x = Math.min(mx, Math.max(-mx, z.x)); z.y = Math.min(my, Math.max(-my, z.y));
+  };
+  const apply = () => {
+    const im = img(cur);
+    if (im) im.style.transform = `translate(${z.x}px,${z.y}px) scale(${z.s})`;
+    const zoomed = z.s > 1.01;
+    stage.classList.toggle("zin", !zoomed && !coarse());
+    stage.classList.toggle("zout", zoomed);
+    pct.textContent = zoomed ? Math.round(z.s * fitW() / fullW() * 100) + "%" : "Fit";
+    $("lbOut").disabled = !zoomed;
+    $("lbIn").disabled = z.s >= maxS() - .01;
+  };
+  const center = (cx, cy) => { const r = stage.getBoundingClientRect(); return [cx - r.left - r.width / 2, cy - r.top - r.height / 2]; };
+  const zoomTo = (ns, px = 0, py = 0) => {
+    ns = Math.min(maxS(), Math.max(1, ns));
+    z.x = px - (px - z.x) * (ns / z.s); z.y = py - (py - z.y) * (ns / z.s); z.s = ns;
+    if (ns <= 1.001) z = {s: 1, x: 0, y: 0};
+    clampXY(); apply();
+  };
+  const toggleZoom = (px, py) => z.s > 1.01 ? zoomTo(1) : zoomTo(oneToOne(), px, py);
+  const pos = (dx = 0) => { tr.style.transform = `translateX(${-cur * stage.clientWidth + dx}px)`; };
+  const status = () => { const im = img(cur); st.textContent = im && im.dataset.state === "loading" ? "Loading full resolution" : ""; };
+  const load = i => {
+    const im = img(i);
+    if (!im || im.dataset.state || !im.dataset.full) return;
+    im.dataset.state = "loading";
+    const pre = new Image();
+    pre.onload = () => { im.src = pre.src; im.dataset.state = "ok"; if (i === cur) apply(); status(); };
+    pre.onerror = () => { im.dataset.state = "err"; status(); };
+    pre.src = im.dataset.full;
+  };
+  const fit = () => {
+    const sl = tr.children[0]; if (!sl) return;
+    const cs = getComputedStyle(sl);
+    const W = sl.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight), H = sl.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom);
+    [...tr.children].forEach(s => {
+      const im = s.querySelector("img"), r = +im.dataset.r || (im.naturalWidth / im.naturalHeight) || 1.5, w = Math.min(W, H * r);
+      im.style.width = w + "px"; im.style.height = w / r + "px";
+    });
+  };
+  const go = (i, anim = true) => {
+    if (!items.length) return;
+    fit();
+    const old = img(cur); if (old) old.style.transform = "";
+    z = {s: 1, x: 0, y: 0};
+    cur = Math.max(0, Math.min(items.length - 1, i));
+    if (!anim) live(true);
+    pos();
+    if (!anim) { void tr.offsetWidth; live(false); }
+    cnt.textContent = (cur + 1) + " / " + items.length;
+    load(cur); load(cur + 1); load(cur - 1); status(); apply();
+    $("lbPrev").disabled = cur === 0; $("lbNext").disabled = cur === items.length - 1;
+  };
+  const showHint = () => {
+    hint.textContent = coarse() ? "Pinch or double-tap to zoom, swipe for more" : "Click or scroll to zoom, drag to move around";
+    hint.classList.remove("off"); clearTimeout(hintT); hintT = setTimeout(() => hint.classList.add("off"), 3400);
+  };
+  const open = el => {
+    items = [...document.querySelectorAll("[data-lb]")].filter(o => o.dataset.lb === el.dataset.lb);
+    tr.innerHTML = items.map(() => '<div class="lb-slide"><img alt="Sample photo" draggable="false"></div>').join("");
+    items.forEach((o, i) => { const im = img(i); im.dataset.r = (+o.dataset.w / +o.dataset.h) || ""; im.src = o.dataset.src || ""; im.dataset.full = o.dataset.full || ""; im.onload = () => { if (i === cur) apply(); }; });
+    back = document.activeElement; lb.hidden = false; document.documentElement.style.overflow = "hidden";
+    cur = items.indexOf(el);
+    requestAnimationFrame(() => { go(cur, false); showHint(); });
+    $("lbClose").focus();
+  };
+  const close = () => { lb.hidden = true; document.documentElement.style.overflow = ""; if (back) back.focus(); };
+
+  const pts = new Map();
+  let g = null, moved = false, lastTap = 0, lastXY = [0, 0];
+  stage.addEventListener("pointerdown", e => {
+    if (e.target.closest("button")) return;
+    stage.setPointerCapture(e.pointerId);
+    pts.set(e.pointerId, [e.clientX, e.clientY]);
+    if (pts.size === 1) { moved = false; g = {mode: z.s > 1.01 ? "pan" : "swipe", x0: e.clientX, y0: e.clientY, zx: z.x, zy: z.y, t: performance.now()}; }
+    else if (pts.size === 2) {
+      const [a, b] = [...pts.values()];
+      pos(); moved = true;
+      g = {mode: "pinch", d0: Math.hypot(a[0] - b[0], a[1] - b[1]) || 1, s0: z.s, m0: center((a[0] + b[0]) / 2, (a[1] + b[1]) / 2), zx: z.x, zy: z.y};
+    }
+    live(true);
+  });
+  stage.addEventListener("pointermove", e => {
+    if (!pts.has(e.pointerId)) return;
+    pts.set(e.pointerId, [e.clientX, e.clientY]);
+    if (!g) return;
+    if (g.mode === "pinch" && pts.size >= 2) {
+      const [a, b] = [...pts.values()];
+      const ns = Math.min(maxS() * 1.15, Math.max(.75, g.s0 * Math.hypot(a[0] - b[0], a[1] - b[1]) / g.d0));
+      const m = center((a[0] + b[0]) / 2, (a[1] + b[1]) / 2);
+      z.x = m[0] - (g.m0[0] - g.zx) * (ns / g.s0); z.y = m[1] - (g.m0[1] - g.zy) * (ns / g.s0); z.s = ns;
+      apply();
+    } else if (g.mode === "pan") {
+      const dx = e.clientX - g.x0, dy = e.clientY - g.y0;
+      if (Math.abs(dx) + Math.abs(dy) > 4) { moved = true; stage.classList.add("dragging"); }
+      z.x = g.zx + dx; z.y = g.zy + dy; clampXY(); apply();
+    } else if (g.mode === "swipe") {
+      const dx = e.clientX - g.x0;
+      if (Math.abs(dx) > 4) { moved = true; stage.classList.add("dragging"); }
+      pos((cur === 0 && dx > 0) || (cur === items.length - 1 && dx < 0) ? dx / 3 : dx);
+    }
+  });
+  const settle = () => { if (z.s < 1.01) z = {s: 1, x: 0, y: 0}; else { z.s = Math.min(z.s, maxS()); clampXY(); } apply(); };
+  const up = e => {
+    if (!pts.has(e.pointerId)) return;
+    pts.delete(e.pointerId);
+    stage.classList.remove("dragging");
+    if (g && g.mode === "pinch") {
+      live(false); settle();
+      if (pts.size === 1) { const [p] = [...pts.values()]; g = {mode: z.s > 1.01 ? "pan" : "none", x0: p[0], y0: p[1], zx: z.x, zy: z.y}; live(true); }
+      else if (!pts.size) g = null;
+      return;
+    }
+    if (pts.size) return;
+    live(false);
+    if (g && g.mode === "swipe" && moved) {
+      const dx = e.clientX - g.x0, fast = Math.abs(dx) / (performance.now() - g.t) > .45 && Math.abs(dx) > 30, w = stage.clientWidth;
+      if (dx < -w * .18 || (fast && dx < 0)) go(cur + 1); else if (dx > w * .18 || (fast && dx > 0)) go(cur - 1); else pos();
+    }
+    if (!moved && e.type === "pointerup") {
+      const [px, py] = center(e.clientX, e.clientY), now = performance.now();
+      if (e.pointerType === "mouse") toggleZoom(px, py);
+      else if (now - lastTap < 320 && Math.hypot(e.clientX - lastXY[0], e.clientY - lastXY[1]) < 32) { toggleZoom(px, py); lastTap = 0; }
+      else { lastTap = now; lastXY = [e.clientX, e.clientY]; }
+    }
+    g = null;
+  };
+  stage.addEventListener("pointerup", up);
+  stage.addEventListener("pointercancel", up);
+  stage.addEventListener("wheel", e => {
+    e.preventDefault();
+    const [px, py] = center(e.clientX, e.clientY);
+    live(true);
+    zoomTo(z.s * Math.exp(-e.deltaY * (e.ctrlKey ? .01 : .0022)), px, py);
+    clearTimeout(wheelT); wheelT = setTimeout(() => live(false), 140);
+  }, {passive: false});
+
+  document.addEventListener("click", e => { const t = e.target.closest && e.target.closest("[data-lb]"); if (t && lb.hidden) { e.preventDefault(); open(t); } });
+  document.addEventListener("keydown", e => {
+    if (lb.hidden) { const t = e.target.closest && e.target.closest("[data-lb]"); if (t && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); open(t); } return; }
+    if (e.key === "Escape") close();
+    else if (e.key === "ArrowRight") { e.preventDefault(); go(cur + 1); }
+    else if (e.key === "ArrowLeft") { e.preventDefault(); go(cur - 1); }
+    else if (e.key === "+" || e.key === "=") zoomTo(z.s * 1.6);
+    else if (e.key === "-") zoomTo(z.s / 1.6);
+    else if (e.key === "0") zoomTo(1);
+  });
+  $("lbIn").onclick = () => zoomTo(z.s * 1.6);
+  $("lbOut").onclick = () => zoomTo(z.s / 1.6);
+  $("lbPct").onclick = () => zoomTo(1);
+  $("lbClose").onclick = close;
+  $("lbPrev").onclick = () => go(cur - 1);
+  $("lbNext").onclick = () => go(cur + 1);
+  addEventListener("resize", () => { if (!lb.hidden) go(cur, false); });
+}
+</script>
+</body>
+</html>
