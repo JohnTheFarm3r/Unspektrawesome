@@ -38,6 +38,7 @@ import kotlin.math.ln
  */
 @Composable
 internal fun LensSectionHeading(number: Int, title: String, modifier: Modifier = Modifier, tag: String? = null) {
+    if (tag == null && repeatsTopicTitle(title)) { Box(settingsSearchTarget(title, heading = true)); return }
     val renderer = LocalAppLanguage.current.renderer
     Row(modifier.then(settingsSearchTarget(title, heading = true)).fillMaxWidth().padding(start = 4.dp, end = 4.dp, top = 16.dp, bottom = 4.dp)
         .semantics(mergeDescendants = true) { heading() },

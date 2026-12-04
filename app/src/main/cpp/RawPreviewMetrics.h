@@ -33,6 +33,9 @@ struct RawPreviewCpuTiming {
     double presentMs = 0;
     double wallMs = 0;
     double cameraGpuMs = 0;
+    double dspMs = 0;
+    double dspComputeMs = 0;
+    double dspWaitMs = 0;
 
     explicit RawPreviewCpuTiming(bool measurePipeline = false)
     {
@@ -203,13 +206,13 @@ private:
         if (logging_) log(
             "frame reuse=%d tiled=%d spektra=%d raster=%d texture=%d unpack=%d prefilter=%d raw_w=%d raw_h=%d width=%d height=%d format=%d cfa=%d map_w=%u map_h=%u remosaic_w=%u remosaic_h=%u "
             "gpu_available=%d clock_disjoint=%d remosaic_gpu_ms=%.6f raw_gpu_ms=%.6f gpu_span_ms=%.6f prepare_gpu_ms=%.6f cpu_wall_ms=%.3f fence_ms=%.3f upload_ms=%.3f acquire_ms=%.3f spektra_cpu_ms=%.3f present_cpu_ms=%.3f camera_gpu_ms=%.6f chroma=%d chroma_gpu_ms=%.6f "
-            "processing_gpu_ms=%.6f raw_to_present_gap_ms=%.6f present_gpu_ms=%.6f video_gpu_ms=%.6f",
+            "processing_gpu_ms=%.6f raw_to_present_gap_ms=%.6f present_gpu_ms=%.6f video_gpu_ms=%.6f dsp_ms=%.3f dsp_compute_ms=%.3f dsp_wait_ms=%.3f",
             reuse_, tiled_, spektra_, raster_, texture_, unpack_, prefilter_, dimensions_[0], dimensions_[1], dimensions_[2], dimensions_[3],
             format_, cfa_, mapWidth_, mapHeight_, remosaicWidth_, remosaicHeight_,
             available, available && (rawMs < 0 || spanMs < 0), remosaicMs, rawMs, spanMs,
             prepareMs >= 0 && remosaicMs >= 0 ? prepareMs - remosaicMs : -1.0,
             cpu_.wallMs, cpu_.fenceMs, cpu_.uploadMs, cpu_.acquireMs, cpu_.spektraMs, cpu_.presentMs, cpu_.cameraGpuMs,
-            chroma_, chromaMs, processingMs, gapMs, presentMs, videoMs);
+            chroma_, chromaMs, processingMs, gapMs, presentMs, videoMs, cpu_.dspMs, cpu_.dspComputeMs, cpu_.dspWaitMs);
         return rawMs >= 0 ? spanMs : -1.0;
     }
 

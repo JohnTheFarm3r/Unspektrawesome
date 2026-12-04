@@ -31,7 +31,8 @@ internal typealias LensFrameRateCheck = suspend (CameraDescriptor, LensProfile) 
 
 @Composable
 internal fun LensCaptureControls(camera: CameraDescriptor, profile: LensProfile, rail: LensRailPreview,
-    onCheck: LensFrameRateCheck?, isActive: Boolean = true, onChange: (LensProfile) -> Unit) {
+    onCheck: LensFrameRateCheck?, isActive: Boolean = true, sections: Set<Int> = setOf(3, 4, 5, 6),
+    onChange: (LensProfile) -> Unit) {
     val context = LocalContext.current
     val store = remember(context) { RawFrameRateStore(context) }
     var reportRevision by remember { mutableIntStateOf(0) }
@@ -55,150 +56,156 @@ internal fun LensCaptureControls(camera: CameraDescriptor, profile: LensProfile,
     val renderer = LocalAppLanguage.current.renderer
     val readings = report?.readings?.takeIf { showResults }.orEmpty()
     Column(Modifier.fillMaxWidth()) {
-        LensSectionHeading(3, "Frame rate")
-        FrameRateStage(capture, readings)
-        DiagramDropdownField("ISP COMPANION SURFACE", capture.ispSurface.label, null, ispExpanded, enabled = !checking,
-            number = 1, onExpand = { if (!checking) ispExpanded = true }, onDismiss = { ispExpanded = false }) {
-            IspPreviewSurface.entries.forEach { mode ->
-                DiagramMenuItem(mode.label, selected = mode == capture.ispSurface) {
-                    onChange(profile.copy(capture = capture.copy(ispSurface = mode))); ispExpanded = false
-                }
-            }
-        }
-        DiagramDropdownField("RAW FRAME RATE",
-            capture.frameRate?.let { fps -> renderer.format("{fps} fps", mapOf("fps" to fps)) } ?: "Lens default", null,
-            fpsExpanded, enabled = !checking, translateValue = capture.frameRate == null, number = 2,
-            onExpand = { if (!checking) fpsExpanded = true }, onDismiss = { fpsExpanded = false }) {
-            DiagramMenuItem("Lens default", selected = capture.frameRate == null) {
-                onChange(profile.copy(capture = capture.copy(frameRate = null))); fpsExpanded = false
-            }
-            (LensFrameRates.advertised(camera) + report?.supported.orEmpty()).distinct().sorted().forEach { rate ->
-                DiagramMenuItem(renderer.format("{fps} fps", mapOf("fps" to rate)), selected = capture.frameRate == rate,
-                    translate = false) {
-                    onChange(profile.copy(capture = capture.copy(frameRate = rate))); fpsExpanded = false
-                }
-            }
-        }
-        SettingsFieldPair(
-            first = { modifier ->
-                ProfileNumberField("Custom requested FPS", capture.frameRate?.toString().orEmpty(), !checking, modifier,
-                    valid = { it.toIntOrNull() in 1..1000 }) { value ->
-                    onChange(profile.copy(capture = capture.copy(frameRate = value.toInt())))
-                }
-            },
-            second = { modifier ->
-                ProfileNumberField("RAW request batch size", capture.requestBatchSize.toString(), !checking, modifier,
-                    number = 3, valid = { it.toIntOrNull() in 1..32 }) { value ->
-                    onChange(profile.copy(capture = capture.copy(requestBatchSize = value.toInt())))
-                }
-            },
-        )
-        DiagramHint("Keep 1 unless the camera mode requires grouped RAW requests.")
-        if (onCheck != null) DiagramButtonRow {
-            DiagramButton(if (checking) "Checking RAW frame rates…" else "Check frame rates",
-                Modifier.testTag("Check frame rates"), enabled = isActive && !checking, symbol = SettingsSymbol.Update,
-                accent = true, onClick = {
-                    scope.launch {
-                        checking = true
-                        failed = false
-                        showResults = false
-                        try {
-                            onCheck(camera, profile)
-                            reportRevision++
-                            showResults = active
-                        }
-                        catch (cancel: CancellationException) { throw cancel }
-                        catch (_: Exception) { failed = true }
-                        finally { checking = false }
+        if (3 in sections) {
+            LensSectionHeading(3, "Frame rate")
+            FrameRateStage(capture, readings)
+            DiagramDropdownField("ISP COMPANION SURFACE", capture.ispSurface.label, null, ispExpanded, enabled = !checking,
+                number = 1, onExpand = { if (!checking) ispExpanded = true }, onDismiss = { ispExpanded = false }) {
+                IspPreviewSurface.entries.forEach { mode ->
+                    DiagramMenuItem(mode.label, selected = mode == capture.ispSurface) {
+                        onChange(profile.copy(capture = capture.copy(ispSurface = mode))); ispExpanded = false
                     }
-                })
-        }
-        if (failed) DiagramHint("Frame rate check failed. Close other camera apps and try again.", warning = true)
-        if (readings.isNotEmpty()) Column(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            readings.forEach { reading ->
-                val measured = reading.measured
-                if (measured != null) Text("Requested {requested} fps: measured {measured} fps",
-                    arguments = mapOf("requested" to reading.requested, "measured" to String.format(Locale.ROOT, "%.1f", measured)),
-                    color = if (reading.supported) CameraColors.Accent else Diagram.Hint, fontSize = 11.sp, lineHeight = 16.sp,
-                    fontFamily = Diagram.Mono)
-                else Text("Requested {requested} fps: unavailable", arguments = mapOf("requested" to reading.requested),
-                    color = Diagram.Hint, fontSize = 11.sp, lineHeight = 16.sp, fontFamily = Diagram.Mono)
+                }
             }
-        }
-
-        LensSectionHeading(4, "Frame averaging")
-        FrameAveragingStage(capture)
-        SettingsFieldPair(
-            first = { modifier ->
-                ProfileNumberField("Source frames per output", capture.frameInterval.toString(), !checking, modifier,
-                    number = 1, valid = { it.toIntOrNull() in 1..120 }) { value ->
-                    val interval = value.toInt()
-                    onChange(profile.copy(capture = capture.copy(frameInterval = interval, averageFrames = minOf(capture.averageFrames, interval))))
+            DiagramDropdownField("RAW FRAME RATE",
+                capture.frameRate?.let { fps -> renderer.format("{fps} fps", mapOf("fps" to fps)) } ?: "Lens default", null,
+                fpsExpanded, enabled = !checking, translateValue = capture.frameRate == null, number = 2,
+                onExpand = { if (!checking) fpsExpanded = true }, onDismiss = { fpsExpanded = false }) {
+                DiagramMenuItem("Lens default", selected = capture.frameRate == null) {
+                    onChange(profile.copy(capture = capture.copy(frameRate = null))); fpsExpanded = false
                 }
-            },
-            second = { modifier ->
-                ProfileNumberField("Frames to average", capture.averageFrames.toString(), !checking, modifier,
-                    number = 2, valid = { it.toIntOrNull() in 1..capture.frameInterval }) { value ->
-                    onChange(profile.copy(capture = capture.copy(averageFrames = value.toInt())))
+                (LensFrameRates.advertised(camera) + report?.supported.orEmpty()).distinct().sorted().forEach { rate ->
+                    DiagramMenuItem(renderer.format("{fps} fps", mapOf("fps" to rate)), selected = capture.frameRate == rate,
+                        translate = false) {
+                        onChange(profile.copy(capture = capture.copy(frameRate = rate))); fpsExpanded = false
+                    }
                 }
-            },
-        )
-        DiagramHint("Frames to average goes up to the first value. Lowering the first value lowers it too.")
-
-        LensSectionHeading(5, "Multi-frame merge")
-        MergeStage(capture)
-        DiagramSwitchRow("Multi-frame merge", capture.mergeEnabled, enabled = !checking) { enabled ->
-            onChange(profile.copy(capture = capture.copy(mergeEnabled = enabled)))
-        }
-        val mergeEnabled = !checking && capture.mergeEnabled
-        MergeSliderSetting("Frames to merge", "{frames} frames", mapOf("frames" to capture.mergeFrames),
-            capture.mergeFrames.toFloat(), mergeEnabled, number = 1,
-            valueRange = LensCaptureSettings.MERGE_FRAMES_MIN.toFloat()..LensCaptureSettings.MERGE_FRAMES_MAX.toFloat(), valueStep = 1f,
-            endpoints = "${LensCaptureSettings.MERGE_FRAMES_MIN}" to "${LensCaptureSettings.MERGE_FRAMES_MAX}", translateEndpoints = false,
-            hint = "More frames lower noise further but take longer to merge.") { value ->
-            onChange(profile.copy(capture = capture.copy(mergeFrames = value.roundToInt()
-                .coerceIn(LensCaptureSettings.MERGE_FRAMES_MIN, LensCaptureSettings.MERGE_FRAMES_MAX))))
-        }
-        MergeSliderSetting("Motion sensitivity", "{value1}%", mapOf("value1" to (capture.mergeMotion * 100).roundToInt()),
-            capture.mergeMotion, mergeEnabled, number = 2, endpoints = "Lower noise" to "Less ghosting",
-            hint = "Low values blend more frames for less noise, but moving subjects can ghost.") { value ->
-            onChange(profile.copy(capture = capture.copy(mergeMotion = value.coerceIn(0f, 1f))))
-        }
-
-        // The look controls sit right under the drawing, one at a time, so the drawing stays in view while they change.
-        var lookTab by rememberSaveable(profile.id) { mutableIntStateOf(0) }
-        val search = LocalSettingsSearch.current
-        LaunchedEffect(search?.pending?.title) {
-            LENS_BUTTON_LOOK_TERMS.indexOf(search?.pending?.title).takeIf { it >= 0 }?.let { lookTab = it }
-        }
-        LensSectionHeading(6, "Lens button")
-        // Search brings the drawing and the controls into view together.
-        Column(LENS_BUTTON_LOOK_TERMS.fold(Modifier.fillMaxWidth() as Modifier) { modifier, term ->
-            modifier.then(settingsSearchTarget(term))
-        }) {
-            LensButtonStage(profile, camera, rail, focus = LENS_BUTTON_LOOK_NUMBERS[lookTab])
-            LensButtonLookPanel(profile, camera, lookTab, { lookTab = it }, onChange)
-        }
-        DiagramSwitchRow("Separate lens button", profile.button.ownButton, number = 3,
-            detail = "Adds a button for this profile next to its lens. Holding either button still lists every profile of the lens.") {
-            onChange(profile.copy(button = profile.button.copy(ownButton = it)))
-        }
-        ProfileNumberField("Focal length factor", profile.focalLength.factor.toString(), !checking, Modifier.fillMaxWidth(),
-            number = 1, valid = { it.toFloatOrNull()?.let { factor -> factor.isFinite() && factor in .1f..20f } == true }) { value ->
-            onChange(profile.copy(focalLength = profile.focalLength.copy(factor = value.toFloat())))
-        }
-        DiagramDropdownField("LENS BUTTON LABEL", profile.focalLength.label.label, null, labelExpanded, number = 2,
-            onExpand = { labelExpanded = true }, onDismiss = { labelExpanded = false }) {
-            LensFocalLengthLabel.entries.forEach { label ->
-                DiagramMenuItem(label.label, selected = label == profile.focalLength.label) {
-                    onChange(profile.copy(focalLength = profile.focalLength.copy(label = label))); labelExpanded = false
+            }
+            SettingsFieldPair(
+                first = { modifier ->
+                    ProfileNumberField("Custom requested FPS", capture.frameRate?.toString().orEmpty(), !checking, modifier,
+                        valid = { it.toIntOrNull() in 1..1000 }) { value ->
+                        onChange(profile.copy(capture = capture.copy(frameRate = value.toInt())))
+                    }
+                },
+                second = { modifier ->
+                    ProfileNumberField("RAW request batch size", capture.requestBatchSize.toString(), !checking, modifier,
+                        number = 3, valid = { it.toIntOrNull() in 1..32 }) { value ->
+                        onChange(profile.copy(capture = capture.copy(requestBatchSize = value.toInt())))
+                    }
+                },
+            )
+            DiagramHint("Keep 1 unless the camera mode requires grouped RAW requests.")
+            if (onCheck != null) DiagramButtonRow {
+                DiagramButton(if (checking) "Checking RAW frame rates…" else "Check frame rates",
+                    Modifier.testTag("Check frame rates"), enabled = isActive && !checking, symbol = SettingsSymbol.Update,
+                    accent = true, onClick = {
+                        scope.launch {
+                            checking = true
+                            failed = false
+                            showResults = false
+                            try {
+                                onCheck(camera, profile)
+                                reportRevision++
+                                showResults = active
+                            }
+                            catch (cancel: CancellationException) { throw cancel }
+                            catch (_: Exception) { failed = true }
+                            finally { checking = false }
+                        }
+                    })
+            }
+            if (failed) DiagramHint("Frame rate check failed. Close other camera apps and try again.", warning = true)
+            if (readings.isNotEmpty()) Column(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                readings.forEach { reading ->
+                    val measured = reading.measured
+                    if (measured != null) Text("Requested {requested} fps: measured {measured} fps",
+                        arguments = mapOf("requested" to reading.requested, "measured" to String.format(Locale.ROOT, "%.1f", measured)),
+                        color = if (reading.supported) CameraColors.Accent else Diagram.Hint, fontSize = 11.sp, lineHeight = 16.sp,
+                        fontFamily = Diagram.Mono)
+                    else Text("Requested {requested} fps: unavailable", arguments = mapOf("requested" to reading.requested),
+                        color = Diagram.Hint, fontSize = 11.sp, lineHeight = 16.sp, fontFamily = Diagram.Mono)
                 }
             }
         }
-        DiagramButtonRow {
-            DiagramButton("Reset button look", enabled = profile.button.customLook, symbol = SettingsSymbol.Reset) {
-                onChange(profile.copy(button = LensButtonStyle(ownButton = profile.button.ownButton)))
+        if (4 in sections) {
+            LensSectionHeading(4, "Frame averaging")
+            FrameAveragingStage(capture)
+            SettingsFieldPair(
+                first = { modifier ->
+                    ProfileNumberField("Source frames per output", capture.frameInterval.toString(), !checking, modifier,
+                        number = 1, valid = { it.toIntOrNull() in 1..120 }) { value ->
+                        val interval = value.toInt()
+                        onChange(profile.copy(capture = capture.copy(frameInterval = interval, averageFrames = minOf(capture.averageFrames, interval))))
+                    }
+                },
+                second = { modifier ->
+                    ProfileNumberField("Frames to average", capture.averageFrames.toString(), !checking, modifier,
+                        number = 2, valid = { it.toIntOrNull() in 1..capture.frameInterval }) { value ->
+                        onChange(profile.copy(capture = capture.copy(averageFrames = value.toInt())))
+                    }
+                },
+            )
+            DiagramHint("Frames to average goes up to the first value. Lowering the first value lowers it too.")
+        }
+        if (5 in sections) {
+            LensSectionHeading(5, "Multi-frame merge")
+            MergeStage(capture)
+            DiagramSwitchRow("Multi-frame merge", capture.mergeEnabled, enabled = !checking) { enabled ->
+                onChange(profile.copy(capture = capture.copy(mergeEnabled = enabled)))
+            }
+            val mergeEnabled = !checking && capture.mergeEnabled
+            MergeSliderSetting("Frames to merge", "{frames} frames", mapOf("frames" to capture.mergeFrames),
+                capture.mergeFrames.toFloat(), mergeEnabled, number = 1,
+                valueRange = LensCaptureSettings.MERGE_FRAMES_MIN.toFloat()..LensCaptureSettings.MERGE_FRAMES_MAX.toFloat(), valueStep = 1f,
+                endpoints = "${LensCaptureSettings.MERGE_FRAMES_MIN}" to "${LensCaptureSettings.MERGE_FRAMES_MAX}", translateEndpoints = false,
+                hint = "More frames lower noise further but take longer to merge.") { value ->
+                onChange(profile.copy(capture = capture.copy(mergeFrames = value.roundToInt()
+                    .coerceIn(LensCaptureSettings.MERGE_FRAMES_MIN, LensCaptureSettings.MERGE_FRAMES_MAX))))
+            }
+            MergeSliderSetting("Motion sensitivity", "{value1}%", mapOf("value1" to (capture.mergeMotion * 100).roundToInt()),
+                capture.mergeMotion, mergeEnabled, number = 2, endpoints = "Lower noise" to "Less ghosting",
+                hint = "Low values blend more frames for less noise, but moving subjects can ghost.") { value ->
+                onChange(profile.copy(capture = capture.copy(mergeMotion = value.coerceIn(0f, 1f))))
+            }
+
+            // The look controls sit right under the drawing, one at a time, so the drawing stays in view while they change.
+        }
+        if (6 in sections) {
+            var lookTab by rememberSaveable(profile.id) { mutableIntStateOf(0) }
+            val search = LocalSettingsSearch.current
+            LaunchedEffect(search?.pending?.title) {
+                LENS_BUTTON_LOOK_TERMS.indexOf(search?.pending?.title).takeIf { it >= 0 }?.let { lookTab = it }
+            }
+            LensSectionHeading(6, "Lens button")
+            // Search brings the drawing and the controls into view together.
+            Column(LENS_BUTTON_LOOK_TERMS.fold(Modifier.fillMaxWidth() as Modifier) { modifier, term ->
+                modifier.then(settingsSearchTarget(term))
+            }) {
+                LensButtonStage(profile, camera, rail, focus = LENS_BUTTON_LOOK_NUMBERS[lookTab])
+                LensButtonLookPanel(profile, camera, lookTab, { lookTab = it }, onChange)
+            }
+            DiagramSwitchRow("Separate lens button", profile.button.ownButton, number = 3,
+                detail = "Adds a button for this profile next to its lens. Holding either button still lists every profile of the lens.") {
+                onChange(profile.copy(button = profile.button.copy(ownButton = it)))
+            }
+            ProfileNumberField("Focal length factor", profile.focalLength.factor.toString(), !checking, Modifier.fillMaxWidth(),
+                number = 1, valid = { it.toFloatOrNull()?.let { factor -> factor.isFinite() && factor in .1f..20f } == true }) { value ->
+                onChange(profile.copy(focalLength = profile.focalLength.copy(factor = value.toFloat())))
+            }
+            DiagramDropdownField("LENS BUTTON LABEL", profile.focalLength.label.label, null, labelExpanded, number = 2,
+                onExpand = { labelExpanded = true }, onDismiss = { labelExpanded = false }) {
+                LensFocalLengthLabel.entries.forEach { label ->
+                    DiagramMenuItem(label.label, selected = label == profile.focalLength.label) {
+                        onChange(profile.copy(focalLength = profile.focalLength.copy(label = label))); labelExpanded = false
+                    }
+                }
+            }
+            DiagramButtonRow {
+                DiagramButton("Reset button look", enabled = profile.button.customLook, symbol = SettingsSymbol.Reset) {
+                    onChange(profile.copy(button = LensButtonStyle(ownButton = profile.button.ownButton)))
+                }
             }
         }
     }

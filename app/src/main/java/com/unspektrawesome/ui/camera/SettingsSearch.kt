@@ -46,17 +46,23 @@ import java.util.Locale
  */
 internal class SettingsSearchIndex {
     internal class Target(val title: String, val page: Int, val translate: Boolean, val heading: Boolean,
-        val requester: BringIntoViewRequester) {
+        val requester: BringIntoViewRequester, val topic: String? = null, val hidden: Boolean = false) {
         var top = 0f
     }
 
-    internal data class Jump(val page: Int, val title: String, val openProfileEditor: Boolean = false)
+    internal data class Jump(val page: Int, val title: String, val openProfileEditor: Boolean = false, val topic: String? = null)
+
+    /** Asks the settings page [page] to open its topic [topic]. */
+    internal data class TopicRequest(val page: Int, val topic: String)
 
     val targets = mutableStateListOf<Target>()
     var highlighted by mutableStateOf<Target?>(null)
     var pending by mutableStateOf<Jump?>(null)
     /** Increases when a search result asks the lens profile page to open the profile in use. */
     var profileEditorRequest by mutableIntStateOf(0)
+    var topicRequest by mutableStateOf<TopicRequest?>(null)
+    /** True while a search is typed, so closed topics compose their rows for the results. */
+    var searching by mutableStateOf(false)
 }
 
 internal val LocalSettingsSearch = staticCompositionLocalOf<SettingsSearchIndex?> { null }
@@ -69,8 +75,9 @@ internal fun settingsSearchTarget(title: String?, translate: Boolean = true, hea
     val page = LocalSettingsSearchPage.current
     if (index == null || page < 0 || title.isNullOrBlank()) return Modifier
     val requester = remember { BringIntoViewRequester() }
-    val target = remember(index, page, title, translate, heading) {
-        SettingsSearchIndex.Target(title, page, translate, heading, requester)
+    val topic = LocalSettingsTopic.current
+    val target = remember(index, page, title, translate, heading, topic?.title, topic?.hidden) {
+        SettingsSearchIndex.Target(title, page, translate, heading, requester, topic?.title, topic?.hidden == true)
     }
     DisposableEffect(target) {
         index.targets.add(target)
@@ -132,7 +139,7 @@ internal fun SettingsSearchField(query: String, onQueryChange: (String) -> Unit,
 }
 
 /** A setting that is only shown after opening a lens profile, so it cannot add itself while the list is shown. */
-internal class SettingsSearchExtra(val title: String, val page: Int)
+internal class SettingsSearchExtra(val title: String, val page: Int, val topic: String? = null)
 
 private class SettingsSearchResult(val title: String, val path: String, val jump: SettingsSearchIndex.Jump, val rank: Int,
     val order: Float)
@@ -161,18 +168,19 @@ internal fun SettingsSearchResults(query: String, index: SettingsSearchIndex, ta
         val headings = index.targets.filter { it.heading }.groupBy { it.page }
         val found = index.targets.mapNotNull { target ->
             val title = shown(target.title, target.translate)
-            val section = if (target.heading) "" else headings[target.page].orEmpty()
-                .filter { it.top <= target.top + 1f }.maxByOrNull { it.top }?.let { shown(it.title, it.translate) }.orEmpty()
+            val section = target.topic?.let { renderer.text(it) } ?: if (target.heading) "" else headings[target.page].orEmpty()
+                .filter { it.topic == null && it.top <= target.top + 1f }.maxByOrNull { it.top }?.let { shown(it.title, it.translate) }.orEmpty()
             rank(title, target.title, section)?.let { rank ->
                 SettingsSearchResult(title, listOf(tabs.getOrElse(target.page) { "" }, section).filter { it.isNotBlank() }.joinToString(" · "),
-                    SettingsSearchIndex.Jump(target.page, target.title), rank, target.page * 1e6f + target.top)
+                    SettingsSearchIndex.Jump(target.page, target.title, topic = target.topic), rank,
+                    target.page * 1e6f + if (target.hidden) 5e5f else target.top)
             }
         } + extras.mapNotNull { extra ->
             val title = renderer.text(extra.title)
             val section = renderer.text("Lens profile in use")
             rank(title, extra.title, section)?.let { rank ->
-                SettingsSearchResult(title, "${tabs.getOrElse(extra.page) { "" }} · $section",
-                    SettingsSearchIndex.Jump(extra.page, extra.title, openProfileEditor = true), rank, extra.page * 1e6f + 9e5f)
+                SettingsSearchResult(title, listOfNotNull(tabs.getOrElse(extra.page) { "" }, section, extra.topic?.let(renderer::text)).joinToString(" · "),
+                    SettingsSearchIndex.Jump(extra.page, extra.title, openProfileEditor = true, topic = extra.topic), rank, extra.page * 1e6f + 9e5f)
             }
         }
         found.distinctBy { "${it.jump.page}|${searchable(it.title)}|${it.path}" }

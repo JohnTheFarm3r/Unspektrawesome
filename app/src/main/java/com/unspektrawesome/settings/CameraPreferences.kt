@@ -83,7 +83,6 @@ private fun normalizeControlOpacity(value: Float): Float =
 data class CameraPreferences(
     val aeEngine: AeEngine = AeEngine.SPEKTRA,
     val aeMeter: AeMeter = AeMeter.MEDIAN,
-    val aeSwitchOverlay: Boolean = false,
     val photoCrop: PhotoCrop = PhotoCrop(),
     val videoCrop: PhotoCrop = PhotoCrop(CropRatio.SIXTEEN_NINE),
     val videoPixelCrop: com.unspektrawesome.video.VideoPixelCrop? = null,
@@ -100,6 +99,8 @@ data class CameraPreferences(
     val uiOrientation: UiOrientation = UiOrientation.AUTOMATIC,
     val maxBrightness: Boolean = false,
     val extendTallCropPreview: Boolean = true,
+    /** Puts a button for the front camera where the settings button sits beside the shutter. */
+    val selfieButton: Boolean = false,
     val controlOpacity: Float = DEFAULT_CONTROL_OPACITY,
     val expandedPreviewSliders: Set<PreviewSlider> = emptySet(),
     val previewQuality: RawPreviewQuality = RawPreviewQuality.LOW,
@@ -250,7 +251,6 @@ class CameraPreferencesStore(context: Context) {
         val value = CameraPreferences(
             aeEngine = legacyAeEngine,
             aeMeter = runCatching { AeMeter.valueOf(preferences.getString("ae_meter", AeMeter.MEDIAN.name)!!) }.getOrDefault(AeMeter.MEDIAN),
-            aeSwitchOverlay = preferences.getBoolean("ae_switch_overlay", false),
             autoLensDiscoveryConfigured = preferences.getBoolean("auto_lens_discovery_configured", false),
             photoCrop = photoCrop,
             videoCrop = videoCrop,
@@ -274,6 +274,7 @@ class CameraPreferencesStore(context: Context) {
             } ?: UiOrientation.AUTOMATIC,
             maxBrightness = preferences.getBoolean("max_brightness", false),
             extendTallCropPreview = preferences.getBoolean("extend_tall_crop_preview", true),
+            selfieButton = preferences.getBoolean("selfie_button", false),
             controlOpacity = normalizeControlOpacity(preferences.getFloat("control_opacity", DEFAULT_CONTROL_OPACITY)),
             expandedPreviewSliders = preferences.getStringSet("expanded_preview_sliders", emptySet()).orEmpty()
                 .mapNotNull { name -> PreviewSlider.entries.firstOrNull { it.name == name } }.toSet(),
@@ -366,7 +367,6 @@ class CameraPreferencesStore(context: Context) {
         }.apply()
         preferences.edit()
             .putString("ae_engine", value.selectedAeEngine().name)
-            .putBoolean("ae_switch_overlay", value.aeSwitchOverlay)
             .putString("ae_meter", value.aeMeter.name)
             .putBoolean(KEY_MEDIAN_AE_DEFAULT_APPLIED, true)
             .putBoolean("auto_lens_discovery_configured", value.autoLensDiscoveryConfigured)
@@ -386,6 +386,7 @@ class CameraPreferencesStore(context: Context) {
             .putString("ui_orientation", value.uiOrientation.name)
             .putBoolean("max_brightness", value.maxBrightness)
             .putBoolean("extend_tall_crop_preview", value.extendTallCropPreview)
+            .putBoolean("selfie_button", value.selfieButton)
             .putFloat("control_opacity", normalizeControlOpacity(value.controlOpacity))
             .putStringSet("expanded_preview_sliders", value.expandedPreviewSliders.map { it.name }.toSet())
             .putString(KEY_PREVIEW_QUALITY, value.previewQuality.name)

@@ -74,7 +74,9 @@ internal fun VideoFramingDialog(visible: Boolean, preferences: CameraPreferences
 @Composable
 internal fun VideoFramingControls(preferences: CameraPreferences, state: VideoRecordingState,
     onChange: (CameraPreferences) -> Unit, onDownscale: (VideoDownscale) -> Unit,
-    onClose: () -> Unit, modifier: Modifier = Modifier) {
+    onClose: () -> Unit, modifier: Modifier = Modifier,
+    // Inside the phone tools menu: no title of its own, and the menu does the scrolling.
+    embedded: Boolean = false) {
     var pixelTab by rememberSaveable { mutableStateOf(preferences.videoPixelCrop != null) }
     var custom by rememberSaveable { mutableStateOf(false) }
     var width by rememberSaveable { mutableStateOf("16") }
@@ -89,9 +91,15 @@ internal fun VideoFramingControls(preferences: CameraPreferences, state: VideoRe
     val presets = VideoCropPresets.aspects.let { entries ->
         if (pixel == null && crop !in entries) entries + crop else entries
     }
+    if (embedded) {
+        EmbeddedVideoFraming(preferences, state, presets, crop, pixel, pixelTab, { pixelTab = it; custom = false },
+            custom, { custom = it }, width, { width = it }, height, { height = it }, ::choose, onDownscale, modifier)
+        return
+    }
     Column(modifier.animateContentSize(tween(240)).testTag("Video framing controls")) {
-        CameraCropHeader("VIDEO CROP", onClose, Modifier.testTag("Close video framing"))
-        Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        if (!embedded) CameraCropHeader("VIDEO CROP", onClose, Modifier.testTag("Close video framing"))
+        Column((if (embedded) Modifier else Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()))
+            .padding(horizontal = 12.dp, vertical = if (embedded) 2.dp else 10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         VideoSegments(listOf(
             VideoSegment("Aspect", !pixelTab, Modifier.testTag("Video aspect tab")) { pixelTab = false; custom = false },
             VideoSegment("Pixel crop", pixelTab, Modifier.testTag("Video pixel tab")) { pixelTab = true; custom = false },
@@ -156,8 +164,8 @@ internal fun VideoFramingControls(preferences: CameraPreferences, state: VideoRe
                     state.downscale == factor, Modifier.testTag("Video downscale ${factor.name}"), !state.busy && factor in state.available) { onDownscale(factor) }
             })
         }
-        HorizontalDivider(color = CameraColors.MenuBorder)
-        FlowRow(Modifier.fillMaxWidth().padding(vertical = 2.dp), horizontalArrangement = Arrangement.SpaceBetween,
+        if (!embedded) HorizontalDivider(color = CameraColors.MenuBorder)
+        if (!embedded) FlowRow(Modifier.fillMaxWidth().padding(vertical = 2.dp), horizontalArrangement = Arrangement.SpaceBetween,
             verticalArrangement = Arrangement.spacedBy(6.dp), itemVerticalAlignment = Alignment.CenterVertically) {
             Text("Recording size", color = CameraColors.Muted, fontSize = 11.sp, lineHeight = 16.sp,
                 modifier = Modifier.padding(end = 12.dp))
@@ -168,6 +176,74 @@ internal fun VideoFramingControls(preferences: CameraPreferences, state: VideoRe
                 fontSize = 14.sp, lineHeight = 18.sp, fontWeight = FontWeight.SemiBold)
         }
         state.outputIssue?.let { Text(it, color = CameraColors.Warning, fontSize = 11.sp, lineHeight = 15.sp) }
+        }
+    }
+}
+
+/** The video Frame group of the phone tools menu: aspect or pixel crop choices, then the downscale. */
+@Composable
+private fun EmbeddedVideoFraming(preferences: CameraPreferences, state: VideoRecordingState, presets: List<PhotoCrop>,
+    crop: PhotoCrop, pixel: VideoPixelCrop?, pixelTab: Boolean, onPixelTab: (Boolean) -> Unit,
+    custom: Boolean, onCustom: (Boolean) -> Unit, width: String, onWidth: (String) -> Unit,
+    height: String, onHeight: (String) -> Unit, choose: (PhotoCrop, VideoPixelCrop?) -> Unit,
+    onDownscale: (VideoDownscale) -> Unit, modifier: Modifier) {
+    Column(modifier.animateContentSize(tween(240)).testTag("Video framing controls"),
+        verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        PhoneToolsFrameHeader {
+            PhoneToolSegment(AppLanguage.text("Aspect").uppercase(), !pixelTab, tag = "Video aspect tab", translate = false) {
+                onPixelTab(false)
+            }
+            PhoneToolSegment(AppLanguage.text("Pixels").uppercase(), pixelTab, tag = "Video pixel tab", translate = false) {
+                onPixelTab(true)
+            }
+        }
+        AnimatedContent(pixelTab, transitionSpec = { fadeIn(tween(200)) togetherWith fadeOut(tween(140)) },
+            label = "video_crop_type") { showPixels ->
+            if (showPixels) PhoneToolsFrameChoices(VideoPixelCrop.entries.map { preset ->
+                FrameChoice("video_pixel_${preset.name}", "${preset.width}×${preset.height}",
+                    preset.width.toFloat() / preset.height, pixel == preset,
+                    !state.busy && preset in state.availablePixelCrops, detail = preset.aspectLabel,
+                    description = AppLanguage.format("Crop {value1}", mapOf("value1" to
+                        AppLanguage.format("{width} × {height}", mapOf("width" to preset.width, "height" to preset.height))))) {
+                    choose(preset.aspect(), preset)
+                }
+            }, tag = "Video crop presets", perRow = 4)
+            else PhoneToolsFrameChoices(presets.map { preset ->
+                val raw = state.rawSize.takeIf { preset.ratio == CropRatio.NATIVE } ?: Size2d(4, 3)
+                val aspect = preset.sourceAspect(Size2d(maxOf(raw.width, raw.height), minOf(raw.width, raw.height))).toFloat()
+                FrameChoice("video_aspect_${preset.label()}", AppLanguage.text(preset.label()).uppercase(), aspect,
+                    pixel == null && crop == preset && !custom, !state.busy) { onCustom(false); choose(preset, null) }
+            } + FrameChoice("video_custom_crop", AppLanguage.text("Custom").uppercase(), 1f, custom, !state.busy, custom = true,
+                description = "Custom") {
+                val ratio = crop.ratio
+                onWidth(PhotoCrop.number(if (ratio == CropRatio.CUSTOM) crop.customWidth else ratio.width.takeIf { it > 0 } ?: 16.0))
+                onHeight(PhotoCrop.number(if (ratio == CropRatio.CUSTOM) crop.customHeight else ratio.height.takeIf { it > 0 } ?: 9.0))
+                onCustom(!custom)
+            }, tag = "Video crop presets")
+        }
+        AnimatedVisibility(custom, enter = fadeIn(tween(180)) + expandVertically(tween(240)),
+            exit = fadeOut(tween(120)) + shrinkVertically(tween(240))) {
+            val w = width.replace(',', '.').toDoubleOrNull()
+            val h = height.replace(',', '.').toDoubleOrNull()
+            val valid = w != null && h != null && PhotoCrop.validCustom(w, h)
+            fun applyCustom() { if (valid) { choose(PhotoCrop(CropRatio.CUSTOM, w, h), null); onCustom(false) } }
+            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                CropNumberField("Crop width", width, onWidth, Modifier.weight(1f), ImeAction.Next) {}
+                Text(":", color = CameraColors.Muted)
+                CropNumberField("Crop height", height, onHeight, Modifier.weight(1f), ImeAction.Done, ::applyCustom)
+                TextButton(onClick = ::applyCustom, enabled = valid && !state.busy) { Text("Apply", color = CameraColors.Accent) }
+            }
+        }
+        PhoneToolSegmentRow(AppLanguage.text("Downscale")) {
+            VideoDownscale.entries.forEach { factor ->
+                PhoneToolSegment(AppLanguage.format("{value1}x", mapOf("value1" to factor.factor.toString())),
+                    state.downscale == factor, !state.busy && factor in state.available, tag = "Video downscale ${factor.name}",
+                    translate = false) { onDownscale(factor) }
+            }
+        }
+        state.outputIssue?.let {
+            Text(it, Modifier.padding(horizontal = 12.dp), color = CameraColors.Warning, fontSize = 11.sp, lineHeight = 15.sp)
         }
     }
 }
@@ -242,8 +318,8 @@ internal fun VideoCropCard(label: String, subtitle: String?, aspect: Float, sele
         .padding(horizontal = 6.dp, vertical = 6.dp), horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically)) {
         Canvas(Modifier.width(36.dp).height(22.dp)) { if (drawing != null) drawing(ink) else drawCropCard(aspect, ink) }
-        Text(label, modifier = Modifier.fillMaxWidth(), translate = false, color = ink, fontSize = if (subtitle == null) 12.sp else 10.sp,
-            lineHeight = if (subtitle == null) 16.sp else 12.sp, textAlign = TextAlign.Center)
+        WordFitText(label, ink, if (subtitle == null) 12.sp else 10.sp, if (subtitle == null) 16.sp else 12.sp, maxLines = 2,
+            Modifier.fillMaxWidth(), textAlign = TextAlign.Center, translate = false)
         subtitle?.let { Text(it, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center,
             translate = false, color = ink, fontSize = 10.sp, lineHeight = 12.sp) }
     }

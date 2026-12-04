@@ -113,6 +113,8 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <!-- Hexagon DSP access on Qualcomm devices; absent elsewhere. -->
+        <uses-native-library android:name="libcdsprpc.so" android:required="false" />
     </application>
 
 </manifest>

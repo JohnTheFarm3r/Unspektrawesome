@@ -1,6 +1,8 @@
 package com.unspektrawesome.preview
 
+import android.hardware.HardwareBuffer
 import com.unspektrawesome.camera.session.RawFrameConsumer
+import com.unspektrawesome.dsp.HexagonDsp
 import java.nio.ByteBuffer
 import java.util.concurrent.Executor
 import java.util.concurrent.RejectedExecutionException
@@ -84,33 +86,59 @@ internal class PreviewFrameDispatcher(
         } finally { clearPending() }
     }
 
-    fun submit(source: ByteBuffer, onRejected: ((String) -> Unit)? = null, render: (ByteBuffer) -> Unit): Boolean {
-        val start = synchronized(lock) {
+    /**
+     * Queues a copy of [source]. With the camera's [hardwareBuffer] behind it, the DSP makes the copy when it can
+     * write the frame's memory.
+     */
+    fun submit(source: ByteBuffer, onRejected: ((String) -> Unit)? = null, hardwareBuffer: HardwareBuffer? = null,
+               render: (ByteBuffer) -> Unit): Boolean {
+        val input = source.duplicate().apply { clear() }
+        val size = input.remaining()
+        var charge = 0L
+        var reserved = 0L
+        val buffer = synchronized(lock) {
             if (!canAcceptLocked()) { onRejected?.invoke(rejectionReasonLocked()); return false }
             replacePendingPreview()
-            val input = source.duplicate().apply { clear() }
-            val spare = spares.indexOfFirst { it.capacity == input.remaining() }
-            val charge = if (recordingCapacity > 0) input.remaining().toLong() else 0L
+            val spare = spares.indexOfFirst { it.capacity == size }
+            charge = if (recordingCapacity > 0) size.toLong() else 0L
             if (recordingCapacity > 0 && recordingUsed + charge > recordingCapacity) {
                 onRejected?.invoke("raw_buffer_full"); return false
             }
-            val buffer = if (spare >= 0) spares.removeAt(spare) else {
+            val taken = if (spare >= 0) spares.removeAt(spare) else {
                 trimSpares(charge)
                 try {
-                    if (recordingCapacity > 0) allocateRecordingBuffer(input.remaining()) ?: run {
+                    if (recordingCapacity > 0) allocateRecordingBuffer(size) ?: run {
                         onRejected?.invoke("raw_allocation_failed"); return false
                     }
-                    else Buffer(ByteBuffer.allocateDirect(input.remaining()))
+                    else Buffer(ByteBuffer.allocateDirect(size))
                 } catch (_: OutOfMemoryError) { onRejected?.invoke("raw_out_of_memory"); return false }
             }
-            try {
-                val bytes = buffer.bytes
-                bytes.clear()
-                bytes.order(source.order())
+            // The frame's memory counts from here on, so the pool cannot overfill during the copy.
+            recordingUsed += charge
+            reserved = generation
+            taken
+        }
+        // The copy runs outside the lock, so the renderer keeps taking queued frames meanwhile.
+        val bytes = buffer.bytes
+        try {
+            bytes.clear()
+            bytes.order(source.order())
+            // The camera waits for this copy, so the DSP only makes it when it can start at once.
+            if (hardwareBuffer == null || !HexagonDsp.copyRows(hardwareBuffer, input, bytes, size, 1, size, whenIdle = true))
                 bytes.put(input).flip()
-                pending.addLast(Frame(buffer, { render(bytes) }, charge = charge, generation = generation))
-                recordingUsed += charge
-            } catch (error: Throwable) { buffer.close(); throw error }
+        } catch (error: Throwable) {
+            synchronized(lock) { if (reserved == generation) recordingUsed -= charge }
+            buffer.close()
+            throw error
+        }
+        val start = synchronized(lock) {
+            if (closed || !accepting || reserved != generation) {
+                if (reserved == generation) recordingUsed -= charge
+                buffer.close()
+                onRejected?.invoke(if (closed) "dispatcher_closed" else if (!accepting) "recording_stopping" else "recording_changed")
+                return false
+            }
+            pending.addLast(Frame(buffer, { render(bytes) }, charge = charge, generation = generation))
             (!scheduled).also { scheduled = true }
         }
         if (start && !scheduleNext()) { onRejected?.invoke("executor_closed"); return false }

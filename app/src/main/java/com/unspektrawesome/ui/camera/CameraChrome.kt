@@ -85,7 +85,7 @@ internal enum class CameraGlyph { Settings, Manual, Gallery, Flip, Grid, Timer, 
 internal val LocalCameraRotation = compositionLocalOf { 0f }
 
 @Composable
-internal fun CameraGlyphIcon(glyph: CameraGlyph, modifier: Modifier = Modifier, color: Color = Color.White) {
+internal fun CameraGlyphIcon(glyph: CameraGlyph, modifier: Modifier = Modifier, color: Color = Color.White, shadow: Boolean = false) {
     val drawable = when (glyph) {
         CameraGlyph.Settings -> com.unspektrawesome.R.drawable.ic_sleek_settings
         CameraGlyph.Manual -> com.unspektrawesome.R.drawable.ic_sleek_sliders_horizontal
@@ -95,14 +95,15 @@ internal fun CameraGlyphIcon(glyph: CameraGlyph, modifier: Modifier = Modifier, 
         CameraGlyph.Timer -> com.unspektrawesome.R.drawable.ic_sleek_timer
         CameraGlyph.Chevron -> com.unspektrawesome.R.drawable.ic_sleek_chevron_right
     }
-    CameraIcon(drawable, modifier.size(20.dp), color)
+    if (shadow) ShadowedCameraIcon(drawable, modifier.size(20.dp), color) else CameraIcon(drawable, modifier.size(20.dp), color)
 }
 
 @Composable
 internal fun CameraRoundAction(description: String, glyph: CameraGlyph, onClick: () -> Unit, modifier: Modifier = Modifier, active: Boolean = false, enabled: Boolean = true) {
     Box(modifier.size(48.dp).previewControlSurface(CircleShape, selected = active)
         .clickable(enabled, role = Role.Button, onClick = onClick).languageSemantics { language -> contentDescription = language.text(description) }, contentAlignment = Alignment.Center) {
-        CameraGlyphIcon(glyph, Modifier.animatedCameraRotation(LocalCameraRotation.current), color = if (!enabled) CameraColors.Muted else if (active) CameraColors.Accent else Color.White)
+        CameraGlyphIcon(glyph, Modifier.animatedCameraRotation(LocalCameraRotation.current), color = if (!enabled) CameraColors.Muted else if (active) CameraColors.Accent else Color.White,
+            shadow = true)
     }
 }
 
@@ -374,6 +375,9 @@ internal fun CaptureActions(viewfinderSpektraEnabled: Boolean, busy: Boolean, la
     panoramaAuto: (@Composable (Modifier) -> Unit)? = null,
     onShutterLongPress: (() -> Unit)? = null,
     recordingLock: com.unspektrawesome.video.RecordingLock = com.unspektrawesome.video.RecordingLock(),
+    controlsLocked: Boolean = false,
+    onControlsLock: (() -> Unit)? = null,
+    selfieButton: Boolean = false,
     onGuideTarget: (String, androidx.compose.ui.geometry.Rect) -> Unit = { _, _ -> }) {
     val videoMode = mode == CaptureMode.VIDEO
     val burstMode = mode == CaptureMode.BURST
@@ -398,7 +402,11 @@ internal fun CaptureActions(viewfinderSpektraEnabled: Boolean, busy: Boolean, la
         } }
     }
     BoxWithConstraints(modifier.fillMaxWidth()) {
-        val shutterSize = if (layout == CaptureActionsLayout.SHUTTER_SIDE) 84.dp else (maxWidth / 5).coerceIn(58.dp, 80.dp)
+        val shutterSize = when (layout) {
+            CaptureActionsLayout.SHUTTER_SIDE -> 84.dp
+            CaptureActionsLayout.SHUTTER_STACK -> 80.dp
+            else -> (maxWidth / 5).coerceIn(58.dp, 80.dp)
+        }
         val smallActionSize = minOf((48f + (actionFontScale - 1f) * 16f).dp, ((maxWidth - 16.dp) / 5 - 4.dp).coerceAtLeast(48.dp))
         val gallery: @Composable () -> Unit = {
             GalleryThumbnailButton(onGallery, onGalleryHold, Modifier.size(48.dp)
@@ -425,7 +433,7 @@ internal fun CaptureActions(viewfinderSpektraEnabled: Boolean, busy: Boolean, la
             }
         }
         val viewfinderToggle: @Composable () -> Unit = {
-            val toggleWidth = (if (layout == CaptureActionsLayout.LENS_SIDE) (maxWidth - 16.dp) / 2 - 4.dp else (maxWidth - 16.dp) / 5 - 4.dp)
+            val toggleWidth = (if (layout == CaptureActionsLayout.LENS_SIDE) (maxWidth - 16.dp) / 3 - 4.dp else (maxWidth - 16.dp) / 5 - 4.dp)
                 .coerceAtMost(if (actionFontScale > 1.3f) 84.dp else 64.dp).coerceAtLeast(smallActionSize)
             val density = LocalDensity.current
             val measurer = rememberTextMeasurer()
@@ -444,9 +452,10 @@ internal fun CaptureActions(viewfinderSpektraEnabled: Boolean, busy: Boolean, la
                     .clickable(role = Role.Button, onClick = onViewfinderSpektra)
                     .languageSemantics { language -> contentDescription = language.text("Viewfinder spektrafilm"); stateDescription = language.text(if (viewfinderSpektraEnabled) "On" else "Off") },
                     contentAlignment = Alignment.Center) {
-                    Text(if (viewfinderSpektraEnabled) "{label} ON" else "{label} OFF", Modifier.padding(horizontal = 4.dp),
-                        arguments = mapOf("label" to AppLanguage.text("VF-S")),
-                        color = if (viewfinderSpektraEnabled) CameraColors.Accent else CameraColors.Muted, style = toggleStyle)
+                    OutlinedCameraText(AppLanguage.format(if (viewfinderSpektraEnabled) "{label} ON" else "{label} OFF",
+                        mapOf("label" to AppLanguage.text("VF-S"))),
+                        if (viewfinderSpektraEnabled) CameraColors.Accent else CameraColors.Text, toggleStyle,
+                        Modifier.padding(horizontal = 4.dp), translate = false)
                 }
             }
         }
@@ -535,19 +544,57 @@ internal fun CaptureActions(viewfinderSpektraEnabled: Boolean, busy: Boolean, la
             } else Box(Modifier.size(smallActionSize).previewControlSurface(CircleShape)
                 .clickable(enabled = canFlip, role = Role.Button, onClick = onFlip)
                 .languageSemantics { language -> contentDescription = language.text("Switch front and rear camera") }, contentAlignment = Alignment.Center) {
-                CameraGlyphIcon(CameraGlyph.Flip, Modifier.animatedCameraRotation(LocalCameraRotation.current), color = if (canFlip) Color.White else CameraColors.Muted)
+                CameraGlyphIcon(CameraGlyph.Flip, Modifier.animatedCameraRotation(LocalCameraRotation.current), color = if (canFlip) Color.White else CameraColors.Muted,
+                    shadow = true)
             }
         }
         val settings: @Composable () -> Unit = { CameraRoundAction("Camera settings", CameraGlyph.Settings, onSettings,
             Modifier.onGloballyPositioned { onGuideTarget("settings", it.boundsInRoot()) }) }
+        // Holds exposure, focus and white balance where they are until tapped again.
+        val controlsLock: @Composable () -> Unit = {
+            if (panoramaMode) Box(Modifier.size(smallActionSize), contentAlignment = Alignment.Center) {
+                panoramaAuto?.invoke(Modifier.fillMaxSize())
+            } else Column(Modifier.size(smallActionSize).clip(CircleShape)
+                .background(controlBackground.copy(alpha = controlBackground.alpha * overlayFraction))
+                .border(1.dp, if (controlsLocked) CameraColors.Accent else CameraColors.PreviewControlBorder, CircleShape)
+                .clickable(enabled = onControlsLock != null && !busy, role = Role.Switch) {
+                    haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                    onControlsLock?.invoke()
+                }
+                .testTag("Controls lock")
+                .languageSemantics { language ->
+                    contentDescription = language.text("Lock exposure, focus and white balance")
+                    stateDescription = language.text(if (controlsLocked) "On" else "Off")
+                }
+                .animatedCameraRotation(LocalCameraRotation.current)
+                // The open shackle leaves the top of the icon light, so the pair sits a little high to look centered.
+                .padding(bottom = 3.dp),
+                horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                val ink = if (controlsLocked) CameraColors.Accent else CameraColors.Text
+                ShadowedCameraIcon(if (controlsLocked) com.unspektrawesome.R.drawable.ic_sleek_lock else com.unspektrawesome.R.drawable.ic_sleek_lock_open,
+                    Modifier.size(15.dp), ink)
+                OutlinedCameraText("AE/AF", ink, androidx.compose.ui.text.TextStyle(fontSize = 8.sp, lineHeight = 10.sp,
+                    letterSpacing = .4.sp, fontFamily = CameraTypography.Readout,
+                    fontWeight = if (controlsLocked) FontWeight.SemiBold else FontWeight.Normal), translate = false)
+            }
+        }
         when (layout) {
             CaptureActionsLayout.SHUTTER_SIDE -> Column(Modifier.fillMaxSize().padding(vertical = 12.dp),
                 horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.SpaceEvenly) {
                 flip(); shutter(); gallery()
             }
+            CaptureActionsLayout.SHUTTER_STACK -> Column(Modifier.fillMaxSize().padding(vertical = 12.dp),
+                horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp, Alignment.Bottom)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                    gallery(); flip()
+                }
+                shutter()
+            }
             CaptureActionsLayout.LENS_SIDE -> Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp),
                 horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
-                viewfinderToggle(); settings()
+                viewfinderToggle()
+                if (onControlsLock != null) controlsLock()
+                settings()
             }
             CaptureActionsLayout.ROW -> {
             Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -556,8 +603,8 @@ internal fun CaptureActions(viewfinderSpektraEnabled: Boolean, busy: Boolean, la
                 Box(Modifier.weight(1f).height(shutterSize), contentAlignment = Alignment.TopCenter) {
                     shutter()
                 }
-                Box(Modifier.weight(1f), contentAlignment = Alignment.Center) { flip() }
-                Box(Modifier.weight(1f), contentAlignment = Alignment.Center) { settings() }
+                Box(Modifier.weight(1f), contentAlignment = Alignment.Center) { if (onControlsLock != null) controlsLock() else flip() }
+                Box(Modifier.weight(1f), contentAlignment = Alignment.Center) { if (onControlsLock != null && selfieButton) flip() else settings() }
             }
             }
         }
@@ -567,8 +614,10 @@ internal fun CaptureActions(viewfinderSpektraEnabled: Boolean, busy: Boolean, la
 /** How the shutter row is arranged: one row on phones, or split between both hands on large screens. */
 internal enum class CaptureActionsLayout {
     ROW,
-    // Switch camera, shutter and gallery under the right thumb.
+    // Switch camera, shutter and gallery in a column under the right thumb, on wide screens.
     SHUTTER_SIDE,
-    // Viewfinder look and settings under the left thumb, below the lens buttons.
+    // Gallery and switch camera above the shutter under the right thumb, on near-square screens.
+    SHUTTER_STACK,
+    // Viewfinder look, the lock and settings under the left thumb.
     LENS_SIDE,
 }

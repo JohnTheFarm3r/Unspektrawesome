@@ -15,3 +15,4 @@
 -keep,allowoptimization class com.unspektrawesome.preview.RecordingRawBuffer { native <methods>; }
 -keep,allowoptimization class com.unspektrawesome.spektra.SpektraFilmRenderer { native <methods>; }
 -keep,allowoptimization class com.unspektrawesome.burst.RawFrameCompression { native <methods>; }
+-keep,allowoptimization class com.unspektrawesome.dsp.HexagonDsp { native <methods>; }

@@ -37,6 +37,29 @@ val generateTelemetry = tasks.register<TelemetryProtoTask>("generateTelemetry") 
         "--java_out=lite:${telemetryJava.get().asFile.absolutePath}", "gyroflow.proto")
 }
 
+// Builds the Hexagon DSP library (packaged as an asset) and its CPU-side stub. On Windows the
+// Hexagon toolchain runs inside WSL. A missing SDK produces empty outputs and a build without the DSP.
+abstract class HexagonDspTask : Exec() {
+    @get:OutputDirectory abstract val assetsDirectory: DirectoryProperty
+    @get:OutputDirectory abstract val stubDirectory: DirectoryProperty
+}
+fun linuxPath(file: File): String {
+    val path = file.absoluteFile.invariantSeparatorsPath
+    if (!System.getProperty("os.name").startsWith("Windows")) return path
+    return "/mnt/" + path[0].lowercaseChar() + path.substring(2)
+}
+val hexagonSource = file("src/main/hexagon")
+val hexagonOutput = layout.buildDirectory.dir("generated/hexagon")
+val buildHexagonDsp = tasks.register<HexagonDspTask>("buildHexagonDsp") {
+    inputs.dir(hexagonSource)
+    assetsDirectory.set(hexagonOutput.map { it.dir("assets") })
+    stubDirectory.set(hexagonOutput.map { it.dir("stub") })
+    val arguments = listOf(linuxPath(hexagonSource.resolve("build_dsp.sh")), linuxPath(hexagonSource),
+        linuxPath(hexagonOutput.get().dir("assets").asFile), linuxPath(hexagonOutput.get().dir("stub").asFile))
+    if (System.getProperty("os.name").startsWith("Windows")) commandLine(listOf("wsl", "-e", "bash") + arguments)
+    else commandLine(listOf("bash") + arguments)
+}
+
 val vulkanValidationDir = providers.gradleProperty("vulkanValidationDir").orNull?.let(::file)
 val qaNativeBuildType = providers.gradleProperty("qaNativeBuildType").orNull
 check(qaNativeBuildType == null || qaNativeBuildType in listOf("Debug", "RelWithDebInfo"))
@@ -97,8 +120,8 @@ android {
         applicationId = "com.unspektrawesome"
         minSdk = 30
         targetSdk = 37
-        versionCode = 38
-        versionName = "1.3.7"
+        versionCode = 39
+        versionName = "1.3.8"
         buildConfigField("boolean", "UPDATES_ENABLED", "false")
         buildConfigField("boolean", "VULKAN_VALIDATION", "false")
         manifestPlaceholders["distributionChannel"] = "development"
@@ -166,6 +189,7 @@ android {
         externalNativeBuild.cmake.arguments += listOf(
             "-DUNSPEKTRA_IDENTITY_DIR=${layout.buildDirectory.dir("generated/nativeIdentity/$name").get().asFile.invariantSeparatorsPath}",
             "-DUNSPEKTRA_HOST_TESTS=${if (name == "qa") "ON" else "OFF"}",
+            "-DUNSPEKTRA_DSP_STUB_DIR=${hexagonOutput.get().dir("stub").asFile.invariantSeparatorsPath}",
         )
     }
     sourceSets.getByName("test").kotlin.directories += "src/testShared/java"
@@ -202,9 +226,12 @@ for (variant in listOf("debug", "qa", "staging", "release")) {
     }
     tasks.configureEach {
         if (name == "externalNativeBuild$suffix") {
-            dependsOn(identity)
+            dependsOn(identity, buildHexagonDsp)
         }
-        if (name.startsWith("configureCMake") || name.startsWith("buildCMake")) mustRunAfter(identity)
+        if (name.startsWith("configureCMake") || name.startsWith("buildCMake")) {
+            mustRunAfter(identity)
+            dependsOn(buildHexagonDsp)
+        }
     }
     val verifyNative = tasks.register<Exec>("verify${suffix}NativeLibraries") {
         dependsOn("package$suffix", identity)
@@ -243,6 +270,7 @@ androidComponents {
     onVariants(selector().all()) { variant ->
         variant.sources.java?.addGeneratedSourceDirectory(generateTelemetry, TelemetryProtoTask::outputDirectory)
         variant.sources.assets?.addGeneratedSourceDirectory(generateLanguageCatalog, LanguageCatalogTask::outputDirectory)
+        variant.sources.assets?.addGeneratedSourceDirectory(buildHexagonDsp, HexagonDspTask::assetsDirectory)
         variant.buildConfigFields?.put("LENS_DISCOVERY_BUILD", providers.provider {
             val digest = MessageDigest.getInstance("SHA-256")
             lensDiscoveryInputs.files.filter { it.isFile }.sortedBy { it.path }.forEach {

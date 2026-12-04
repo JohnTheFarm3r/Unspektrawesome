@@ -374,7 +374,129 @@ private fun LensProfileEditor(
         "megapixels" to String.format(Locale.ROOT, "%.1f", output.size.width.toDouble() * output.size.height / 1_000_000.0),
         "bits" to output.format.storageBitsPerPixel))
     BackHandler(enabled = isActive, onBack = onClose)
-    DiagramPage {
+    val basics = "Basics"
+    val experts = "For experts"
+    SettingsTopicPage(listOf(
+        SettingsTopic("Capture", if (profile.mode == LensProfileMode.PHOTO) "${renderer.text("Photo OIS")} · ${renderer.text(if (profile.photoOisEnabled) "On" else "Off")}" else null,
+            SettingsSymbol.Aperture, basics) {
+            LensSectionHeading(2, "Capture", tag = if (profile.mode == LensProfileMode.PHOTO) "Photo profile" else "Video profile")
+            CaptureStabilizationStage(profile, photoOisSupported, oisLocked)
+            if (profile.mode == LensProfileMode.PHOTO) PhotoOisControl(profile.photoOisEnabled, photoOisSupported, oisLocked) { enabled ->
+                update { it.copy(photoOisEnabled = enabled) }
+            } else VideoStabilizationControls(profile.videoStabilization, photoOisSupported, oisLocked) { stabilization ->
+                update { it.copy(videoStabilization = stabilization) }
+            }
+        },
+        SettingsTopic("Frame rate", null, SettingsSymbol.Video, basics) {
+            LensCaptureControls(camera, profile, rail, onCheckLensFrameRates, isActive = isActive, sections = setOf(3)) { updated -> update { updated } }
+        },
+        SettingsTopic("Frame averaging", null, SettingsSymbol.Layers, basics) {
+            LensCaptureControls(camera, profile, rail, onCheckLensFrameRates, isActive = isActive, sections = setOf(4)) { updated -> update { updated } }
+        },
+        SettingsTopic("Multi-frame merge", renderer.text(if (profile.capture.mergeEnabled) "On" else "Off"), SettingsSymbol.Layers, basics) {
+            LensCaptureControls(camera, profile, rail, onCheckLensFrameRates, isActive = isActive, sections = setOf(5)) { updated -> update { updated } }
+        },
+        SettingsTopic("Lens button", profile.button.customLabel ?: renderer.text(profile.focalLength.label.label), SettingsSymbol.Discover, basics) {
+            LensCaptureControls(camera, profile, rail, onCheckLensFrameRates, isActive = isActive, sections = setOf(6)) { updated -> update { updated } }
+        },
+        SettingsTopic("Preview", null, SettingsSymbol.Monitor, basics) {
+            LensSectionHeading(7, "Preview")
+            val decodedStream = profile.rawLayoutOverride.stream(stream)
+            ViewfinderResolutionField(decodedStream,
+                ViewfinderResolutions.selectedEdge(decodedStream, profile.previewShortEdge, profile.previewQuality)) { edge ->
+                update { it.copy(previewShortEdge = edge) }
+            }
+        },
+        SettingsTopic("Auto exposure", renderer.text(if (profile.aeEngine == AeEngine.ANDROID) "Android AE" else profile.aeEngine.label),
+            SettingsSymbol.Sliders, basics) {
+            LensSectionHeading(8, "Auto exposure")
+            val engines = listOf(AeEngine.SPEKTRA, AeEngine.ANDROID)
+            DiagramSegmented(engines.map { if (it == AeEngine.ANDROID) "Android AE" else it.label },
+                engines.indexOf(profile.aeEngine)) { index -> update { it.copy(aeEngine = engines[index]) } }
+            if (profile.aeEngine == AeEngine.SPEKTRA) {
+                AeLimitsEditor(profile.aeLimits, exposureBounds) { limits ->
+                    update { it.copy(aeLimits = limits) }
+                }
+            }
+        },
+        SettingsTopic("Sensor input", rawOutputLabel(stream), SettingsSymbol.Aperture, experts) {
+            LensSectionHeading(1, "Sensor input")
+            RawStreamDataStage(sortedOutputs, stream) { supported(route, RawStreamSelection.from(it), vendorOverrides) }
+            DiagramDropdownField("CAMERA ID", cameraIdLabel(camera), null, cameraIdExpanded, labelWidth = 96.dp,
+                onExpand = { cameraIdExpanded = true }, onDismiss = { cameraIdExpanded = false }) {
+                sensor.paths.forEach { candidate ->
+                    DiagramMenuItem(cameraIdLabel(candidate), selected = route == candidate.route.routeId, detail = cameraIdDetail(candidate)) {
+                        if (route != candidate.route.routeId) {
+                            updateRawConfiguration(nextRoute = candidate.route.routeId)
+                        }
+                        cameraIdExpanded = false
+                    }
+                }
+            }
+            DiagramDropdownField("RAW STREAM", rawOutputLabel(stream),
+                if (selected != null) outputCapabilityDetail(camera, selected, capabilities, vendorOverrides.active(), profile.rawLayoutOverride, profile.capture, profile.rawSession)
+                else "Saved preference, temporarily unavailable", rawExpanded, translateValue = false, labelWidth = 96.dp,
+                onExpand = { rawExpanded = true }, onDismiss = { rawExpanded = false }) {
+                if (selected == null) DiagramMenuItem(rawOutputLabel(stream), selected = true,
+                    detail = renderer.text("Saved preference, temporarily unavailable"), translate = false) {
+                    rawExpanded = false
+                }
+                sortedOutputs.forEach { output ->
+                    val enabled = supported(route, RawStreamSelection.from(output), vendorOverrides)
+                    val detail = outputCapabilityDetail(camera, output, capabilities, vendorOverrides.active(), profile.rawLayoutOverride, profile.capture, profile.rawSession)
+                    DiagramMenuItem(rawOutputLabel(output), stream.matches(output), detail?.let(renderer::text) ?: streamSummary(output),
+                        enabled, translate = false) {
+                        updateRawConfiguration(nextStream = RawStreamSelection.from(output)); rawExpanded = false
+                    }
+                }
+            }
+            if (selected == null) DiagramHint("Saved stream unavailable.")
+            if (!supported(route, stream, profile.vendorOverrides)) DiagramHint(
+                "This RAW configuration cannot be saved. Choose a compatible camera and RAW stream.", warning = true)
+        },
+        SettingsTopic("RAW adjustments", null, SettingsSymbol.Sliders, experts) {
+            LensSectionHeading(9, "RAW adjustments")
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                RawCenterCropEditor(profile.rawEdgeCrop, profile.rawLayoutOverride.size(com.unspektrawesome.camera.Size2d(stream.width, stream.height))) {
+                    updateRawConfiguration(nextCrop = it)
+                }
+                RawLayoutOverrideEditor(profile.rawLayoutOverride, stream, profile.rawEdgeCrop) { layout ->
+                    if (supported(route, stream, currentProfile.vendorOverrides, layout)) {
+                        update { it.copy(routeId = route, rawStream = stream, rawLayoutOverride = layout,
+                            verification = it.verification.takeIf { _ -> route == it.routeId && stream == it.rawStream }) }
+                    }
+                }
+                CfaOverrideEditor(profile.cfaOverride) { value -> update { it.copy(cfaOverride = value) } }
+                RawEdgeCropEditor(profile.rawEdgeCrop, profile.rawLayoutOverride.size(com.unspektrawesome.camera.Size2d(stream.width, stream.height))) {
+                    updateRawConfiguration(nextCrop = it)
+                }
+                Column(Modifier.fillMaxWidth()) {
+                    VendorOverridesEditor(vendorOverrides, camera.route) { overrides ->
+                        vendorOverrides = overrides
+                        if (overrides.validationError() == null && supported(currentProfile.routeId, currentProfile.rawStream, overrides)) {
+                            update { it.copy(vendorOverrides = overrides) }
+                        }
+                    }
+                    if (vendorOverrides != profile.vendorOverrides) DiagramHint(
+                        "Vendor changes are not saved yet. Complete the entries or turn overrides off to keep them without applying them.",
+                        warning = true)
+                }
+            }
+        },
+        SettingsTopic("Color calibration", null, SettingsSymbol.Layers, experts) {
+            LensSectionHeading(10, "Color calibration")
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                RawLevelCalibrationEditor(profile.rawLevels, camera.sensorMetadata) { levels ->
+                    if (levels?.isValid() == true) update {
+                        it.copy(rawLevels = if (levels.mode == it.rawLevels.mode && levels.mode != RawLevelMode.CUSTOM) it.rawLevels else levels)
+                    }
+                }
+                LensColorCalibrationEditor(profile.color, camera.sensorMetadata.colorCalibration.hasUsableColorTransform(),
+                    camera.lensShadingMapAvailable, camera.lensShadingAppliedInRaw,
+                    onChange = { color -> update { it.copy(color = color) } }, onImporting = {})
+            }
+        },
+    ), header = {
         FlowRow(Modifier.fillMaxWidth().padding(horizontal = 2.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp), itemVerticalAlignment = Alignment.CenterVertically) {
             DiagramButton("Back", modifier = Modifier.testTag("Back to lens profiles"), symbol = SettingsSymbol.Back, onClick = onClose)
@@ -396,101 +518,7 @@ private fun LensProfileEditor(
                 Text("Saved automatically", color = Diagram.Hint, fontSize = 11.sp, lineHeight = 15.sp)
             }
         }
-        LensSectionHeading(1, "Sensor input")
-        RawStreamDataStage(sortedOutputs, stream) { supported(route, RawStreamSelection.from(it), vendorOverrides) }
-        DiagramDropdownField("CAMERA ID", cameraIdLabel(camera), null, cameraIdExpanded, labelWidth = 96.dp,
-            onExpand = { cameraIdExpanded = true }, onDismiss = { cameraIdExpanded = false }) {
-            sensor.paths.forEach { candidate ->
-                DiagramMenuItem(cameraIdLabel(candidate), selected = route == candidate.route.routeId, detail = cameraIdDetail(candidate)) {
-                    if (route != candidate.route.routeId) {
-                        updateRawConfiguration(nextRoute = candidate.route.routeId)
-                    }
-                    cameraIdExpanded = false
-                }
-            }
-        }
-        DiagramDropdownField("RAW STREAM", rawOutputLabel(stream),
-            if (selected != null) outputCapabilityDetail(camera, selected, capabilities, vendorOverrides.active(), profile.rawLayoutOverride, profile.capture, profile.rawSession)
-            else "Saved preference, temporarily unavailable", rawExpanded, translateValue = false, labelWidth = 96.dp,
-            onExpand = { rawExpanded = true }, onDismiss = { rawExpanded = false }) {
-            if (selected == null) DiagramMenuItem(rawOutputLabel(stream), selected = true,
-                detail = renderer.text("Saved preference, temporarily unavailable"), translate = false) {
-                rawExpanded = false
-            }
-            sortedOutputs.forEach { output ->
-                val enabled = supported(route, RawStreamSelection.from(output), vendorOverrides)
-                val detail = outputCapabilityDetail(camera, output, capabilities, vendorOverrides.active(), profile.rawLayoutOverride, profile.capture, profile.rawSession)
-                DiagramMenuItem(rawOutputLabel(output), stream.matches(output), detail?.let(renderer::text) ?: streamSummary(output),
-                    enabled, translate = false) {
-                    updateRawConfiguration(nextStream = RawStreamSelection.from(output)); rawExpanded = false
-                }
-            }
-        }
-        if (selected == null) DiagramHint("Saved stream unavailable.")
-        if (!supported(route, stream, profile.vendorOverrides)) DiagramHint(
-            "This RAW configuration cannot be saved. Choose a compatible camera and RAW stream.", warning = true)
-        LensSectionHeading(2, "Capture", tag = if (profile.mode == LensProfileMode.PHOTO) "Photo profile" else "Video profile")
-        CaptureStabilizationStage(profile, photoOisSupported, oisLocked)
-        if (profile.mode == LensProfileMode.PHOTO) PhotoOisControl(profile.photoOisEnabled, photoOisSupported, oisLocked) { enabled ->
-            update { it.copy(photoOisEnabled = enabled) }
-        } else VideoStabilizationControls(profile.videoStabilization, photoOisSupported, oisLocked) { stabilization ->
-            update { it.copy(videoStabilization = stabilization) }
-        }
-        LensCaptureControls(camera, profile, rail, onCheckLensFrameRates, isActive = isActive) { updated -> update { updated } }
-        LensSectionHeading(7, "Preview")
-        val decodedStream = profile.rawLayoutOverride.stream(stream)
-        ViewfinderResolutionField(decodedStream,
-            ViewfinderResolutions.selectedEdge(decodedStream, profile.previewShortEdge, profile.previewQuality)) { edge ->
-            update { it.copy(previewShortEdge = edge) }
-        }
-        LensSectionHeading(8, "Auto exposure")
-        val engines = listOf(AeEngine.SPEKTRA, AeEngine.ANDROID)
-        DiagramSegmented(engines.map { if (it == AeEngine.ANDROID) "Android AE" else it.label },
-            engines.indexOf(profile.aeEngine)) { index -> update { it.copy(aeEngine = engines[index]) } }
-        if (profile.aeEngine == AeEngine.SPEKTRA) {
-            AeLimitsEditor(profile.aeLimits, exposureBounds) { limits ->
-                update { it.copy(aeLimits = limits) }
-            }
-        }
-        LensSectionHeading(9, "RAW adjustments")
-        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            RawCenterCropEditor(profile.rawEdgeCrop, profile.rawLayoutOverride.size(com.unspektrawesome.camera.Size2d(stream.width, stream.height))) {
-                updateRawConfiguration(nextCrop = it)
-            }
-            RawLayoutOverrideEditor(profile.rawLayoutOverride, stream, profile.rawEdgeCrop) { layout ->
-                if (supported(route, stream, currentProfile.vendorOverrides, layout)) {
-                    update { it.copy(routeId = route, rawStream = stream, rawLayoutOverride = layout,
-                        verification = it.verification.takeIf { _ -> route == it.routeId && stream == it.rawStream }) }
-                }
-            }
-            CfaOverrideEditor(profile.cfaOverride) { value -> update { it.copy(cfaOverride = value) } }
-            RawEdgeCropEditor(profile.rawEdgeCrop, profile.rawLayoutOverride.size(com.unspektrawesome.camera.Size2d(stream.width, stream.height))) {
-                updateRawConfiguration(nextCrop = it)
-            }
-            Column(Modifier.fillMaxWidth()) {
-                VendorOverridesEditor(vendorOverrides, camera.route) { overrides ->
-                    vendorOverrides = overrides
-                    if (overrides.validationError() == null && supported(currentProfile.routeId, currentProfile.rawStream, overrides)) {
-                        update { it.copy(vendorOverrides = overrides) }
-                    }
-                }
-                if (vendorOverrides != profile.vendorOverrides) DiagramHint(
-                    "Vendor changes are not saved yet. Complete the entries or turn overrides off to keep them without applying them.",
-                    warning = true)
-            }
-        }
-        LensSectionHeading(10, "Color calibration")
-        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            RawLevelCalibrationEditor(profile.rawLevels, camera.sensorMetadata) { levels ->
-                if (levels?.isValid() == true) update {
-                    it.copy(rawLevels = if (levels.mode == it.rawLevels.mode && levels.mode != RawLevelMode.CUSTOM) it.rawLevels else levels)
-                }
-            }
-            LensColorCalibrationEditor(profile.color, camera.sensorMetadata.colorCalibration.hasUsableColorTransform(),
-                camera.lensShadingMapAvailable, camera.lensShadingAppliedInRaw,
-                onChange = { color -> update { it.copy(color = color) } }, onImporting = {})
-        }
-    }
+    })
 }
 
 @Composable

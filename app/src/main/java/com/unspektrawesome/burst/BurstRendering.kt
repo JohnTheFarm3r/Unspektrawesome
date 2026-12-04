@@ -3,7 +3,6 @@ package com.unspektrawesome.burst
 import android.content.Context
 import android.graphics.Bitmap
 import android.net.Uri
-import android.os.SharedMemory
 import com.unspektrawesome.capture.JpegMediaStoreWriter
 import com.unspektrawesome.preview.PersistedCapture
 import com.unspektrawesome.vulkan.VulkanRenderer
@@ -37,22 +36,18 @@ internal class BurstRendering(context: Context) : AutoCloseable {
             val ratio = if (index % 2 == 0) width.toDouble() / savedWidth else height.toDouble() / savedHeight
             geometry.putInt(80 + index * 4, (geometry.getInt(80 + index * 4) * ratio).toInt() and -2)
         }
-        val memory = SharedMemory.create("burst-render", width * height * 2)
-        try {
-            val pixels = memory.mapReadWrite().order(ByteOrder.nativeOrder())
+        return RawFrameCompression.withPixels("burst-render", width * height * 2) { pixels ->
+            RawFrameCompression.decode(encoded, pixels)
+            val bitmap = Bitmap.createBitmap(outputWidth, outputHeight, Bitmap.Config.ARGB_8888)
             try {
-                RawFrameCompression.decode(encoded, pixels)
-                val bitmap = Bitmap.createBitmap(outputWidth, outputHeight, Bitmap.Config.ARGB_8888)
-                try {
-                    synchronized(PersistedCapture.exportLock) {
-                        used = true
-                        check(renderer.captureAmazeToBitmap(pixels, raw, capture.color, geometry,
-                            capture.film, capture.shading, bitmap, capture.timeSeconds)) { "Unable to preview burst" }
-                    }
-                    return bitmap
-                } catch (error: Throwable) { bitmap.recycle(); throw error }
-            } finally { SharedMemory.unmap(pixels) }
-        } finally { memory.close() }
+                synchronized(PersistedCapture.exportLock) {
+                    used = true
+                    check(renderer.captureAmazeToBitmap(pixels, raw, capture.color, geometry,
+                        capture.film, capture.shading, bitmap, capture.timeSeconds)) { "Unable to preview burst" }
+                }
+                bitmap
+            } catch (error: Throwable) { bitmap.recycle(); throw error }
+        }
     }
 
     fun export(reader: BurstContainer.Reader, frame: Int): Uri {

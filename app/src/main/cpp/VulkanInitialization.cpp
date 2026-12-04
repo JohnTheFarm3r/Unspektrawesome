@@ -8,6 +8,6 @@ extern "C" JNIEXPORT jint JNI_OnLoad(JavaVM* vm, void*)
     if (vm->GetEnv(reinterpret_cast<void**>(&environment), JNI_VERSION_1_6) != JNI_OK) return JNI_ERR;
     if (!authorizeNativeHost(environment)) return JNI_ERR;
     if (!registerVulkanRenderer(environment) || !registerVulkanBridge(environment) ||
-        !registerRecordingRawBuffer(environment) || !registerSpektraFilmRenderer(environment)) return JNI_ERR;
+        !registerRecordingRawBuffer(environment) || !registerSpektraFilmRenderer(environment) || !registerHexagonDsp(environment)) return JNI_ERR;
     return initializeNativeDiagnostics(vm, environment) ? JNI_VERSION_1_6 : JNI_ERR;
 }

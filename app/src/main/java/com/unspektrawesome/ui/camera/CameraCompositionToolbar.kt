@@ -94,6 +94,17 @@ internal fun BoxScope.CameraCompositionToolbar(
     panelTop: Dp = 64.dp,
     panelSides: Dp = 24.dp,
     panelBottom: Dp = 16.dp,
+    // Phones show each tool as a short name over its value, with the tools menu arrow in the middle.
+    textCells: Boolean = false,
+    textCellsMaxWidth: Dp = 420.dp,
+    // How far the bar moves up into the free space beside the front camera.
+    topLift: Dp = 0.dp,
+    // The auto exposure switch: true for Unspektra AE, false for the Android engine, null to hide it.
+    aeCustom: Boolean? = null,
+    aeEnabled: Boolean = true,
+    onAeToggle: () -> Unit = {},
+    // Raised by the tools menu's Custom card to open the custom crop editor.
+    customCropRequest: Int = 0,
 ) {
     var panel by rememberSaveable { mutableStateOf<CompositionPanel?>(null) }
     var width by rememberSaveable { mutableStateOf("3") }
@@ -157,6 +168,7 @@ internal fun BoxScope.CameraCompositionToolbar(
                 CropRatio.entries.indexOf(preferences.photoCrop.ratio).coerceAtMost(presetCount - 1))
         }
     }
+    LaunchedEffect(customCropRequest) { if (customCropRequest > 0 && cropEnabled && !videoMode) editCustom() }
     BackHandler(panel != null) { close() }
     transition.AnimatedVisibility(visible = { it }, enter = fadeIn(tween(240)), exit = fadeOut(tween(240)),
         modifier = Modifier.fillMaxSize()) {
@@ -242,7 +254,60 @@ internal fun BoxScope.CameraCompositionToolbar(
         }
         }
     }
-    Row(Modifier.align(Alignment.TopCenter).padding(top = 8.dp, start = 4.dp, end = 4.dp)
+    var flashRail by remember { mutableStateOf<FlashMode?>(null) }
+    var flashRailBounds by remember { mutableStateOf<Rect?>(null) }
+    if (textCells) Row(Modifier.align(Alignment.TopCenter).offset(y = -topLift).padding(top = 8.dp, start = 4.dp, end = 4.dp)
+        .onGloballyPositioned { onToolsBounds(it.boundsInRoot()) }
+        .widthIn(max = textCellsMaxWidth).fillMaxWidth().height(48.dp).testTag("Camera top tools"),
+        verticalAlignment = Alignment.CenterVertically) {
+        if (aeCustom != null) TopTextCell("AE", if (aeCustom) "UNSPEKTRA" else "ANDROID", aeCustom, "Auto exposure",
+            if (aeCustom) "Unspektra AE" else "Android", enabled = aeEnabled, sizeFor = "UNSPEKTRA",
+            onLongClick = { tooltip = "Auto exposure" }) { onAeToggle() }
+        TopTextCell("ZEBRA", if (preferences.exposureZebraEnabled) "ON" else "OFF", preferences.exposureZebraEnabled,
+            "Exposure zebra", if (preferences.exposureZebraEnabled) "On" else "Off",
+            onLongClick = { tooltip = "Zebra follows VF-S: blue shadows, red highlights" }) {
+            onChange(preferences.copy(exposureZebraEnabled = !preferences.exposureZebraEnabled))
+        }
+        TopTextCell("HIST", if (preferences.histogramEnabled) "ON" else "OFF", preferences.histogramEnabled,
+            "Histogram overlay", if (preferences.histogramEnabled) "On" else "Off",
+            onLongClick = { tooltip = "RGB histogram" }) {
+            onChange(preferences.copy(histogramEnabled = !preferences.histogramEnabled))
+        }
+        Box(Modifier.weight(1f).fillMaxHeight().onGloballyPositioned { onMenuBounds(it.boundsInRoot()) }
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(role = Role.Button) { haptics.performHapticFeedback(HapticFeedbackType.SegmentTick); close(); onMore() }
+            .testTag("Top tools menu")
+            .languageSemantics { language -> contentDescription = language.text("More look controls"); stateDescription = language.text(if (moreOpen) "Expanded" else "Collapsed") },
+            contentAlignment = Alignment.Center) {
+            TopBarArrow(if (moreOpen) com.unspektrawesome.R.drawable.ic_sleek_chevron_up else com.unspektrawesome.R.drawable.ic_sleek_chevron_down,
+                if (moreOpen) CameraColors.Accent else CameraColors.Text)
+        }
+        val flash = if (flashAvailable) preferences.flashMode else FlashMode.OFF
+        TopFlashCell(flash, flashAvailable && !captureBusy, onMode = { onChange(preferences.copy(flashMode = it)) },
+            onRail = { flashRail = it }, railBounds = { flashRailBounds })
+        if (preferences.focusAssist == com.unspektrawesome.settings.FocusAssist.LOUPE)
+            TopTextCell("LOUPE", if (preferences.loupeOnTap) "ON" else "OFF", preferences.loupeOnTap,
+                "Loupe on tap to focus", if (preferences.loupeOnTap) "On" else "Off",
+                onLongClick = { tooltip = "Loupe on tap to focus" }) {
+                onChange(preferences.copy(loupeOnTap = !preferences.loupeOnTap))
+            }
+        else TopTextCell("PEAK", if (preferences.autofocusPeakingEnabled) "ON" else "OFF", preferences.autofocusPeakingEnabled,
+            "Autofocus peaking", if (preferences.autofocusPeakingEnabled) "On" else "Off",
+            onLongClick = { tooltip = "Focus peaking during autofocus" }) {
+            onChange(preferences.copy(autofocusPeakingEnabled = !preferences.autofocusPeakingEnabled))
+        }
+        TopTextCell("LIGHT", if (preferences.maxBrightness) "MAX" else "AUTO", preferences.maxBrightness,
+            "Maximum screen brightness", if (preferences.maxBrightness) "Maximum" else "Follow device",
+            onLongClick = { tooltip = "Maximum screen brightness" }) {
+            onChange(preferences.copy(maxBrightness = !preferences.maxBrightness))
+        }
+    }
+    if (textCells) flashRail?.let { highlighted ->
+        FlashModeRail(highlighted, preferences.flashMode, Modifier.align(Alignment.TopCenter)
+            .padding(top = 64.dp - topLift, start = 14.dp, end = 14.dp).widthIn(max = textCellsMaxWidth).fillMaxWidth()
+            .onGloballyPositioned { flashRailBounds = it.boundsInRoot() })
+    }
+    if (!textCells) Row(Modifier.align(Alignment.TopCenter).padding(top = 8.dp, start = 4.dp, end = 4.dp)
         .onGloballyPositioned { onToolsBounds(it.boundsInRoot()) }
         .widthIn(max = 392.dp).fillMaxWidth().height(48.dp).testTag("Camera top tools"),
         horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {

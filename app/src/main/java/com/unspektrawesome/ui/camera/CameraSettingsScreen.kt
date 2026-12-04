@@ -73,13 +73,19 @@ private enum class CameraSettingsTab(val label: String) {
     ABOUT("About"),
 }
 
-/** Settings inside a lens profile. Search opens the profile in use to show them. */
-private val LENS_PROFILE_SEARCH_TERMS = listOf("Sensor input", "CAMERA ID", "RAW STREAM", "Capture", "Photo OIS", "OIS",
-    "Capture gyro data", "Live gyro stabilization", "Frame rate", "RAW FRAME RATE", "ISP COMPANION SURFACE", "Frame averaging",
-    "Multi-frame merge", "Lens button", "LENS BUTTON LABEL", "Separate lens button", "Button label", "Text size",
-    "Button size", "Shape", "Spacing", "Automatic spacing", "Preview", "Auto exposure", "MINIMUM ISO", "MAXIMUM ISO",
-    "FASTEST SHUTTER", "SLOWEST SHUTTER", "RAW adjustments", "SENSOR CROP",
-    "CFA / REMOSAIC", "CFA COLOR ORDER", "Color calibration", "BLACK / WHITE LEVELS", "Lens shading")
+/** Settings inside a lens profile, with the topic that holds them. Search opens the profile in use to show them. */
+private val LENS_PROFILE_SEARCH_TERMS = mapOf(
+    "Sensor input" to listOf("Sensor input", "CAMERA ID", "RAW STREAM"),
+    "Capture" to listOf("Capture", "Photo OIS", "OIS", "Capture gyro data", "Live gyro stabilization"),
+    "Frame rate" to listOf("Frame rate", "RAW FRAME RATE", "ISP COMPANION SURFACE"),
+    "Frame averaging" to listOf("Frame averaging"),
+    "Multi-frame merge" to listOf("Multi-frame merge"),
+    "Lens button" to listOf("Lens button", "LENS BUTTON LABEL", "Separate lens button", "Button label", "Text size",
+        "Button size", "Shape", "Spacing", "Automatic spacing"),
+    "Preview" to listOf("Preview"),
+    "Auto exposure" to listOf("Auto exposure", "MINIMUM ISO", "MAXIMUM ISO", "FASTEST SHUTTER", "SLOWEST SHUTTER"),
+    "RAW adjustments" to listOf("RAW adjustments", "SENSOR CROP", "CFA / REMOSAIC", "CFA COLOR ORDER"),
+    "Color calibration" to listOf("Color calibration", "BLACK / WHITE LEVELS", "Lens shading"))
 
 @Composable
 internal fun CameraSettingsScreen(
@@ -113,12 +119,15 @@ internal fun CameraSettingsScreen(
     var query by rememberSaveable { mutableStateOf("") }
     val focus = LocalFocusManager.current
     androidx.activity.compose.BackHandler(enabled = query.isNotEmpty()) { query = "" }
+    SideEffect { search.searching = query.isNotBlank() }
     LaunchedEffect(search) {
         snapshotFlow { search.pending }.filterNotNull().collectLatest { jump ->
             pager.scrollToPage(jump.page)
             if (jump.openProfileEditor) search.profileEditorRequest++
+            jump.topic?.let { search.topicRequest = SettingsSearchIndex.TopicRequest(jump.page, it) }
             val target = withTimeoutOrNull(1500) {
-                snapshotFlow { search.targets.firstOrNull { it.page == jump.page && it.title == jump.title } }.filterNotNull().first()
+                snapshotFlow { search.targets.firstOrNull { it.page == jump.page && it.title == jump.title && !it.hidden } }
+                    .filterNotNull().first()
             }
             withFrameNanos { }
             target?.requester?.bringIntoView()
@@ -222,7 +231,9 @@ internal fun CameraSettingsScreen(
                 if (query.isNotBlank()) {
                     val renderer = LocalAppLanguage.current.renderer
                     SettingsSearchResults(query, search, CameraSettingsTab.entries.map { renderer.text(it.label) },
-                        LENS_PROFILE_SEARCH_TERMS.map { SettingsSearchExtra(it, CameraSettingsTab.LENS_PROFILES.ordinal) }) { jump ->
+                        LENS_PROFILE_SEARCH_TERMS.flatMap { (topic, terms) ->
+                            terms.map { SettingsSearchExtra(it, CameraSettingsTab.LENS_PROFILES.ordinal, topic) }
+                        }) { jump ->
                         focus.clearFocus()
                         query = ""
                         search.pending = jump
@@ -256,119 +267,143 @@ private fun GeneralCameraSettings(
     onShowVideoGuide: (() -> Unit)?,
     burstState: com.unspektrawesome.burst.BurstStatus,
 ) {
-    val scroll = rememberScrollState()
-    val photoSaving = remember { BringIntoViewRequester() }
-    LaunchedEffect(processingGuideStep, preferences.aeEngine) {
-        if (processingGuideStep in 1..2) {
-            withFrameNanos { }
-            photoSaving.bringIntoView()
-        }
-    }
     val spektra = preferences.aeEngine == AeEngine.SPEKTRA
-    DiagramPage(scroll) {
-        SetupSection("Capture")
-        SetupExposureStage(spektra, preferences.aeMeter == AeMeter.MEDIAN, preferences.aeSwitchOverlay)
-        val engines = AeEngine.entries
-        SetupChoice("Auto exposure", engines.map { it.label }, engines.indexOf(preferences.aeEngine), number = 1) { index ->
-            onChange(preferences.withAeEngine(engines[index]))
-        }
-        if (spektra) {
-            val meters = AeMeter.entries
-            SetupChoice("Metering", meters.map { it.label }, meters.indexOf(preferences.aeMeter), number = 2,
-                detail = "With Unspektra AE") { index ->
-                onChange(preferences.copy(aeMeter = meters[index]))
+    val renderer = LocalAppLanguage.current.renderer
+    fun onOff(value: Boolean) = renderer.text(if (value) "On" else "Off")
+    val language by AppLanguage.state.collectAsState()
+    val guides = listOfNotNull(onShowGuide, onShowProcessingGuide, onShowVideoGuide).size
+    val custom = language.custom
+    val appSize by com.unspektrawesome.settings.AppDisplaySize.state.collectAsState()
+    val topics = listOfNotNull(
+        SettingsTopic("Capture", listOfNotNull(renderer.text(preferences.aeEngine.label),
+            renderer.text(preferences.aeMeter.label).takeIf { spektra }).joinToString(" · "), SettingsSymbol.Aperture, "Shooting") {
+            SetupSection("Capture")
+            SetupExposureStage(spektra, preferences.aeMeter == AeMeter.MEDIAN)
+            val engines = AeEngine.entries
+            SetupChoice("Auto exposure", engines.map { it.label }, engines.indexOf(preferences.aeEngine), number = 1) { index ->
+                onChange(preferences.withAeEngine(engines[index]))
             }
-        }
-        DiagramSwitchRow("AE switch overlay", preferences.aeSwitchOverlay, number = 3) {
-            onChange(preferences.copy(aeSwitchOverlay = it))
-        }
-
-        SetupSection("Face tracking")
-        SetupFaceTrackingStage(preferences.faceTracking, preferences.faceFocus, preferences.faceExposure)
-        DiagramSwitchRow("Face tracking", preferences.faceTracking, Modifier.testTag("Face tracking"), number = 1,
-            detail = "Follows people's faces") {
-            onChange(preferences.copy(faceTracking = it))
-        }
-        DiagramSwitchRow("Focus on faces", preferences.faceFocus, number = 2, enabled = preferences.faceTracking) {
-            onChange(preferences.copy(faceFocus = it))
-        }
-        DiagramSwitchRow("Expose for faces", preferences.faceExposure, number = 3, enabled = preferences.faceTracking,
-            divider = false) {
-            onChange(preferences.copy(faceExposure = it))
-        }
-        DiagramHint("Works on cameras that report faces to apps. Other cameras keep their normal focus and exposure. A tapped focus or exposure point takes priority until you reset it.",
-            Modifier.diagramHairline().padding(start = 24.dp))
-
-        SetupSection("Photo saving")
-        SetupPhotoSavingStage(preferences.processPhotosLater, preferences.saveLocation)
-        DiagramRow("Process new photos", number = 1, detail = "Same setting as Choose when to process in Gallery settings",
-            divider = false) {
-            // The selected choice below already states this value for screen readers.
-            DiagramValue(if (preferences.processPhotosLater) "Later in Gallery" else "Process now", Modifier.clearAndSetSemantics { },
-                translate = true)
-        }
-        Column(Modifier.bringIntoViewRequester(photoSaving).selectableGroup()) {
-            listOf("Process now" to "Saves JPEGs while you shoot.",
-                "Later in Gallery" to "Saves RAWs for a session you start afterward, giving the camera more processing room.")
-                .forEachIndexed { index, (title, detail) ->
-                    DiagramRadioRow(title, preferences.processPhotosLater == (index == 1),
-                        Modifier.onGloballyPositioned { onGuideTarget(if (index == 0) "now" else "later", it.boundsInRoot()) },
-                        detail) { onChange(preferences.copy(processPhotosLater = index == 1)) }
+            if (spektra) {
+                val meters = AeMeter.entries
+                SetupChoice("Metering", meters.map { it.label }, meters.indexOf(preferences.aeMeter), number = 2,
+                    detail = "With Unspektra AE") { index ->
+                    onChange(preferences.copy(aeMeter = meters[index]))
                 }
-        }
-        CameraLocationSetting(preferences.saveLocation, locationStatus, onLocationEnabledChanged)
-        SetupThumbnailStage(preferences.processPhotosLater)
-        DiagramHint("Existing waiting photos stay in Gallery with their saved settings.")
-
-        SetupSection("JPEG quality")
-        SetupJpegQualityStage(preferences.jpegQuality)
-        JpegQualitySetting(preferences.jpegQuality) { onChange(preferences.copy(jpegQuality = it)) }
-
-        SetupSection("File names")
-        SetupFileNameStage(preferences.presetInFileNames)
-        DiagramSwitchRow("Preset name", preferences.presetInFileNames, number = 1, divider = false) {
-            onChange(preferences.copy(presetInFileNames = it))
-        }
-
-        BurstHistorySetting(preferences.burstPreShutterSeconds, burstState.memoryBytes) { onChange(preferences.copy(burstPreShutterSeconds = it)) }
-
-        SetupSection("Camera controls")
-        SetupPassiveFocusStage(preferences.passiveFocusIntervalSeconds)
-        PassiveFocusInterval(preferences.passiveFocusIntervalSeconds) { onChange(preferences.copy(passiveFocusIntervalSeconds = it)) }
-        SetupModeSwipeStage(preferences.modeSwipeEnabled)
-        DiagramSwitchRow("Swipe on viewfinder", preferences.modeSwipeEnabled, number = 1, detail = "Mode switching", divider = false) {
-            onChange(preferences.copy(modeSwipeEnabled = it))
-        }
-        DiagramHint("Swipe across the viewfinder to change capture modes. You can also tap a mode name.",
-            Modifier.diagramHairline().padding(start = 24.dp))
-        SetupOrientationStage(preferences.uiOrientation)
-        DiagramRow("Control orientation", number = 1, divider = false) {
-            DiagramValue(preferences.uiOrientation.label, Modifier.clearAndSetSemantics { }, translate = true)
-        }
-        SetupOrientationTiles(preferences.uiOrientation, Modifier.testTag("Control orientation choices")) {
-            onChange(preferences.copy(uiOrientation = it))
-        }
-
-        AppSizeSettings(scroll)
-
-        SetupSection("App")
-        val language by AppLanguage.state.collectAsState()
-        val guides = listOfNotNull(onShowGuide, onShowProcessingGuide, onShowVideoGuide).size
-        val custom = language.custom
-        if (custom == null) {
-            SetupLanguageStage(BuiltInLanguage.all.firstOrNull { it.code == language.selectedCode }?.nativeName,
-                englishSelected = !language.enabled && language.selectedCode == "en", customEnabled = language.enabled,
-                userName = preferences.lensProfiles.firstOrNull { it.id == preferences.activeLensProfileId }?.name, guides = guides)
-        } else SetupCustomLanguageStage(custom.name, language.enabled, custom.strings.size, language.english.size, BuildConfig.VERSION_NAME)
-        LanguageSettingsControls()
-        SettingsBackupControls()
-        if (guides > 0) {
+            }
+        },
+        SettingsTopic("Face tracking", onOff(preferences.faceTracking), SettingsSymbol.Focus, "Shooting") {
+            SetupSection("Face tracking")
+            SetupFaceTrackingStage(preferences.faceTracking, preferences.faceFocus, preferences.faceExposure)
+            DiagramSwitchRow("Face tracking", preferences.faceTracking, Modifier.testTag("Face tracking"), number = 1,
+                detail = "Follows people's faces") {
+                onChange(preferences.copy(faceTracking = it))
+            }
+            DiagramSwitchRow("Focus on faces", preferences.faceFocus, number = 2, enabled = preferences.faceTracking) {
+                onChange(preferences.copy(faceFocus = it))
+            }
+            DiagramSwitchRow("Expose for faces", preferences.faceExposure, number = 3, enabled = preferences.faceTracking,
+                divider = false) {
+                onChange(preferences.copy(faceExposure = it))
+            }
+            DiagramHint("Works on cameras that report faces to apps. Other cameras keep their normal focus and exposure. A tapped focus or exposure point takes priority until you reset it.",
+                Modifier.diagramHairline().padding(start = 24.dp))
+        },
+        SettingsTopic("Photo saving", renderer.text(if (preferences.processPhotosLater) "Later in Gallery" else "Process now"),
+            SettingsSymbol.Save, "Saving") {
+            val photoSaving = remember { BringIntoViewRequester() }
+            LaunchedEffect(processingGuideStep, preferences.aeEngine) {
+                if (processingGuideStep in 1..2) {
+                    withFrameNanos { }
+                    photoSaving.bringIntoView()
+                }
+            }
+            SetupSection("Photo saving")
+            SetupPhotoSavingStage(preferences.processPhotosLater, preferences.saveLocation)
+            DiagramRow("Process new photos", number = 1, detail = "Same setting as Choose when to process in Gallery settings",
+                divider = false) {
+                // The selected choice below already states this value for screen readers.
+                DiagramValue(if (preferences.processPhotosLater) "Later in Gallery" else "Process now", Modifier.clearAndSetSemantics { },
+                    translate = true)
+            }
+            Column(Modifier.bringIntoViewRequester(photoSaving).selectableGroup()) {
+                listOf("Process now" to "Saves JPEGs while you shoot.",
+                    "Later in Gallery" to "Saves RAWs for a session you start afterward, giving the camera more processing room.")
+                    .forEachIndexed { index, (title, detail) ->
+                        DiagramRadioRow(title, preferences.processPhotosLater == (index == 1),
+                            Modifier.onGloballyPositioned { onGuideTarget(if (index == 0) "now" else "later", it.boundsInRoot()) },
+                            detail) { onChange(preferences.copy(processPhotosLater = index == 1)) }
+                    }
+            }
+            CameraLocationSetting(preferences.saveLocation, locationStatus, onLocationEnabledChanged)
+            SetupThumbnailStage(preferences.processPhotosLater)
+            DiagramHint("Existing waiting photos stay in Gallery with their saved settings.")
+        },
+        SettingsTopic("JPEG quality", renderer.format("{value1}%", mapOf("value1" to preferences.jpegQuality)), SettingsSymbol.Sliders, "Saving") {
+            SetupSection("JPEG quality")
+            SetupJpegQualityStage(preferences.jpegQuality)
+            JpegQualitySetting(preferences.jpegQuality) { onChange(preferences.copy(jpegQuality = it)) }
+        },
+        SettingsTopic("File names", "${renderer.text("Preset name")} · ${onOff(preferences.presetInFileNames)}", SettingsSymbol.Rename, "Saving") {
+            SetupSection("File names")
+            SetupFileNameStage(preferences.presetInFileNames)
+            DiagramSwitchRow("Preset name", preferences.presetInFileNames, number = 1, divider = false) {
+                onChange(preferences.copy(presetInFileNames = it))
+            }
+        },
+        SettingsTopic("Camera controls", listOf(renderer.text("Passive focus") + " " +
+            if (preferences.passiveFocusIntervalSeconds == 0) renderer.text("Off")
+            else renderer.format("{value} s", mapOf("value" to preferences.passiveFocusIntervalSeconds)),
+            renderer.text(preferences.uiOrientation.label)).joinToString(" · "), SettingsSymbol.Phone, "Controls") {
+            SetupSection("Camera controls")
+            SetupPassiveFocusStage(preferences.passiveFocusIntervalSeconds)
+            PassiveFocusInterval(preferences.passiveFocusIntervalSeconds) { onChange(preferences.copy(passiveFocusIntervalSeconds = it)) }
+            SetupModeSwipeStage(preferences.modeSwipeEnabled)
+            DiagramSwitchRow("Swipe on viewfinder", preferences.modeSwipeEnabled, number = 1, detail = "Mode switching", divider = false) {
+                onChange(preferences.copy(modeSwipeEnabled = it))
+            }
+            DiagramHint("Swipe across the viewfinder to change capture modes. You can also tap a mode name.",
+                Modifier.diagramHairline().padding(start = 24.dp))
+            if (!com.unspektrawesome.settings.AppDisplaySize.isLargeScreen(androidx.compose.ui.platform.LocalConfiguration.current)) {
+                SetupBottomButtonStage(preferences.selfieButton)
+                DiagramSwitchRow("Selfie camera button", preferences.selfieButton, number = 1, divider = false) {
+                    onChange(preferences.copy(selfieButton = it))
+                }
+                DiagramHint("Replaces the settings button with a button that switches to the front camera. Settings stay one tap away under All settings in the tools menu.",
+                    Modifier.diagramHairline().padding(start = 24.dp))
+            }
+            SetupOrientationStage(preferences.uiOrientation)
+            DiagramRow("Control orientation", number = 1, divider = false) {
+                DiagramValue(preferences.uiOrientation.label, Modifier.clearAndSetSemantics { }, translate = true)
+            }
+            SetupOrientationTiles(preferences.uiOrientation, Modifier.testTag("Control orientation choices")) {
+                onChange(preferences.copy(uiOrientation = it))
+            }
+        },
+        SettingsTopic("App size", if (appSize.auto) renderer.text("Auto") else "${renderer.text("Standard")} · ${appSize.percent}%",
+            SettingsSymbol.Monitor, "Controls") { scroll ->
+            AppSizeSettings(scroll)
+        },
+        SettingsTopic("Language", BuiltInLanguage.all.firstOrNull { it.code == language.selectedCode }?.nativeName
+            ?.takeIf { custom == null || !language.enabled } ?: custom?.name, SettingsSymbol.Languages, "App") {
+            SetupSection("Language")
+            if (custom == null) {
+                SetupLanguageStage(BuiltInLanguage.all.firstOrNull { it.code == language.selectedCode }?.nativeName,
+                    englishSelected = !language.enabled && language.selectedCode == "en", customEnabled = language.enabled,
+                    userName = preferences.lensProfiles.firstOrNull { it.id == preferences.activeLensProfileId }?.name, guides = guides)
+            } else SetupCustomLanguageStage(custom.name, language.enabled, custom.strings.size, language.english.size, BuildConfig.VERSION_NAME)
+            LanguageSettingsControls()
+        },
+        SettingsTopic("Backup", null, SettingsSymbol.Export, "App") {
+            SettingsBackupControls()
+        },
+        if (guides > 0) SettingsTopic("Guides", null, SettingsSymbol.Book, "App") {
             SetupSection("Guides", number = if (custom == null) 3 else null)
             if (onShowGuide != null) SetupGuideRow("Show camera guide", CAMERA_GUIDE_STEPS, onShowGuide)
             if (onShowProcessingGuide != null) SetupGuideRow("Show processing guide", CAMERA_PROCESSING_GUIDE_STEPS, onShowProcessingGuide)
             if (onShowVideoGuide != null) SetupGuideRow("Show video guide", VIDEO_GUIDE_STEPS, onShowVideoGuide)
-        }
-    }
+        } else null,
+    )
+    SettingsTopicPage(topics, forcedTopic = "Photo saving".takeIf { processingGuideStep in 1..2 })
 }
 
 @Composable
@@ -392,28 +427,35 @@ private fun VideoCameraSettings(preferences: CameraPreferences, onChange: (Camer
     val renderer = LocalAppLanguage.current.renderer
     val buffer = preferences.recordingBufferMb.coerceIn(512, 4096)
     val formats = com.unspektrawesome.settings.VideoAudioFormat.entries
-    DiagramPage {
-        SetupSection("Recording")
-        SetupRecordingStage(preferences.videoAudioFormat == com.unspektrawesome.settings.VideoAudioFormat.AAC, buffer,
-            renderer.format(if (buffer < 1024) "{value1} MB" else "{value1} GB", mapOf("value1" to bufferAmount(buffer))),
-            preferences.microphoneProcessing.label)
-        DiagramRow("Audio format", number = 1, divider = false) {
-            DiagramValue(preferences.videoAudioFormat.label, Modifier.clearAndSetSemantics { })
-        }
-        Column(Modifier.selectableGroup().testTag("Video audio format choices")) {
-            formats.forEach { format ->
-                DiagramRadioRow(format.label, format == preferences.videoAudioFormat, translateTitle = false) {
-                    onChange(preferences.copy(videoAudioFormat = format))
+    val bufferLabel = renderer.format(if (buffer < 1024) "{value1} MB" else "{value1} GB", mapOf("value1" to bufferAmount(buffer)))
+    val lock = preferences.recordingLock
+    val locked = listOfNotNull("Shutter speed".takeIf { lock.shutter }, "ISO".takeIf { lock.iso }, "Focus".takeIf { lock.focus },
+        "White balance".takeIf { lock.whiteBalance }).map(renderer::text)
+    SettingsTopicPage(listOf(
+        SettingsTopic("Recording", listOf(preferences.videoAudioFormat.label, bufferLabel,
+            renderer.text(preferences.microphoneProcessing.label)).joinToString(" · "), SettingsSymbol.Volume) {
+            SetupSection("Recording")
+            SetupRecordingStage(preferences.videoAudioFormat == com.unspektrawesome.settings.VideoAudioFormat.AAC, buffer,
+                bufferLabel, preferences.microphoneProcessing.label)
+            DiagramRow("Audio format", number = 1, divider = false) {
+                DiagramValue(preferences.videoAudioFormat.label, Modifier.clearAndSetSemantics { })
+            }
+            Column(Modifier.selectableGroup().testTag("Video audio format choices")) {
+                formats.forEach { format ->
+                    DiagramRadioRow(format.label, format == preferences.videoAudioFormat, translateTitle = false) {
+                        onChange(preferences.copy(videoAudioFormat = format))
+                    }
                 }
             }
-        }
-        RecordingBufferSetting(preferences.recordingBufferMb) { onChange(preferences.copy(recordingBufferMb = it)) }
-        MicrophoneProcessingSetting(preferences.microphoneProcessing) { onChange(preferences.copy(microphoneProcessing = it)) }
-        SetupSection("Hold shutter to lock")
-        val lock = preferences.recordingLock
-        SetupRecordingLockStage(lock.shutter, lock.iso, lock.focus, lock.whiteBalance)
-        RecordingLockSetting(lock) { onChange(preferences.copy(recordingLock = it)) }
-    }
+            RecordingBufferSetting(preferences.recordingBufferMb) { onChange(preferences.copy(recordingBufferMb = it)) }
+            MicrophoneProcessingSetting(preferences.microphoneProcessing) { onChange(preferences.copy(microphoneProcessing = it)) }
+        },
+        SettingsTopic("Hold shutter to lock", locked.ifEmpty { listOf(renderer.text("Off")) }.joinToString(" · "), SettingsSymbol.Lock) {
+            SetupSection("Hold shutter to lock")
+            SetupRecordingLockStage(lock.shutter, lock.iso, lock.focus, lock.whiteBalance)
+            RecordingLockSetting(lock) { onChange(preferences.copy(recordingLock = it)) }
+        },
+    ))
 }
 
 /** Microphone presets this phone accepts. The selected one stays listed even when the phone no longer offers it. */
@@ -483,7 +525,12 @@ private fun ViewfinderCameraSettings(preferences: CameraPreferences, onChange: (
     val edge = stream?.let { ViewfinderResolutions.selectedEdge(it, preferences.previewShortEdge, preferences.previewQuality) }
     val currentSize = if (stream != null && edge != null) ViewfinderResolutions.size(stream, edge) else null
     val currentLabel = currentSize?.let { "${it.width} × ${it.height}" }
-    DiagramPage {
+    fun onOff(value: Boolean) = renderer.text(if (value) "On" else "Off")
+    val overlays = listOfNotNull("Horizon level".takeIf { preferences.horizonEnabled },
+        "Performance overlay".takeIf { preferences.performanceOverlay }).map(renderer::text)
+    SettingsTopicPage(listOf(
+      SettingsTopic("Preview quality", listOfNotNull(renderer.text(preferences.viewfinderSource.label), currentLabel).joinToString(" · "),
+        SettingsSymbol.Monitor) {
         SetupPartHeader("Preview quality", "Preview")
         SetupPreviewSourceStage(preferences.viewfinderSource == ViewfinderSource.RAW, currentLabel)
         val sources = ViewfinderSource.entries
@@ -514,6 +561,9 @@ private fun ViewfinderCameraSettings(preferences: CameraPreferences, onChange: (
             }
         } else DiagramNote("Select a lens profile to choose a viewfinder resolution.", title = "No lens profile active")
 
+      },
+      SettingsTopic("Framing & controls", "${onOff(preferences.extendTallCropPreview)} · ${(preferences.controlOpacity * 100).roundToInt()}%",
+        SettingsSymbol.Layers) {
         SetupPartHeader("Framing & controls", "Preview")
         SetupFramingStage(preferences.extendTallCropPreview, preferences.controlOpacity,
             abs(preferences.controlOpacity - DEFAULT_CONTROL_OPACITY) < .005f)
@@ -523,6 +573,9 @@ private fun ViewfinderCameraSettings(preferences: CameraPreferences, onChange: (
         }
         ControlOpacitySetting(preferences.controlOpacity) { onChange(preferences.copy(controlOpacity = it)) }
 
+      },
+      SettingsTopic("Focus peaking", if (preferences.focusAssist == FocusAssist.LOUPE) renderer.text(preferences.focusAssist.label)
+        else "${renderer.text(preferences.focusAssist.label)} · ${onOff(preferences.focusPeakingEnabled)}", SettingsSymbol.Focus) {
         SetupPartHeader("Focus peaking", "Camera controls")
         val loupe = preferences.focusAssist == FocusAssist.LOUPE
         val strengths = FocusPeakingStrength.entries
@@ -565,6 +618,8 @@ private fun ViewfinderCameraSettings(preferences: CameraPreferences, onChange: (
             }
         }
 
+      },
+      SettingsTopic("Overlays", overlays.ifEmpty { listOf(renderer.text("Off")) }.joinToString(" · "), SettingsSymbol.Overlays) {
         SetupPartHeader("Overlays", "Camera controls")
         SetupOverlaysStage(preferences.horizonEnabled, preferences.performanceOverlay, currentSize?.let { "${it.width}×${it.height}" })
         DiagramSwitchRow("Horizon level", preferences.horizonEnabled, number = 1) {
@@ -573,7 +628,8 @@ private fun ViewfinderCameraSettings(preferences: CameraPreferences, onChange: (
         DiagramSwitchRow("Performance overlay", preferences.performanceOverlay, number = 2) {
             onChange(preferences.copy(performanceOverlay = it))
         }
-    }
+      },
+    ))
 }
 
 @Composable
@@ -673,20 +729,5 @@ private fun JpegQualitySetting(value: Int, onChange: (Int) -> Unit) {
             Text("{value1}%", arguments = mapOf("value1" to JPEG_QUALITY_MIN), color = Diagram.Hint, fontSize = 10.5.sp, lineHeight = 14.sp)
             Text("{value1}%", arguments = mapOf("value1" to JPEG_QUALITY_MAX), color = Diagram.Hint, fontSize = 10.5.sp, lineHeight = 14.sp)
         }
-    }
-}
-
-@Composable
-internal fun BurstHistorySetting(seconds: Int, memoryBytes: Long, onChange: (Int) -> Unit) {
-    val renderer = LocalAppLanguage.current.renderer
-    SetupSection("BURST")
-    SetupBurstStage(seconds, memoryBytes)
-    SetupChoice("Before shutter", (1..com.unspektrawesome.burst.BurstMemoryPlan.MAX_SECONDS).map { value ->
-        renderer.format("{value} s", mapOf("value" to value))
-    }, seconds - 1, number = 1, detail = "Kept before the shutter press", translate = false,
-        segmentedModifier = Modifier.testTag("Burst history choices")) { onChange(it + 1) }
-    Box(Modifier.fillMaxWidth().diagramHairline().padding(start = 32.dp, top = 10.dp, bottom = 10.dp)) {
-        DiagramValue(if (memoryBytes > 0) "Automatic RAM · {value1} MB" else "Automatic RAM", translate = true,
-            arguments = if (memoryBytes > 0) mapOf("value1" to (memoryBytes + 1024 * 1024 - 1) / (1024 * 1024)) else null)
     }
 }

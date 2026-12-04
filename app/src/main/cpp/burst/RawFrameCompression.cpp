@@ -2,9 +2,14 @@
 #include "../NativeDiagnostics.h"
 #include "../NativeHost.h"
 #include "../uraw/frame.h"
+#include <android/log.h>
+#include <atomic>
+#include <sys/system_properties.h>
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <memory>
 #include <mutex>
@@ -85,10 +90,20 @@ void releaseTiles(Tiles tiles) {
     if (idleTiles.size() >= maximumIdleTiles) idleTiles.erase(idleTiles.begin());
     idleTiles.push_back(std::move(tiles));
 }
+// Tile output written by the DSP: tile i starts at data + i * slot.
+struct DspOutput {
+    uint8_t* data = nullptr;
+    size_t bytes = 0;
+};
 struct Encoded {
     Tiles tiles;
     std::vector<uint8_t> codecs;
     size_t count = 0, size = 0;
+    DspOutput dsp;
+    size_t slot = 0;
+    std::vector<int32_t> dspSizes;
+    const uint8_t* tileData(size_t i) const { return dsp.data ? dsp.data + i * slot : tiles[i].ptr(); }
+    size_t tileSize(size_t i) const { return dsp.data ? size_t(dspSizes[i]) : tiles[i].size; }
 };
 // Codes every tile of the frame on the calling thread; callers decide how many frames run at once.
 Encoded encodeSamples(const raw::SampleSource& source, Tiles tiles) {
@@ -105,16 +120,170 @@ Encoded encodeSamples(const raw::SampleSource& source, Tiles tiles) {
     check(result.size <= maximumBytes);
     return result;
 }
+size_t rowSize(int w, int format) {
+    check(format >= 0 && format <= 2 && (format != 1 || w % 4 == 0));
+    return format == 1 ? size_t(w) / 4 * 5 : format == 2 ? size_t(w) / 2 * 3 : size_t(w) * 2;
+}
+bool property(const char* name, bool fallback) {
+    char value[PROP_VALUE_MAX] = {};
+    if (__system_property_get(name, value) <= 0) return fallback;
+    return std::strcmp(value, "0") != 0;
+}
+// Burst coding entry points handed from the renderer library to the burst archive library through Kotlin.
+struct DspBurstCoder {
+    uint32_t version;
+    void* (*allocate)(size_t);
+    void (*release)(void*);
+    int (*encode)(const uint8_t*, int, const int32_t*, uint8_t*, int, int32_t*, int, int*);
+    int (*decode)(const uint8_t*, int, const int32_t*, int, uint16_t*, int, int*);
+};
+constexpr uint32_t kDspBurstCoderVersion = 3;
+// The DSP coder lives in the renderer library and is handed over at startup; without it, or when the DSP
+// is unavailable, frames are coded on the CPU.
+using DspCoder = DspBurstCoder;
+std::atomic<const DspCoder*> installedDspCoder{nullptr};
+const DspCoder* dspCoder() { return installedDspCoder.load(std::memory_order_acquire); }
+// Largest stream the realtime tile codec can produce for one tile, plus the bit writer's slack, as the
+// DSP checks it.
+size_t dspSlotBytes() {
+    const size_t planeSamples = size_t((tileWidth + 1) / 2) * ((tileHeight + 1) / 2);
+    const size_t maximum = 5 + (planeSamples * 4 / 16 + 4) * 33 + 64;
+    return (maximum + 127) / 128 * 128;
+}
+std::mutex dspOutputLock;
+std::vector<DspOutput> idleDspOutputs;
+constexpr size_t maximumIdleDspOutputs = 1;
+DspOutput acquireDspOutput(const DspCoder& coder, size_t bytes) {
+    {
+        std::lock_guard lock(dspOutputLock);
+        while (!idleDspOutputs.empty()) {
+            const DspOutput found = idleDspOutputs.back();
+            idleDspOutputs.pop_back();
+            if (found.bytes == bytes) return found;
+            coder.release(found.data);
+        }
+    }
+    DspOutput output;
+    output.data = static_cast<uint8_t*>(coder.allocate(bytes));
+    output.bytes = output.data ? bytes : 0;
+    return output;
+}
+void releaseDspOutput(DspOutput output) {
+    const DspCoder* coder = dspCoder();
+    if (!output.data || !coder) return;
+    std::lock_guard lock(dspOutputLock);
+    if (idleDspOutputs.size() >= maximumIdleDspOutputs) {
+        coder->release(idleDspOutputs.front().data);
+        idleDspOutputs.erase(idleDspOutputs.begin());
+    }
+    idleDspOutputs.push_back(output);
+}
+void releaseIdleDspOutputs() {
+    const DspCoder* coder = dspCoder();
+    std::vector<DspOutput> released;
+    { std::lock_guard lock(dspOutputLock); released.swap(idleDspOutputs); }
+    if (coder) for (const auto& output : released) coder->release(output.data);
+}
+// The size a frame's reduced copy is stored at, and the CFA period it is sampled in.
+struct ReducedSize {
+    int period, w, h;
+};
+// The tiles of a w by h frame that the DSP coded into its output from tile `first` on, when every one of them
+// is usable: coded, and smaller than its stored form.
+bool dspTiles(const DspOutput& output, size_t slot, const std::vector<int32_t>& sizes, size_t first, int w, int h,
+              Encoded& result) {
+    const auto grid = raw::TileGrid::make(uint32_t(w), uint32_t(h), tileWidth, tileHeight);
+    const size_t count = grid.count();
+    size_t total = tableHeader + count * tableEntry;
+    for (size_t i = 0; i < count; ++i) {
+        const uint32_t tx = uint32_t(i % grid.cols), ty = uint32_t(i / grid.cols);
+        const size_t tw = std::min(tileWidth, uint32_t(w) - tx * tileWidth);
+        const size_t th = std::min(tileHeight, uint32_t(h) - ty * tileHeight);
+        const int32_t size = sizes[first + i];
+        if (size <= 0 || size_t(size) >= tw * th * 2 || size_t(size) > slot) return false;
+        total += size_t(size);
+    }
+    if (total > maximumBytes) return false;
+    result.dsp.data = output.data + first * slot;
+    result.dsp.bytes = 0;
+    result.slot = slot;
+    result.dspSizes.assign(sizes.begin() + ptrdiff_t(first), sizes.begin() + ptrdiff_t(first + count));
+    result.codecs.assign(count, raw::kTileRealtime);
+    result.count = count;
+    result.size = total;
+    return true;
+}
+// Codes a frame on the DSP, together with its reduced copy when it has one. Returns false, with nothing left
+// to release, when the CPU must code the frame instead: the DSP is unavailable or failed, or a tile would not
+// be smaller than its stored form. A reduced copy the DSP could not code is left with no tiles.
+// Set while a frame of this library is on the DSP; frames arriving meanwhile are coded on the CPU.
+std::atomic<bool> dspInUse{false};
+bool encodeOnDspNow(const uint8_t* input, int w, int h, size_t stride, int format, ReducedSize small, Encoded& result,
+                    Encoded& reduced);
+bool encodeOnDsp(const uint8_t* input, int w, int h, size_t stride, int format, ReducedSize small, Encoded& result,
+                 Encoded& reduced) {
+    if (!property("debug.unspektra.burst_dsp", true) || !dspCoder() || dspInUse.exchange(true)) return false;
+    const bool coded = encodeOnDspNow(input, w, h, size_t(stride), format, small, result, reduced);
+    dspInUse = false;
+    return coded;
+}
+bool encodeOnDspNow(const uint8_t* input, int w, int h, size_t stride, int format, ReducedSize small, Encoded& result,
+                    Encoded& reduced) {
+    const DspCoder* coder = dspCoder();
+    const auto grid = raw::TileGrid::make(uint32_t(w), uint32_t(h), tileWidth, tileHeight);
+    const bool shrink = small.w != w || small.h != h;
+    const size_t reducedCount =
+        shrink ? raw::TileGrid::make(uint32_t(small.w), uint32_t(small.h), tileWidth, tileHeight).count() : 0;
+    const size_t frameCount = grid.count(), count = frameCount + reducedCount, slot = dspSlotBytes();
+    if (count * slot > size_t(INT32_MAX)) return false;
+    DspOutput output = acquireDspOutput(*coder, count * slot);
+    if (!output.data) return false;
+    const size_t rawBytes = size_t(h - 1) * stride + rowSize(w, format);
+    const int32_t layout[10] = {w, h, int32_t(stride), format, int32_t(tileWidth), int32_t(tileHeight), int32_t(slot),
+        small.period, small.w, small.h};
+    std::vector<int32_t> sizes(count, -1);
+    int computeUs = 0;
+    const auto started = std::chrono::steady_clock::now();
+    const int error = coder->encode(input, int(rawBytes), layout, output.data, int(count * slot), sizes.data(),
+        int(count), &computeUs);
+    if (error == -4) {
+        // The DSP is busy with another frame; this one is coded on the CPU meanwhile.
+        releaseDspOutput(output);
+        return false;
+    }
+    if (error == -3) {
+        // The DSP did not answer; it may still write this memory, so it is never reused.
+        recordNativeDiagnostic(ANDROID_LOG_WARN, "BurstDsp", "DSP burst coding timed out; coding on the CPU");
+        return false;
+    }
+    if (error != 0 || !dspTiles(output, slot, sizes, 0, w, h, result)) {
+        if (error != 0)
+            recordNativeDiagnostic(ANDROID_LOG_WARN, "BurstDsp", "DSP burst coding failed (%d); coding on the CPU", error);
+        result = Encoded();
+        releaseDspOutput(output);
+        return false;
+    }
+    // The frame's tiles own the output; the reduced copy's tiles point into it.
+    result.dsp = output;
+    if (shrink && !dspTiles(output, slot, sizes, frameCount, small.w, small.h, reduced)) reduced = Encoded();
+    if (property("debug.unspektra.burst_perf", false)) {
+        const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
+        recordNativeDiagnostic(ANDROID_LOG_INFO, "BurstDsp",
+            "frame %dx%d format=%d tiles=%zu reduced_tiles=%zu bytes=%zu dsp_ms=%.2f compute_ms=%.2f",
+            w, h, format, frameCount, reduced.count, result.size + reduced.size, ms, computeUs / 1000.0);
+    }
+    return true;
+}
 void writePayload(const Encoded& encoded, uint8_t* output) {
     put16(output, tileWidth); put16(output + 2, tileHeight); put32(output + 4, uint32_t(encoded.count));
     uint8_t* entry = output + tableHeader;
     uint8_t* data = entry + encoded.count * tableEntry;
     for (size_t i = 0; i < encoded.count; ++i, entry += tableEntry) {
-        const auto& tile = encoded.tiles[i];
-        put32(entry, uint32_t(tile.size));
+        const size_t size = encoded.tileSize(i);
+        put32(entry, uint32_t(size));
         entry[4] = encoded.codecs[i]; entry[5] = entry[6] = entry[7] = 0;
-        if (tile.size) std::memcpy(data, tile.ptr(), tile.size);
-        data += tile.size;
+        if (size) std::memcpy(data, encoded.tileData(i), size);
+        data += size;
     }
 }
 // Splits a tile payload into its tiles. The payload must stay readable raw::kDecodePadding bytes past its end.
@@ -200,6 +369,64 @@ struct Header {
         check(preview > 0 || (w == pw && h == ph));
     }
 };
+// A frame's bytes with the decoder's padding: in memory the DSP shares when it can decode, so the DSP and
+// the CPU decoder read the same copy.
+struct FrameBytes {
+    const DspCoder* coder;
+    uint8_t* shared = nullptr;
+    Bytes heap;
+    FrameBytes(const DspCoder* coder, size_t bytes) : coder(coder) {
+        if (coder) shared = static_cast<uint8_t*>(coder->allocate(bytes));
+        if (!shared) heap.resize(bytes);
+    }
+    ~FrameBytes() {
+        if (shared) coder->release(shared);
+    }
+    FrameBytes(const FrameBytes&) = delete;
+    FrameBytes& operator=(const FrameBytes&) = delete;
+    uint8_t* data() { return shared ? shared : heap.data(); }
+};
+// Decodes a frame's tiles on the DSP from the whole frame in memory the DSP shares, readable for bytes.
+// Returns false when the frame has to be decoded on the CPU.
+bool decodeOnDsp(const DspCoder& coder, const uint8_t* data, size_t bytes, const Header& header, uint8_t* output) {
+    raw::TileGrid grid;
+    const auto tiles = parsePayload(data + headerSize, header.full, header.w, header.h, grid);
+    std::vector<int32_t> layout{header.w, header.h, int32_t(grid.tileWidth), int32_t(grid.tileHeight),
+        int32_t(tiles.size())};
+    layout.reserve(5 + tiles.size() * 2);
+    for (const auto& tile : tiles) {
+        // The DSP decodes the tiles of the realtime codec.
+        if (tile.codec != raw::kTileRealtime || tile.size < 5) return false;
+        layout.push_back(int32_t(tile.data - data));
+        layout.push_back(int32_t(tile.size));
+    }
+    int computeUs = 0;
+    const auto started = std::chrono::steady_clock::now();
+    const int error = coder.decode(data, int(bytes), layout.data(), int(layout.size()),
+        reinterpret_cast<uint16_t*>(output), header.w * header.h, &computeUs);
+    if (error != 0) {
+        // -8: the DSP is decoding another frame or is unavailable.
+        if (error != -8)
+            recordNativeDiagnostic(ANDROID_LOG_WARN, "BurstDsp", "DSP burst decoding failed (%d); decoding on the CPU", error);
+        return false;
+    }
+    if (property("debug.unspektra.burst_perf", false)) {
+        const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
+        recordNativeDiagnostic(ANDROID_LOG_INFO, "BurstDsp", "decode %dx%d tiles=%zu dsp_ms=%.2f compute_ms=%.2f",
+            header.w, header.h, tiles.size(), ms, computeUs / 1000.0);
+    }
+    if (property("debug.unspektra.burst_dsp_check", false)) {
+        Bytes cpu(size_t(header.w) * header.h * 2);
+        const auto cpuStarted = std::chrono::steady_clock::now();
+        decodeSamples(data + headerSize, header.full, header.w, header.h, cpu.data());
+        const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - cpuStarted).count();
+        size_t differing = 0;
+        for (size_t i = 0; i < cpu.size(); i += 2) differing += cpu[i] != output[i] || cpu[i + 1] != output[i + 1];
+        recordNativeDiagnostic(ANDROID_LOG_INFO, "BurstDsp", "decode check %dx%d: %zu of %zu samples differ, cpu_ms=%.2f",
+            header.w, header.h, differing, cpu.size() / 2, ms);
+    }
+    return true;
+}
 Bytes preview(const Bytes& bytes) {
     const Header header(bytes.data(), bytes.size());
     if (header.preview == 0) return bytes;
@@ -209,10 +436,6 @@ Bytes preview(const Bytes& bytes) {
     raw::TileGrid grid;
     parsePayload(result.data() + headerSize, small.full, small.w, small.h, grid);
     return result;
-}
-size_t rowSize(int w, int format) {
-    check(format >= 0 && format <= 2 && (format != 1 || w % 4 == 0));
-    return format == 1 ? size_t(w) / 4 * 5 : format == 2 ? size_t(w) / 2 * 3 : size_t(w) * 2;
 }
 jlong Java_com_unspektrawesome_burst_RawFrameCompression_encode(JNIEnv* env, jobject, jobject source, jint w, jint h, jint stride, jint format, jint block) {
     try {
@@ -224,8 +447,9 @@ jlong Java_com_unspektrawesome_burst_RawFrameCompression_encode(JNIEnv* env, job
         const auto* input = direct(env, source, size_t(h - 1) * stride + row);
         const int factor = std::max(1, (std::max(w, h) + 767) / 768);
         const int pw = std::max(period, w / factor / period * period), ph = std::max(period, h / factor / period * period);
-        Bytes reduced;
-        if (w != pw || h != ph) {
+        const bool shrink = w != pw || h != ph;
+        // The frame's reduced copy, coded on the CPU.
+        auto reduceOnCpu = [&] {
             std::vector<uint16_t> small(pixels(pw, ph));
             for (int y = 0; y < ph; ++y) {
                 const int sy = std::min(h - period, int(int64_t(y / period) * h / (ph / period)) / period * period) + y % period;
@@ -235,13 +459,34 @@ jlong Java_com_unspektrawesome_burst_RawFrameCompression_encode(JNIEnv* env, job
                     small[size_t(y) * pw + x] = sampleAt(line, sx, format);
                 }
             }
-            const auto encoded = encodeSamples(samples(reinterpret_cast<const uint8_t*>(small.data()), pw, ph,
-                size_t(pw) * 2, 0), {});
-            reduced.resize(headerSize + encoded.size);
-            writeHeader(reduced.data(), pw, ph, period, pw, ph, encoded.size, 0);
-            writePayload(encoded, reduced.data() + headerSize);
+            return encodeSamples(samples(reinterpret_cast<const uint8_t*>(small.data()), pw, ph, size_t(pw) * 2, 0), {});
+        };
+        auto differingTiles = [](const Encoded& cpu, const Encoded& dsp) {
+            size_t differing = cpu.count == dsp.count && cpu.size == dsp.size ? 0 : 1;
+            for (size_t i = 0; i < cpu.count && i < dsp.count; ++i) {
+                if (cpu.codecs[i] != dsp.codecs[i] || cpu.tileSize(i) != dsp.tileSize(i) ||
+                    std::memcmp(cpu.tileData(i), dsp.tileData(i), cpu.tileSize(i)) != 0) ++differing;
+            }
+            return differing;
+        };
+        Encoded encoded, small;
+        if (!encodeOnDsp(input, w, h, size_t(stride), format, {period, pw, ph}, encoded, small)) {
+            encoded = encodeSamples(samples(input, w, h, size_t(stride), format), acquireTiles());
+        } else if (property("debug.unspektra.burst_dsp_check", false)) {
+            const auto cpu = encodeSamples(samples(input, w, h, size_t(stride), format), {});
+            const size_t differing = differingTiles(cpu, encoded);
+            const size_t reducedDiffering = small.count != 0 ? differingTiles(reduceOnCpu(), small) : 0;
+            recordNativeDiagnostic(ANDROID_LOG_INFO, "BurstDsp",
+                "frame check %dx%d format=%d: %zu of %zu tiles differ, reduced %dx%d: %zu of %zu tiles differ",
+                w, h, format, differing, encoded.count, pw, ph, reducedDiffering, small.count);
         }
-        auto encoded = encodeSamples(samples(input, w, h, size_t(stride), format), acquireTiles());
+        Bytes reduced;
+        if (shrink) {
+            if (small.count == 0) small = reduceOnCpu();
+            reduced.resize(headerSize + small.size);
+            writeHeader(reduced.data(), pw, ph, period, pw, ph, small.size, 0);
+            writePayload(small, reduced.data() + headerSize);
+        }
         check(headerSize + encoded.size + reduced.size() <= maximumBytes);
         auto result = std::make_unique<Frame>();
         result->size = headerSize + encoded.size + reduced.size();
@@ -251,6 +496,7 @@ jlong Java_com_unspektrawesome_burst_RawFrameCompression_encode(JNIEnv* env, job
         writePayload(encoded, bytes + headerSize);
         if (!reduced.empty()) std::memcpy(bytes + headerSize + encoded.size, reduced.data(), reduced.size());
         releaseTiles(std::move(encoded.tiles));
+        releaseDspOutput(encoded.dsp);
         return reinterpret_cast<jlong>(result.release());
     } catch (...) { failure(env); return 0; }
 }
@@ -279,17 +525,31 @@ void Java_com_unspektrawesome_burst_RawFrameCompression_release(JNIEnv*, jobject
 void Java_com_unspektrawesome_burst_RawFrameCompression_releaseScratch(JNIEnv*, jobject) {
     std::vector<Tiles> released;
     { std::lock_guard lock(tilesLock); released.swap(idleTiles); }
+    releaseIdleDspOutputs();
 }
 void Java_com_unspektrawesome_burst_RawFrameCompression_decode(JNIEnv* env, jobject, jbyteArray encoded, jobject destination) {
     try {
-        auto bytes = fromJava(env, encoded);
-        const Header header(bytes.data(), bytes.size());
+        const auto length = env->GetArrayLength(encoded);
+        check(length > 0 && size_t(length) <= maximumBytes);
+        const DspCoder* coder = property("debug.unspektra.burst_decode_dsp", true) ? dspCoder() : nullptr;
+        const size_t padded = size_t(length) + raw::kDecodePadding;
+        FrameBytes bytes(coder, padded);
+        env->GetByteArrayRegion(encoded, 0, length, reinterpret_cast<jbyte*>(bytes.data()));
+        check(!env->ExceptionCheck());
+        std::memset(bytes.data() + length, 0, raw::kDecodePadding);
+        const Header header(bytes.data(), size_t(length));
         const size_t size = pixels(header.w, header.h) * 2;
         check(env->GetDirectBufferCapacity(destination) == jlong(size));
         auto* output = direct(env, destination, size);
-        bytes.resize(bytes.size() + raw::kDecodePadding, 0);
+        if (bytes.shared && decodeOnDsp(*coder, bytes.shared, padded, header, output)) return;
         decodeSamples(bytes.data() + headerSize, header.full, header.w, header.h, output);
     } catch (...) { failure(env); }
+}
+void Java_com_unspektrawesome_burst_RawFrameCompression_useDspCoder(JNIEnv*, jobject, jlong coder) {
+    const auto* table = reinterpret_cast<const DspCoder*>(static_cast<intptr_t>(coder));
+    if (table && table->version == kDspBurstCoderVersion && table->allocate && table->release && table->encode &&
+        table->decode)
+        installedDspCoder.store(table, std::memory_order_release);
 }
 jbyteArray Java_com_unspektrawesome_burst_RawFrameCompression_preview(JNIEnv* env, jobject, jbyteArray encoded) {
     try { return toJava(env, preview(fromJava(env, encoded))); }
@@ -312,6 +572,7 @@ extern "C" JNIEXPORT jint JNI_OnLoad(JavaVM* vm, void*) {
         {"releaseScratch", "()V", reinterpret_cast<void*>(Java_com_unspektrawesome_burst_RawFrameCompression_releaseScratch)},
         {"decode", "([BLjava/nio/ByteBuffer;)V", reinterpret_cast<void*>(Java_com_unspektrawesome_burst_RawFrameCompression_decode)},
         {"preview", "([B)[B", reinterpret_cast<void*>(Java_com_unspektrawesome_burst_RawFrameCompression_preview)},
+        {"useDspCoder", "(J)V", reinterpret_cast<void*>(Java_com_unspektrawesome_burst_RawFrameCompression_useDspCoder)},
     };
     if (!authorizeNativeHost(env) || !registerNativeMethods(env, "com/unspektrawesome/burst/RawFrameCompression", methods) ||
         !registerPanorama(env) || !registerMultiFrameMerge(env) || !registerDngPreview(env)) return JNI_ERR;

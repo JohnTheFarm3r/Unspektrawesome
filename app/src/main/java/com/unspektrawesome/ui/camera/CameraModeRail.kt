@@ -69,15 +69,14 @@ internal fun CameraModeRail(
             horizontalArrangement = Arrangement.spacedBy(gap), verticalAlignment = Alignment.CenterVertically) {
             CaptureMode.entries.forEachIndexed { index, candidate ->
                 val selected = candidate == mode
-                val color = if (selected) CameraColors.Accent else CameraColors.Muted
+                val color = if (selected) CameraColors.Accent else CameraColors.Text
                 Box(Modifier.width(cells[index]).height(height)
                     .selectable(selected, enabled = enabled, role = Role.Tab, onClick = { onSelect(candidate) })
                     .testTag("Capture mode ${candidate.name}")
                     .languageSemantics { language -> contentDescription = language.text(candidate.label) },
                     contentAlignment = Alignment.Center) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text(candidate.label, style = textStyle, maxLines = 1, softWrap = false,
-                            color = color.copy(alpha = if (enabled) 1f else .45f))
+                        OutlinedCameraText(candidate.label, color.copy(alpha = if (enabled) 1f else .45f), textStyle)
                         Spacer(Modifier.height(5.dp))
                         Box(Modifier.width(18.dp).height(1.dp).then(if (selected)
                             Modifier.background(CameraColors.Accent.copy(alpha = if (enabled) 1f else .45f)) else Modifier))

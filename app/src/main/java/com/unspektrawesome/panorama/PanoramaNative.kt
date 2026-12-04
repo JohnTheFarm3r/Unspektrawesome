@@ -4,7 +4,9 @@ import android.graphics.Bitmap
 
 internal object PanoramaNative {
     init { System.loadLibrary("unspektra_archive") }
-    external fun align(previous: Bitmap, current: Bitmap, focal: Double, plane: Boolean = false): DoubleArray?
+    /** [matcher] is the DSP's pairing of features, or 0 to pair them on the GPU. */
+    external fun align(previous: Bitmap, current: Bitmap, focal: Double, plane: Boolean = false,
+        matcher: Long = com.unspektrawesome.dsp.HexagonDsp.featureMatcher): DoubleArray?
     external fun compose(source: Bitmap, file: String, width: Int, height: Int, focal: Double,
         transform: DoubleArray, originX: Int, originY: Int, direction: Int, blend: Boolean = true)
     external fun crop(file: String, width: Int, height: Int): IntArray

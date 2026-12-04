@@ -20,6 +20,7 @@ class UnspektrawesomeApplication : Application() {
         InternalLogRecorder.start(this)
         System.loadLibrary("unspektrawesome_vulkan")
         shaderWarmup.start()
+        com.unspektrawesome.dsp.HexagonDsp.install(this)
         com.unspektrawesome.language.AppLanguage.initialize(this)
         com.unspektrawesome.settings.AppDisplaySize.initialize(this)
         com.unspektrawesome.camera.session.OpticalStabilizationSupport.install(this)

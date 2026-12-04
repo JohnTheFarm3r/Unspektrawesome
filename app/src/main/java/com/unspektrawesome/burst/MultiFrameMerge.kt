@@ -11,11 +11,12 @@ internal object MultiFrameMerge {
      * [scales] multiplies each frame to the reference exposure. Returns the mean number of frames that
      * contributed per pixel, or 0 when the merge is unavailable. [outputScale] multiplies the output levels,
      * so the average keeps precision finer than one step of the input; black and white scale with it.
+     * [dsp] is the DSP's frame matcher, or 0 to match the frames on the GPU.
      */
     external fun merge(
         frames: Array<ByteBuffer>, scales: FloatArray, width: Int, height: Int, rowBytes: Int, format: Int,
         blockSize: Int, sourcePattern: Int, phaseX: Int, phaseY: Int, black: FloatArray, white: Float,
-        noiseS: Float, noiseO: Float, motion: Float, outputScale: Float, output: ByteBuffer,
+        noiseS: Float, noiseO: Float, motion: Float, outputScale: Float, output: ByteBuffer, dsp: Long,
     ): Float
 
     /** Largest whole multiple that still fits [white] into 16 bits. */

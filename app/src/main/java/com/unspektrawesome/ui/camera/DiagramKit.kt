@@ -115,6 +115,7 @@ internal fun DiagramHeader(title: String, subtitle: String? = null, modifier: Mo
 /** Small uppercase section label above a group of rows. */
 @Composable
 internal fun DiagramSection(label: String, modifier: Modifier = Modifier, trailing: (@Composable () -> Unit)? = null) {
+    if (trailing == null && repeatsTopicTitle(label)) { Box(settingsSearchTarget(label, heading = true)); return }
     val renderer = LocalAppLanguage.current.renderer
     Row(modifier.then(settingsSearchTarget(label, heading = true)).fillMaxWidth().padding(start = 4.dp, end = 4.dp, top = 16.dp, bottom = 4.dp),
         verticalAlignment = Alignment.CenterVertically) {

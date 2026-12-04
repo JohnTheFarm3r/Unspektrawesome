@@ -359,6 +359,7 @@ open class MainActivity : ComponentActivity() {
             var showCaptureQueue by remember { mutableStateOf(false) }
             val captureFeedback = rememberCaptureFeedbackState(captureStatus)
             val cameraControls by previewController.cameraControls.collectAsState()
+            val controlsLocked by previewController.controlsLocked.collectAsState()
             val rawImportCapabilities by previewController.rawImportCapabilities.collectAsState()
             val selectedCamera = cameras.firstOrNull { it.route.routeId == selectedLensId }
             val effectivePreferences = LensProfiles.effective(cameraPreferences)
@@ -562,6 +563,8 @@ open class MainActivity : ComponentActivity() {
                         } else previewController.captureStill()
                     },
                     onLockedRecording = { if (videoState.enabled && !videoState.busy) startVideo(lockControls = true) },
+                    controlsLocked = controlsLocked,
+                    onControlsLockChanged = previewController::setControlsLocked,
                     onStartRecording = {
                         val granted = ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.RECORD_AUDIO) ==
                             PackageManager.PERMISSION_GRANTED

@@ -46,13 +46,26 @@ import kotlin.math.roundToInt
 internal fun VideoMenuControls(state: VideoRecordingState,
     onBitrate: (Int) -> Unit, onFrameRate: (Int?) -> Unit = {}, onCaptureGyro: (Boolean) -> Unit = {},
     onOis: (Boolean) -> Unit = {}, onLiveStabilization: (Boolean) -> Unit = {},
-    onStabilizationSettings: (LiveStabilizationSettings) -> Unit = {}) {
+    onStabilizationSettings: (LiveStabilizationSettings) -> Unit = {},
+    // Phone tools menu: no output line, and the stabilization switches as tiles under their own heading.
+    compact: Boolean = false) {
     if (!state.enabled) return
     Column(Modifier.fillMaxWidth().testTag("Video menu settings"), verticalArrangement = Arrangement.spacedBy(0.dp)) {
-        VideoMenuCard {
+        if (compact) {
+            PhoneToolsSection("Recording")
+            Box(Modifier.testTag("Video frame rate choices")) {
+                PhoneToolSegmentRow(AppLanguage.text("Frame rate")) {
+                    (listOf<Int?>(null) + state.availableFrameRates).forEach { rate ->
+                        PhoneToolSegment(rate?.toString() ?: AppLanguage.text("Auto").uppercase(), state.frameRateOverride == rate,
+                            !state.busy, tag = "Video frame rate ${rate ?: "profile"}", translate = false) { onFrameRate(rate) }
+                    }
+                }
+            }
+        }
+        if (!compact) VideoMenuCard {
             Row(Modifier.fillMaxWidth().padding(CameraStyle.QuickMenuRowPadding),
                 horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("Frame rate", color = CameraColors.Muted, fontSize = 12.sp, lineHeight = 16.sp, modifier = Modifier.width(64.dp))
+                WordFitText("Frame rate", CameraColors.Muted, 12.sp, 16.sp, maxLines = 3, Modifier.width(64.dp))
                 BoxWithConstraints(Modifier.weight(1f)) {
                     val density = LocalDensity.current
                     val measurer = androidx.compose.ui.text.rememberTextMeasurer()
@@ -73,7 +86,7 @@ internal fun VideoMenuControls(state: VideoRecordingState,
                 }
             }
             val output = state.displayOutputSize
-            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+            if (!compact) Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("Output", color = CameraColors.Muted, fontSize = 12.sp, lineHeight = 16.sp)
                 Text(AppLanguage.format("{value1} fps", mapOf("value1" to String.format(Locale.ROOT, "%.2f", state.frameRate).trimEnd('0').trimEnd('.'))) +
@@ -103,7 +116,44 @@ internal fun VideoMenuControls(state: VideoRecordingState,
                 }
             }
         }
-        VideoMenuCard {
+        if (compact) {
+            PhoneToolsSection("Stabilization")
+            PhoneToolRow {
+                val oisOn = state.oisLocked || (state.oisEnabled && state.oisSupported)
+                PhoneToolTile("OIS", AppLanguage.text(if (oisOn) "ON" else "OFF"), oisOn,
+                    enabled = !state.liveStabilization && !state.oisBlockedByGyro && state.oisSupported && state.oisLive && !state.oisLocked) {
+                    onOis(!oisOn)
+                }
+                PhoneToolTile("Gyro data", AppLanguage.text(if (state.captureGyro) "ON" else "OFF"), state.captureGyro,
+                    enabled = !state.liveStabilization) { onCaptureGyro(!state.captureGyro) }
+                PhoneToolTile("Live gyro", AppLanguage.text(if (state.liveStabilization) "ON" else "OFF"), state.liveStabilization,
+                    enabled = !state.busy) { onLiveStabilization(!state.liveStabilization) }
+            }
+            if (state.busy && state.clipCaptureGyro != null && state.clipCaptureGyro != state.captureGyro)
+                Text("Applies to the next recording", modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp),
+                    color = CameraColors.Muted, fontSize = 11.sp, lineHeight = 15.sp)
+        }
+        if (compact) AnimatedVisibility(state.liveStabilization,
+            enter = fadeIn(tween(180)) + expandVertically(tween(240)),
+            exit = fadeOut(tween(120)) + shrinkVertically(tween(240))) {
+            Column(Modifier.padding(top = 4.dp)) {
+                val settings = state.stabilizationSettings
+                val enabled = !state.busy && state.liveStabilization
+                StabilizationSlider(VideoMenuGlyph.CROP, "Crop", "Stabilization crop", "{value1}x",
+                    String.format(Locale.ROOT, "%.2f", settings.cropRatio), settings.cropRatio, 1f..1.5f, enabled,
+                    { onStabilizationSettings(settings.copy(cropRatio = it)) },
+                    { onStabilizationSettings(settings.copy(cropRatio = 1.2f)) })
+                StabilizationSlider(VideoMenuGlyph.SMOOTHING, "Smoothing", "Stabilization smoothing", "{value1} s",
+                    String.format(Locale.ROOT, "%.2f", settings.smoothingSeconds), settings.smoothingSeconds, .05f..1f, enabled,
+                    { onStabilizationSettings(settings.copy(smoothingSeconds = it)) },
+                    { onStabilizationSettings(settings.copy(smoothingSeconds = .2f)) })
+                StabilizationSlider(VideoMenuGlyph.STRENGTH, "Strength", "Stabilization strength", "{value1}%",
+                    (settings.strength * 100).roundToInt().toString(), settings.strength, 0f..1f, enabled,
+                    { onStabilizationSettings(settings.copy(strength = it)) },
+                    { onStabilizationSettings(settings.copy(strength = .8f)) })
+            }
+        }
+        if (!compact) VideoMenuCard {
             AnimatedVisibility(!state.liveStabilization,
                 enter = fadeIn(tween(180)) + expandVertically(tween(240)),
                 exit = fadeOut(tween(120)) + shrinkVertically(tween(240))) {
@@ -182,7 +232,7 @@ private fun VideoSliderRow(icon: VideoMenuGlyph, label: String, format: String, 
         val readout: @Composable (Modifier) -> Unit = { modifier ->
             Text(format, modifier = modifier, arguments = mapOf("value1" to number),
                 color = CameraColors.Text, fontSize = 12.sp, lineHeight = 16.sp,
-                fontFamily = CameraTypography.Readout, textAlign = TextAlign.End)
+                fontFamily = CameraTypography.Readout, textAlign = TextAlign.End, maxLines = 1, softWrap = false)
         }
         if (stacked) Column {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -191,9 +241,10 @@ private fun VideoSliderRow(icon: VideoMenuGlyph, label: String, format: String, 
             }
             slider()
         } else Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(label, modifier = Modifier.width(64.dp), color = CameraColors.Muted, fontSize = 12.sp, lineHeight = 16.sp)
+            WordFitText(label, CameraColors.Muted, 12.sp, 16.sp, maxLines = 3, Modifier.width(64.dp))
             Box(Modifier.weight(1f)) { slider() }
-            readout(Modifier.width(64.dp))
+            // Grows past its usual width when a translated unit is longer, so the reading stays on one line.
+            readout(Modifier.widthIn(min = 64.dp))
         }
     }
 }

@@ -16,3 +16,4 @@ bool registerVulkanRenderer(JNIEnv* environment);
 bool registerVulkanBridge(JNIEnv* environment);
 bool registerRecordingRawBuffer(JNIEnv* environment);
 bool registerSpektraFilmRenderer(JNIEnv* environment);
+bool registerHexagonDsp(JNIEnv* environment);

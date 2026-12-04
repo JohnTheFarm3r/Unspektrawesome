@@ -5,6 +5,7 @@ import android.content.Context
 import android.net.Uri
 import android.os.StatFs
 import com.unspektrawesome.camera.session.RawHardwareFrame
+import com.unspektrawesome.dsp.HexagonDsp
 import com.unspektrawesome.preview.PersistedCapture
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -59,7 +60,7 @@ internal class BurstRecorder(context: Context, private val onWindowClosed: () ->
     @Volatile private var compressedRatio = 0.55
     @Volatile private var sampleBytes = 0L
     private var plannedCompressedBytes = 0L
-    private val buffers = BurstBufferPool(0)
+    private val buffers = BurstBufferPool(0, dspShared = true)
     private val statistics = Statistics()
     val work: BurstBufferWork get() = BurstBufferWork(copiedFrames.get(), compressedFrames.get(), allocated.get() + buffers.allocatedBytes)
 
@@ -200,7 +201,8 @@ internal class BurstRecorder(context: Context, private val onWindowClosed: () ->
             if (allocated.get() + buffers.inUseBytes + size > memory.limitBytes) null else buffers.acquire(size.toInt())
         } ?: return null
         try {
-            RawFrameCompression.copy(frame.packedRawBytes, input.pixels, width, height, frame.rowStrideBytes, format)
+            if (!HexagonDsp.copyRows(frame.hardwareBuffer, frame.packedRawBytes, input.pixels, rowBytes, height, frame.rowStrideBytes))
+                RawFrameCompression.copy(frame.packedRawBytes, input.pixels, width, height, frame.rowStrideBytes, format)
             copiedFrames.incrementAndGet()
             return BurstFrame(input, recipe, rowBytes, onEncoded = {
                 allocated.addAndGet(it)

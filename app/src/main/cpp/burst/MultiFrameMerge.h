@@ -4,6 +4,8 @@
 #include <string>
 #include <vector>
 
+struct DspFrameAligner;
+
 namespace multiframe {
 
 struct Layout {
@@ -35,7 +37,9 @@ struct Result {
 };
 
 // Merges frames[0] (the reference) with the remaining frames into packed 16-bit RAW.
-// The output keeps the reference black and white levels. meanWeight is 0 on failure.
-Result merge(const Layout& layout, const std::vector<Frame>& frames, uint16_t* output);
+// The output keeps the reference black and white levels. meanWeight is 0 on failure. aligner is the DSP's
+// frame matcher, which needs the frames in memory the DSP shares; without it they are matched on the GPU.
+Result merge(const Layout& layout, const std::vector<Frame>& frames, uint16_t* output,
+             const DspFrameAligner* aligner = nullptr);
 
 }

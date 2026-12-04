@@ -22,9 +22,24 @@ import com.unspektrawesome.language.LocalAppLanguage
 @Composable
 internal fun AboutScreen(onCheckForUpdates: (() -> Unit)? = null) {
     val uriHandler = LocalUriHandler.current
-    DiagramPage {
-        DiagnosticLogStage()
-        Row(settingsSearchTarget("Check for updates").fillMaxWidth().heightIn(min = 52.dp).diagramHairline().padding(horizontal = 4.dp, vertical = 6.dp),
+    SettingsTopicPage(listOf(
+        SettingsTopic("Problem reports", null, SettingsSymbol.Logs) {
+            DiagnosticLogStage()
+            DiagnosticLogCard()
+        },
+        SettingsTopic("Credits", null, SettingsSymbol.Book) {
+            AboutCreditsStage()
+            DiagramSection("Disclaimer")
+            AboutTextRow(4, "Unofficial partial port of spektrafilm. Not affiliated with the original spektrafilm project. The spektrafilm name and original work belong to its original author, not this app's developer.")
+            DiagramSection("ORIGINAL PROJECT")
+            AboutLink("spektrafilm OFX", 1) { uriHandler.openUri("https://spektrafilm.114c.de/") }
+            AboutLink("chaert-s / source") { uriHandler.openUri("https://github.com/chaert-s/spektrafilm-ofx") }
+            AboutTextRow(2, "Tri-X profile by Andrea Volpato. Adapted for Vulkan by JohnTheFarm3r. Licensed under CC BY-SA 4.0.")
+            AboutLink("Andrea Volpato / spektrafilm") { uriHandler.openUri("https://github.com/andreavolpato/spektrafilm") }
+            AboutLink("CC BY-SA 4.0", 3) { uriHandler.openUri("https://creativecommons.org/licenses/by-sa/4.0/") }
+        },
+    ), header = {
+        Row(settingsSearchTarget("Check for updates").fillMaxWidth().heightIn(min = 52.dp).padding(horizontal = 4.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
                 Text("Unspektrawesome", translate = false, color = CameraColors.Text, fontSize = 14.sp, lineHeight = 19.sp,
@@ -38,18 +53,8 @@ internal fun AboutScreen(onCheckForUpdates: (() -> Unit)? = null) {
             }
         }
         Text("Developer: JohnTheFarm3r", color = Color(0xFF8C8C8C), fontSize = 11.sp, lineHeight = 15.sp,
-            modifier = Modifier.padding(horizontal = 4.dp, vertical = 8.dp))
-        DiagnosticLogCard()
-        AboutCreditsStage()
-        DiagramSection("Disclaimer")
-        AboutTextRow(4, "Unofficial partial port of spektrafilm. Not affiliated with the original spektrafilm project. The spektrafilm name and original work belong to its original author, not this app's developer.")
-        DiagramSection("ORIGINAL PROJECT")
-        AboutLink("spektrafilm OFX", 1) { uriHandler.openUri("https://spektrafilm.114c.de/") }
-        AboutLink("chaert-s / source") { uriHandler.openUri("https://github.com/chaert-s/spektrafilm-ofx") }
-        AboutTextRow(2, "Tri-X profile by Andrea Volpato. Adapted for Vulkan by JohnTheFarm3r. Licensed under CC BY-SA 4.0.")
-        AboutLink("Andrea Volpato / spektrafilm") { uriHandler.openUri("https://github.com/andreavolpato/spektrafilm") }
-        AboutLink("CC BY-SA 4.0", 3) { uriHandler.openUri("https://creativecommons.org/licenses/by-sa/4.0/") }
-    }
+            modifier = Modifier.padding(horizontal = 4.dp))
+    })
 }
 
 /** Numbered paragraph row, matching a number on the credits drawing. */

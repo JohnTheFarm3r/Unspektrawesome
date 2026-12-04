@@ -76,6 +76,8 @@ internal fun CameraLensRail(
     visible: Boolean = true,
     enabled: Boolean = true,
     onDefaultProfile: (String) -> Unit = {},
+    // Phones show the lenses as plain numbers on one glass bar, unless a lens profile has its own button look.
+    glass: Boolean = false,
 ) {
     val opacity by animateFloatAsState(if (visible) 1f else 0f, tween(180), label = "Lens controls visibility")
     val interactive = visible && enabled
@@ -112,20 +114,25 @@ internal fun CameraLensRail(
         LensRailButton(slot.key, camera, profile.button.customLabel ?: AppLanguage.text(focal), focal, profile.button,
             slot.contains(activeProfile?.id), profile, slot.group)
     }
+    val glassLook = glass && buttons.none { it.style.customLook }
     val metrics = rememberLensButtonMetrics(buttons.map { it.label to it.style }, sidewaysRotation(rotation))
+        .let { if (glassLook) it.map { metric -> metric.copy(width = GLASS_LENS_SIZE, height = GLASS_LENS_SIZE) } else it }
     val count = buttons.size
     val activeIndex = buttons.indexOfFirst { it.active }
     CompositionLocalProvider(LocalViewConfiguration provides holdConfiguration) {
         BoxWithConstraints(modifier) {
         // Buttons overlap like stacked coins: a little always, and more when needed for every lens to fit on one line.
         // A profile can set its own spacing instead. Scrolling is only a fallback when the buttons still do not fit.
-        val layout = lensRailLayout(metrics.map { it.width }, buttons.map { it.style.spacing }, maxWidth)
+        val layout = if (glassLook) glassLensLayout(metrics.size, maxWidth - GLASS_PADDING * 2)
+            else lensRailLayout(metrics.map { it.width }, buttons.map { it.style.spacing }, maxWidth)
         val scrollState = rememberScrollState()
         // Drawn as one layer so each button face can replace the overlapped part of its neighbour.
         // The layer reaches past the rail so the enlarged selected button and the shadows are not cut off.
-        LensRailRow(layout, Modifier.extendDrawingArea(LENS_LAYER_MARGIN)
-            .graphicsLayer { alpha = opacity; compositingStrategy = CompositingStrategy.Offscreen }
-            .padding(LENS_LAYER_MARGIN).height(metrics.maxOfOrNull { it.height } ?: LENS_BUTTON_SIZE)
+        LensRailRow(layout, (if (glassLook) Modifier.graphicsLayer { alpha = opacity }
+                .background(GlassBar, CircleShape).border(1.dp, GlassBarBorder, CircleShape).padding(GLASS_PADDING)
+            else Modifier.extendDrawingArea(LENS_LAYER_MARGIN)
+                .graphicsLayer { alpha = opacity; compositingStrategy = CompositingStrategy.Offscreen }
+                .padding(LENS_LAYER_MARGIN)).height(metrics.maxOfOrNull { it.height } ?: LENS_BUTTON_SIZE)
             .traceLensInput("rail") { "enabled=$interactive scroll=${scrollState.isScrollInProgress} offset=${scrollState.value}/${scrollState.maxValue}" }
             .then(if (visible) Modifier else Modifier.clearAndSetSemantics {})
             // Scrolling clips its content, which would cut off the enlarged selected button, so it is used only when needed.
@@ -135,7 +142,8 @@ internal fun CameraLensRail(
                 val stack = if (index == activeIndex) count + 1f else count - abs(index - activeIndex.coerceAtLeast(0)).toFloat()
                 key(button.key) {
                     LensButton(button, metrics[index], defaultProfile, enabled = interactive, onDefaultProfile = onDefaultProfile,
-                        stack = stack, rotation = rotation, onSelect = { id ->
+                        stack = stack, rotation = rotation, glass = glassLook,
+                        dimmed = activeIndex >= 0 && index != activeIndex, onSelect = { id ->
                             val chosen = id ?: button.profile?.id
                             if (chosen == null) onSelect(button.camera.route.routeId)
                             else {
@@ -244,6 +252,53 @@ private fun Modifier.extendDrawingArea(margin: Dp): Modifier = layout { measurab
 }
 
 private val LENS_BUTTON_SIZE = LensButtonStyle.DEFAULT_SIZE.dp
+private val GLASS_LENS_SIZE = 40.dp
+private val GLASS_PADDING = 4.dp
+private val GlassBar = Color.Black.copy(alpha = .42f)
+private val GlassBarBorder = Color.White.copy(alpha = .12f)
+private val GlassSelected = Color.White.copy(alpha = .14f)
+private val GLASS_HALO = 7.dp
+
+/** The glass bar keeps a small gap between lenses, and scrolls when they do not fit. */
+private fun glassLensLayout(count: Int, maxWidth: Dp): LensRailLayout {
+    val gap = 4.dp
+    val gaps = List((count - 1).coerceAtLeast(0)) { gap }
+    val width = GLASS_LENS_SIZE * count + gap * gaps.size
+    return LensRailLayout(gaps, width, !maxWidth.isFinite || width <= maxWidth)
+}
+
+/** A lens on the glass bar: a plain number, or a frosted circle with a lime label when it is in use. */
+@Composable
+private fun GlassLensFace(label: String, metrics: LensButtonMetrics, active: Boolean, dimmed: Boolean,
+    labelModifier: Modifier, behaviour: Modifier) {
+    val glow by animateFloatAsState(if (active) 1f else 0f, tween(180), label = "Lens glow")
+    // The lenses not in use step back while another one is selected.
+    val fade by animateFloatAsState(if (dimmed) .6f else 1f, tween(180), label = "Lens dimming")
+    // Lenses other than the one in use show only the number, as on a lens barrel.
+    val shown = if (active) label else label.removeSuffix("×").removeSuffix("x")
+    Box(Modifier.size(metrics.width, metrics.height)
+        .graphicsLayer { alpha = fade }
+        .drawBehind {
+            if (glow > 0f) {
+                // A halo around the outside of the circle, brightest at its edge and fading outwards.
+                val radius = size.minDimension / 2f
+                val outer = radius + GLASS_HALO.toPx()
+                val edge = radius / outer
+                drawCircle(androidx.compose.ui.graphics.Brush.radialGradient(
+                    0f to Color.Transparent, edge * .9f to Color.Transparent,
+                    edge to CameraColors.Accent.copy(alpha = .42f * glow), 1f to Color.Transparent,
+                    center = center, radius = outer), outer)
+                drawCircle(GlassSelected.copy(alpha = GlassSelected.alpha * glow), radius)
+                drawCircle(CameraColors.Accent.copy(alpha = .55f * glow), radius - 0.5.dp.toPx(),
+                    style = androidx.compose.ui.graphics.drawscope.Stroke(1.dp.toPx()))
+            }
+        }
+        .clip(CircleShape).then(behaviour), contentAlignment = Alignment.Center) {
+        Text(shown, labelModifier, color = if (active) CameraColors.Accent else Color.White.copy(alpha = .62f),
+            fontFamily = CameraTypography.Readout, fontSize = metrics.fontSize,
+            fontWeight = if (active) FontWeight.Bold else FontWeight.Medium, maxLines = 1, softWrap = false, translate = false)
+    }
+}
 private val LENS_LAYER_MARGIN = 10.dp
 private val MIN_LENS_OVERLAP = 4.dp
 private val MAX_LENS_OVERLAP = 16.dp
@@ -277,7 +332,8 @@ internal fun LensButtonFace(label: String, metrics: LensButtonMetrics, shape: Le
 
 @Composable
 private fun LensButton(button: LensRailButton, metrics: LensButtonMetrics, defaultProfile: String?, enabled: Boolean,
-    onDefaultProfile: (String) -> Unit, stack: Float, rotation: Float, onSelect: (String?) -> Unit) {
+    onDefaultProfile: (String) -> Unit, stack: Float, rotation: Float, glass: Boolean = false, dimmed: Boolean = false,
+    onSelect: (String?) -> Unit) {
     val haptics = LocalHapticFeedback.current
     val camera = button.camera
     val profiles = button.group
@@ -288,11 +344,14 @@ private fun LensButton(button: LensRailButton, metrics: LensButtonMetrics, defau
     var bounds by remember { mutableStateOf(IntRect.Zero) }
     // Reset the held gesture when the picker takes or releases touch focus.
     key(selectedProfile, expanded) {
-        val scale by animateFloatAsState(if (active) ACTIVE_LENS_SCALE else 1f, tween(150), label = "Lens button scale")
-        LensButtonFace(button.label, metrics, button.style.shape, active,
-            Modifier.zIndex(stack).graphicsLayer { scaleX = scale; scaleY = scale },
-            labelModifier = Modifier.animatedCameraRotation(rotation),
-            behaviour = Modifier.traceLensInput("button-${button.key}") { "enabled=$enabled expanded=$expanded" }.onGloballyPositioned {
+        val scale by animateFloatAsState(if (active && !glass) ACTIVE_LENS_SCALE else 1f, tween(150), label = "Lens button scale")
+        val face: @Composable (Modifier) -> Unit = { behaviour ->
+            if (glass) GlassLensFace(button.label, metrics, active, dimmed, Modifier.animatedCameraRotation(rotation), behaviour)
+            else LensButtonFace(button.label, metrics, button.style.shape, active,
+                Modifier.zIndex(stack).graphicsLayer { scaleX = scale; scaleY = scale },
+                labelModifier = Modifier.animatedCameraRotation(rotation), behaviour = behaviour)
+        }
+        face(Modifier.traceLensInput("button-${button.key}") { "enabled=$enabled expanded=$expanded" }.onGloballyPositioned {
                 val rect = it.boundsInWindow()
                 bounds = IntRect(rect.left.roundToInt(), rect.top.roundToInt(), rect.right.roundToInt(), rect.bottom.roundToInt())
             }.combinedClickable(enabled = enabled, role = Role.RadioButton, onClick = {

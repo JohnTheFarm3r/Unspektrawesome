@@ -66,7 +66,6 @@ internal fun CameraPreviewOverlays(
     performance: (@Composable () -> Unit)?,
     longShutter: (@Composable (Boolean) -> Unit)?,
     histogram: (@Composable () -> Unit)?,
-    aeSwitch: (@Composable () -> Unit)? = null,
     idleGrid: GridCaptureState? = null,
     aeBalance: (@Composable () -> Unit)? = null,
     shadows: (@Composable () -> Unit)? = null,
@@ -77,6 +76,8 @@ internal fun CameraPreviewOverlays(
     video: @Composable () -> Unit = {},
     // The grid guide follows how the phone is held, which can differ from the control rotation.
     gridRotation: Float = rotation,
+    // Bottom edge of the top bar, for placing the recording status just under it. Null keeps the usual spacing.
+    topBarBottom: Dp? = null,
 ) {
     val landscape = abs(rotation) == 90f
     val shutterVisibility = remember { MutableTransitionState(false) }
@@ -109,7 +110,6 @@ internal fun CameraPreviewOverlays(
                 if (videoControls) VideoAdjustmentRail(rotation, it) else it()
             }
         }
-        aeSwitch?.let { RotatingCameraPanel(rotation, controlsModifier.layoutId("aeSwitch"), content = it) }
         performance?.let { Box(controlsModifier.layoutId("performance")) { it() } }
         histogram?.let { RotatingCameraPanel(rotation, controlsModifier.layoutId("histogram"), content = it) }
         RotatingCameraPanel(rotation, Modifier.layoutId("video").testTag("Video overlay position"), maxWidth = 640.dp) {
@@ -175,7 +175,6 @@ internal fun CameraPreviewOverlays(
         val videoStatus = controls.getValue("video").measure(Constraints(
             maxWidth = previewBounds.width.roundToInt().coerceAtLeast(0),
             maxHeight = videoHeight.roundToInt().coerceAtLeast(0)))
-        val statusAboveControls = !videoControls && rotation != 0f
         val videoArea = if (videoStatus.width > 0 && videoStatus.height > 0) {
             val left = when (rotation) {
                 -90f -> previewLeft
@@ -185,13 +184,12 @@ internal fun CameraPreviewOverlays(
             val top = when (rotation) {
                 180f, -180f -> previewBottom - videoStatus.height
                 -90f, 90f -> videoCenter - videoStatus.height / 2f
-                else -> previewTop
+                else -> topBarBottom?.let { maxOf(it.toPx(), viewport.top.dp.toPx()) + 4.dp.toPx() } ?: previewTop
             }
+            // Always at the top edge of the screen as the phone is held, also when it is turned sideways.
             CameraArea(left, top, videoStatus.width.toFloat(), videoStatus.height.toFloat()).also {
-                if (!statusAboveControls) {
-                    placements += videoStatus to it
-                    obstacles += it
-                }
+                placements += videoStatus to it
+                obstacles += it
             }
         } else null
         val controlBottom = if (videoControls && abs(rotation) == 180f && videoArea != null) minOf(bottom - 12.dp.toPx(), videoArea.top - gap)
@@ -235,7 +233,7 @@ internal fun CameraPreviewOverlays(
             else -> (width - (shutter?.width ?: 0)) / 2f
         }, controlBottom)
         fun railConstraints(topOccupied: Boolean, paired: Boolean): Constraints {
-            val available = if (topOccupied && videoArea != null && !statusAboveControls)
+            val available = if (topOccupied && videoArea != null)
                 minOf(controlHeight.toFloat(), controlBottom - videoArea.top - videoArea.height - gap)
                 else controlHeight.toFloat()
             val height = if (paired) (available - belowLenses - gap) / 2 else available - belowLenses
@@ -294,19 +292,10 @@ internal fun CameraPreviewOverlays(
             placeControl(shadowRail, width - inset - 12.dp.toPx() - (shadowRail?.width ?: 0),
                 controlBottom - belowLenses - (highlightRail?.height ?: 0) - gap)
         }
-        if (statusAboveControls && videoArea != null) {
-            val controlsTop = placements.filter { it.second.width > 0 && it.second.height > 0 }.minOfOrNull { it.second.top } ?: controlBottom
-            val statusBottom = minOf(previewBottom, controlsTop - gap)
-            val scale = minOf(1f, (statusBottom - previewTop).coerceAtLeast(0f) / videoStatus.height)
-            val area = CameraArea((previewLeft + previewRight - videoStatus.width * scale) / 2,
-                statusBottom - videoStatus.height * scale, videoStatus.width * scale, videoStatus.height * scale)
-            placements += videoStatus to area
-            obstacles += area
-        }
-        // The AE switch and performance readout move out of the focus loupe's way. The histogram does
+        // The performance readout moves out of the focus loupe's way. The histogram does
         // not, because the loupe already avoids it.
         val loupeArea = loupe?.let { CameraArea(it.left - origin.x, it.top - origin.y, it.width, it.height) }
-        for (measurable in measurables.filter { it.layoutId in setOf("aeSwitch", "performance", "histogram") }) {
+        for (measurable in measurables.filter { it.layoutId in setOf("performance", "histogram") }) {
             val bounds = previewBounds
             val placeable = measurable.measure(Constraints(maxWidth = bounds.width.roundToInt().coerceAtLeast(0),
                 maxHeight = bounds.height.roundToInt().coerceAtLeast(0)))

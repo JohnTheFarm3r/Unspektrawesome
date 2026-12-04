@@ -1,10 +1,15 @@
 // Renders the small sRGB previews stored inside saved DNG files and shown in the processing queue.
 // Matches the CPU reference in DeferredCaptureWriter, which stays in use for remosaiced sensors.
 #include "../NativeBindings.h"
+#include "../NativeDiagnostics.h"
+#include <android/log.h>
 #include <jni.h>
+#include <sys/system_properties.h>
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <thread>
 #include <vector>
 
@@ -112,69 +117,49 @@ inline int sample(const Layout& layout, int x, int y) {
     }
 }
 
-// params: black[4], range[4], gains[3], clip, matrix[9]
-jboolean Java_com_unspektrawesome_gallery_DngPreviewNative_render(JNIEnv* env, jobject, jobject buffer, jint width, jint height,
-    jint stride, jint format, jint left, jint top, jintArray channelArray, jfloatArray paramArray, jintArray columnArray,
-    jintArray rowArray, jfloatArray dcpArray, jintArray dcpDimensions, jintArray outputArray) {
-    if (!buffer || !channelArray || !paramArray || !columnArray || !rowArray || !outputArray) return JNI_FALSE;
-    if (width <= 0 || height <= 0 || format < 0 || format > 2 || left < 0 || top < 0) return JNI_FALSE;
-    const auto* pixels = static_cast<const uint8_t*>(env->GetDirectBufferAddress(buffer));
-    const jlong capacity = env->GetDirectBufferCapacity(buffer);
-    const jlong rowBytes = format == 1 ? jlong((width + 3) / 4) * 5 : format == 2 ? jlong((width + 1) / 2) * 3 : jlong(width) * 2;
-    if (!pixels || stride < rowBytes || capacity < jlong(height - 1) * stride + rowBytes) return JNI_FALSE;
-    if (env->GetArrayLength(channelArray) != 4 || env->GetArrayLength(paramArray) != 21) return JNI_FALSE;
-    const jsize w = env->GetArrayLength(columnArray);
-    const jsize h = env->GetArrayLength(rowArray);
-    if (w <= 0 || h <= 0 || env->GetArrayLength(outputArray) != w * h) return JNI_FALSE;
+// RAW preview rendering on the DSP, handed from the renderer library through Kotlin.
+struct DspPreviewRenderer {
+    uint32_t version;
+    int (*render)(const uint8_t*, int, const int32_t*, int, const uint8_t*, int, int32_t*, int, int*);
+};
+constexpr uint32_t kDspPreviewRendererVersion = 1;
+constexpr int kDspPreviewDeclined = -6;
 
+struct Preview {
+    Layout layout;
+    int width;
+    int height;
+    int left;
+    int top;
     jint channels[4];
+    // black[4], range[4], gains[3], clip, matrix[9]
     jfloat params[21];
-    env->GetIntArrayRegion(channelArray, 0, 4, channels);
-    env->GetFloatArrayRegion(paramArray, 0, 21, params);
-    std::vector<jint> columns(static_cast<size_t>(w));
-    std::vector<jint> rows(static_cast<size_t>(h));
-    env->GetIntArrayRegion(columnArray, 0, w, columns.data());
-    env->GetIntArrayRegion(rowArray, 0, h, rows.data());
-    for (int channel : channels) if (channel < 0 || channel > 3) return JNI_FALSE;
-    for (jint x : columns) if (x < 0 || left + x + 1 >= width) return JNI_FALSE;
-    for (jint y : rows) if (y < 0 || top + y + 1 >= height) return JNI_FALSE;
-
-    std::vector<float> dcpValues;
+    std::vector<jint> columns;
+    std::vector<jint> rows;
     HueSatTable dcp;
-    if (dcpArray && dcpDimensions) {
-        if (env->GetArrayLength(dcpDimensions) != 4) return JNI_FALSE;
-        jint dims[4];
-        env->GetIntArrayRegion(dcpDimensions, 0, 4, dims);
-        if (dims[0] < 1 || dims[1] < 2 || dims[2] < 1) return JNI_FALSE;
-        const jlong entries = jlong(dims[0]) * dims[1] * dims[2] * 3;
-        if (env->GetArrayLength(dcpArray) != entries) return JNI_FALSE;
-        dcpValues.resize(size_t(entries));
-        env->GetFloatArrayRegion(dcpArray, 0, jsize(entries), dcpValues.data());
-        dcp = {dcpValues.data(), dims[0], dims[1], dims[2], dims[3] != 0};
-    }
-    if (env->ExceptionCheck()) return JNI_FALSE;
+};
 
-    const float* black = params;
-    const float* range = params + 4;
-    const float* gains = params + 8;
-    const float clip = params[11];
-    const float* matrix = params + 12;
-    const Layout layout{pixels, stride, format};
+void renderOnCpu(const Preview& preview, jint* output) {
+    const int w = int(preview.columns.size()), h = int(preview.rows.size());
+    const float* black = preview.params;
+    const float* range = preview.params + 4;
+    const float* gains = preview.params + 8;
+    const float clip = preview.params[11];
+    const float* matrix = preview.params + 12;
     const auto& gamma = gammaTable();
-    std::vector<jint> output(size_t(w) * size_t(h));
     auto encode = [&gamma](float linear) {
         return gamma[size_t(std::clamp(linear, 0.f, 1.f) * float(kGammaSize - 1) + .5f)];
     };
     auto renderRows = [&](int first, int step) {
         for (int y = first; y < h; y += step) {
-            const int sy = top + rows[size_t(y)];
-            jint* destination = output.data() + size_t(y) * size_t(w);
+            const int sy = preview.top + preview.rows[size_t(y)];
+            jint* destination = output + size_t(y) * size_t(w);
             for (int x = 0; x < w; ++x) {
-                const int sx = left + columns[size_t(x)];
+                const int sx = preview.left + preview.columns[size_t(x)];
                 float bayer[4];
                 for (int index = 0; index < 4; ++index) {
-                    const int channel = channels[index];
-                    const int value = sample(layout, sx + (index & 1), sy + (index >> 1));
+                    const int channel = preview.channels[index];
+                    const int value = sample(preview.layout, sx + (index & 1), sy + (index >> 1));
                     bayer[channel] = std::clamp((float(value) - black[channel]) / range[channel], 0.f, 1.f);
                 }
                 const float rgb[3] = {
@@ -186,17 +171,155 @@ jboolean Java_com_unspektrawesome_gallery_DngPreviewNative_render(JNIEnv* env, j
                 for (int row = 0; row < 3; ++row) {
                     color[row] = rgb[0] * matrix[row * 3] + rgb[1] * matrix[row * 3 + 1] + rgb[2] * matrix[row * 3 + 2];
                 }
-                if (dcp.values) applyHueSat(dcp, color);
+                if (preview.dcp.values) applyHueSat(preview.dcp, color);
                 destination[x] = jint(0xff000000u | uint32_t(encode(color[0])) << 16 | uint32_t(encode(color[1])) << 8 |
                     uint32_t(encode(color[2])));
             }
         }
     };
-    const int threads = std::min(int(std::clamp(std::thread::hardware_concurrency(), 1u, 8u)), int(h));
+    const int threads = std::min(int(std::clamp(std::thread::hardware_concurrency(), 1u, 8u)), h);
     std::vector<std::thread> workers;
     for (int i = 1; i < threads; ++i) workers.emplace_back(renderRows, i, threads);
     renderRows(0, threads);
     for (auto& worker : workers) worker.join();
+}
+
+// Renders on the DSP in whole-number arithmetic, within one output level of renderOnCpu. False leaves the
+// preview to the CPU: the DSP declined or failed, the profile has a hue and saturation table, which needs
+// floating point, or a value is outside what the DSP's arithmetic holds.
+bool renderOnDsp(const DspPreviewRenderer& dsp, const Preview& preview, jlong rawBytes, jint* output, int* computeUs) {
+    const int w = int(preview.columns.size()), h = int(preview.rows.size());
+    if (preview.dcp.values || rawBytes > INT32_MAX || jlong(w) * h > INT32_MAX) return false;
+    for (float value : preview.params) if (!std::isfinite(value)) return false;
+    const float* black = preview.params;
+    const float* range = preview.params + 4;
+    const float* gains = preview.params + 8;
+    const double clip = preview.params[11];
+    const float* matrix = preview.params + 12;
+    if (!(clip > 0.0)) return false;
+    // Levels are scaled so that 65535 is the clip level.
+    const double scale[4] = {gains[0] / clip, 1.0, 1.0, gains[2] / clip};
+    const double green = gains[1] / clip;
+    if (scale[0] < 1.0 || scale[3] < 1.0 || green < 1.0 || green >= 2048.0) return false;
+    std::vector<int32_t> layout{preview.width, preview.height, preview.layout.stride, preview.layout.format, w, h,
+        preview.channels[0], preview.channels[1], preview.channels[2], preview.channels[3]};
+    layout.reserve(layout.size() + 18 + size_t(w) + size_t(h));
+    for (int channel = 0; channel < 4; ++channel) {
+        if (!(range[channel] > 0.f)) return false;
+        const double gain = 65535.0 * scale[channel] / range[channel];
+        const double offset = black[channel] * gain * 16.0;
+        if (gain < 1.0 / 16 || gain >= 2048.0 || std::fabs(offset) >= double(1 << 30)) return false;
+        layout.push_back(int32_t(std::llround(gain * double(1 << 20))));
+        layout.push_back(int32_t(std::llround(offset)));
+    }
+    layout.push_back(int32_t(std::llround(green * double(1 << 20))));
+    for (int row = 0; row < 3; ++row) {
+        double sum = 0.0;
+        for (int column = 0; column < 3; ++column) sum += std::fabs(matrix[row * 3 + column] * clip);
+        if (!(sum <= 7.99)) return false;
+        for (int column = 0; column < 3; ++column)
+            layout.push_back(int32_t(std::llround(matrix[row * 3 + column] * clip * double(1 << 28))));
+    }
+    for (jint x : preview.columns) layout.push_back(preview.left + x);
+    for (jint y : preview.rows) layout.push_back(preview.top + y);
+    // The DSP reads each level's byte as the low half of a halfword, so the table has spare bytes after it.
+    static const std::vector<uint8_t> gamma = [] {
+        std::vector<uint8_t> bytes(gammaTable().begin(), gammaTable().end());
+        bytes.resize(bytes.size() + 64);
+        return bytes;
+    }();
+    const int error = dsp.render(preview.layout.pixels, int(rawBytes), layout.data(), int(layout.size()), gamma.data(),
+        int(gamma.size()), output, w * h, computeUs);
+    if (error != 0 && error != kDspPreviewDeclined)
+        recordNativeDiagnostic(ANDROID_LOG_WARN, "DngPreview", "DSP preview failed (%d); rendering on the CPU", error);
+    return error == 0;
+}
+
+#if !defined(NDEBUG)
+bool debugProperty(const char* name, char expected) {
+    char value[PROP_VALUE_MAX]{};
+    __system_property_get(name, value);
+    return value[0] == expected;
+}
+#endif
+
+// params: black[4], range[4], gains[3], clip, matrix[9]. dsp: the DSP's preview renderer, or 0.
+jboolean Java_com_unspektrawesome_gallery_DngPreviewNative_render(JNIEnv* env, jobject, jobject buffer, jint width, jint height,
+    jint stride, jint format, jint left, jint top, jintArray channelArray, jfloatArray paramArray, jintArray columnArray,
+    jintArray rowArray, jfloatArray dcpArray, jintArray dcpDimensions, jintArray outputArray, jlong dsp) {
+    if (!buffer || !channelArray || !paramArray || !columnArray || !rowArray || !outputArray) return JNI_FALSE;
+    if (width <= 0 || height <= 0 || format < 0 || format > 2 || left < 0 || top < 0) return JNI_FALSE;
+    const auto* pixels = static_cast<const uint8_t*>(env->GetDirectBufferAddress(buffer));
+    const jlong capacity = env->GetDirectBufferCapacity(buffer);
+    const jlong rowBytes = format == 1 ? jlong((width + 3) / 4) * 5 : format == 2 ? jlong((width + 1) / 2) * 3 : jlong(width) * 2;
+    const jlong rawBytes = jlong(height - 1) * stride + rowBytes;
+    if (!pixels || stride < rowBytes || capacity < rawBytes) return JNI_FALSE;
+    if (env->GetArrayLength(channelArray) != 4 || env->GetArrayLength(paramArray) != 21) return JNI_FALSE;
+    const jsize w = env->GetArrayLength(columnArray);
+    const jsize h = env->GetArrayLength(rowArray);
+    if (w <= 0 || h <= 0 || env->GetArrayLength(outputArray) != w * h) return JNI_FALSE;
+
+    Preview preview{{pixels, stride, format}, width, height, left, top};
+    env->GetIntArrayRegion(channelArray, 0, 4, preview.channels);
+    env->GetFloatArrayRegion(paramArray, 0, 21, preview.params);
+    preview.columns.resize(static_cast<size_t>(w));
+    preview.rows.resize(static_cast<size_t>(h));
+    env->GetIntArrayRegion(columnArray, 0, w, preview.columns.data());
+    env->GetIntArrayRegion(rowArray, 0, h, preview.rows.data());
+    for (int channel : preview.channels) if (channel < 0 || channel > 3) return JNI_FALSE;
+    for (jint x : preview.columns) if (x < 0 || left + x + 1 >= width) return JNI_FALSE;
+    for (jint y : preview.rows) if (y < 0 || top + y + 1 >= height) return JNI_FALSE;
+
+    std::vector<float> dcpValues;
+    if (dcpArray && dcpDimensions) {
+        if (env->GetArrayLength(dcpDimensions) != 4) return JNI_FALSE;
+        jint dims[4];
+        env->GetIntArrayRegion(dcpDimensions, 0, 4, dims);
+        if (dims[0] < 1 || dims[1] < 2 || dims[2] < 1) return JNI_FALSE;
+        const jlong entries = jlong(dims[0]) * dims[1] * dims[2] * 3;
+        if (env->GetArrayLength(dcpArray) != entries) return JNI_FALSE;
+        dcpValues.resize(size_t(entries));
+        env->GetFloatArrayRegion(dcpArray, 0, jsize(entries), dcpValues.data());
+        preview.dcp = {dcpValues.data(), dims[0], dims[1], dims[2], dims[3] != 0};
+    }
+    if (env->ExceptionCheck()) return JNI_FALSE;
+
+    std::vector<jint> output(size_t(w) * size_t(h));
+    const auto* renderer = reinterpret_cast<const DspPreviewRenderer*>(static_cast<intptr_t>(dsp));
+    bool onDsp = renderer && renderer->version == kDspPreviewRendererVersion && renderer->render;
+#if !defined(NDEBUG)
+    // debug.unspektra.dng_preview_dsp=0 keeps previews on the CPU. debug.unspektra.dng_preview_check=1 also
+    // renders every DSP preview on the CPU and reports how they differ.
+    if (debugProperty("debug.unspektra.dng_preview_dsp", '0')) onDsp = false;
+    const auto started = std::chrono::steady_clock::now();
+    const auto elapsedMs = [](std::chrono::steady_clock::time_point from) {
+        return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - from).count();
+    };
+#endif
+    int computeUs = 0;
+    if (onDsp) onDsp = renderOnDsp(*renderer, preview, rawBytes, output.data(), &computeUs);
+    if (!onDsp) renderOnCpu(preview, output.data());
+#if !defined(NDEBUG)
+    if (onDsp && debugProperty("debug.unspektra.dng_preview_check", '1')) {
+        const double dspMs = elapsedMs(started);
+        std::vector<jint> reference(output.size());
+        const auto cpuStarted = std::chrono::steady_clock::now();
+        renderOnCpu(preview, reference.data());
+        const double cpuMs = elapsedMs(cpuStarted);
+        size_t differing = 0;
+        int largest = 0;
+        for (size_t i = 0; i < output.size(); ++i) {
+            if (output[i] == reference[i]) continue;
+            ++differing;
+            for (int shift = 0; shift < 24; shift += 8)
+                largest = std::max(largest, std::abs(int(output[i] >> shift & 255) - int(reference[i] >> shift & 255)));
+        }
+        recordNativeDiagnostic(ANDROID_LOG_INFO, "DngPreview",
+            "check %dx%d format=%d table=%d: %zu of %zu pixels differ, largest difference %d, dsp_ms=%.1f compute_ms=%.1f cpu_ms=%.1f",
+            int(w), int(h), format, preview.dcp.values ? 1 : 0, differing, output.size(), largest, dspMs,
+            computeUs / 1000.0, cpuMs);
+    }
+#endif
     env->SetIntArrayRegion(outputArray, 0, w * h, output.data());
     return env->ExceptionCheck() ? JNI_FALSE : JNI_TRUE;
 }
@@ -205,7 +328,7 @@ jboolean Java_com_unspektrawesome_gallery_DngPreviewNative_render(JNIEnv* env, j
 
 bool registerDngPreview(JNIEnv* env) {
     const JNINativeMethod methods[] = {
-        {"render", "(Ljava/nio/ByteBuffer;IIIIII[I[F[I[I[F[I[I)Z", reinterpret_cast<void*>(Java_com_unspektrawesome_gallery_DngPreviewNative_render)},
+        {"render", "(Ljava/nio/ByteBuffer;IIIIII[I[F[I[I[F[I[IJ)Z", reinterpret_cast<void*>(Java_com_unspektrawesome_gallery_DngPreviewNative_render)},
     };
     return registerNativeMethods(env, "com/unspektrawesome/gallery/DngPreviewNative", methods);
 }

@@ -18,6 +18,16 @@ class VulkanRenderer(cachePath: String = "") : AutoCloseable {
     @Synchronized
     internal fun setGpuPerformanceActive(active: Boolean) = withHandle { nativeSetGpuPerformanceActive(it, active) }
 
+    private var gpuPerformanceAllowed: Boolean? = null
+
+    /** Lets the GPU clock be held up for video only; other modes leave the clock to follow the load. */
+    @Synchronized
+    internal fun setGpuPerformanceAllowed(allowed: Boolean) {
+        if (gpuPerformanceAllowed == allowed) return
+        gpuPerformanceAllowed = allowed
+        withHandle { nativeSetGpuPerformanceAllowed(it, allowed) }
+    }
+
     @Synchronized
     fun setVideoSurface(surface: Surface?, width: Int = 0, height: Int = 0, fullRange: Boolean = false): Boolean = withHandle {
         nativeSetVideoSurface(it, surface, width, height, fullRange)
@@ -231,6 +241,7 @@ class VulkanRenderer(cachePath: String = "") : AutoCloseable {
     private external fun nativeLoadedPipelineCache(handle: Long): Boolean
     private external fun nativeSetSurface(handle: Long, surface: Surface?): Boolean
     private external fun nativeSetGpuPerformanceActive(handle: Long, active: Boolean)
+    private external fun nativeSetGpuPerformanceAllowed(handle: Long, allowed: Boolean)
     private external fun nativeSetVideoSurface(handle: Long, surface: Surface?, width: Int, height: Int, fullRange: Boolean): Boolean
     private external fun nativeVideoFrames(handle: Long): Long
     private external fun nativePresentedFrames(handle: Long): Long

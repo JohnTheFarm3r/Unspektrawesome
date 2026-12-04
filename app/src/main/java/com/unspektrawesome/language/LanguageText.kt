@@ -3,8 +3,18 @@ package com.unspektrawesome.language
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
@@ -37,6 +47,22 @@ internal val LocalDecorativeText = staticCompositionLocalOf { false }
 /** Text is laid out at its own width (see [OwnTextWidth]) everywhere except the camera screen, which keeps its original layout. */
 internal val LocalOwnTextWidth = staticCompositionLocalOf { true }
 
+/**
+ * True where text is drawn over the camera picture. Grey text turns white and every line gets a thin dark outline
+ * and a soft shadow, so it stays readable over a bright scene.
+ */
+internal val LocalTextOverPicture = staticCompositionLocalOf { false }
+
+private val PictureTextOutline = Color.Black.copy(alpha = .55f)
+private val PictureTextShadow = Shadow(Color.Black.copy(alpha = .7f), Offset(0f, 1.5f), blurRadius = 5f)
+
+/** Grey text becomes white over the picture. Coloured text, such as lime or red, keeps its colour. */
+private fun readableOverPicture(color: Color): Color {
+    if (color == Color.Unspecified) return color
+    val grey = maxOf(color.red, color.green, color.blue) - minOf(color.red, color.green, color.blue) < .06f
+    return if (grey && color.luminance() in .08f..0.9f) Color.White.copy(alpha = color.alpha) else color
+}
+
 @Composable
 internal fun LanguageText(text: String, modifier: Modifier = Modifier, color: Color = Color.Unspecified,
     fontSize: TextUnit = TextUnit.Unspecified, fontStyle: FontStyle? = null, fontWeight: FontWeight? = null,
@@ -49,14 +75,25 @@ internal fun LanguageText(text: String, modifier: Modifier = Modifier, color: Co
 ) {
     val renderer = LocalAppLanguage.current.renderer
     val display = if (arguments != null) renderer.format(text, arguments) else if (translate) renderer.text(text) else text
+    val overPicture = LocalTextOverPicture.current
+    var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
     val sized = modifier.then(if (LocalOwnTextWidth.current) OwnTextWidth else Modifier)
         .then(if (LocalDecorativeText.current) Modifier.clearAndSetSemantics { } else Modifier)
+        .then(if (overPicture) Modifier.drawBehind {
+            layout?.multiParagraph?.paint(drawContext.canvas, PictureTextOutline,
+                drawStyle = Stroke(width = 2.5f, join = StrokeJoin.Round))
+        } else Modifier)
+    val recordLayout: (TextLayoutResult) -> Unit = { result -> layout = result; onTextLayout?.invoke(result) }
+    val directed = if (style.textDirection == TextDirection.Unspecified) style.copy(textDirection = TextDirection.Content) else style
     androidx.compose.material3.Text(text = display,
-        modifier = sized, color = color, fontSize = fontSize, fontStyle = fontStyle, fontWeight = fontWeight,
+        modifier = sized, color = if (overPicture) readableOverPicture(color) else color, fontSize = fontSize,
+        fontStyle = fontStyle, fontWeight = fontWeight,
         fontFamily = fontFamily, letterSpacing = letterSpacing, textDecoration = textDecoration,
         textAlign = textAlign, lineHeight = lineHeight, overflow = overflow, softWrap = softWrap,
-        maxLines = maxLines, minLines = minLines, onTextLayout = onTextLayout,
-        style = if (style.textDirection == TextDirection.Unspecified) style.copy(textDirection = TextDirection.Content) else style)
+        maxLines = maxLines, minLines = minLines,
+        onTextLayout = if (overPicture) recordLayout else onTextLayout,
+        style = if (overPicture) directed.copy(shadow = PictureTextShadow,
+            color = readableOverPicture(directed.color)) else directed)
 }
 
 /**

@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalAccessibilityManager
@@ -54,7 +55,14 @@ internal fun BoxScope.CameraModeOverlay(mode: CaptureMode, rotation: Float, enab
         visible = false
     }
     Box(Modifier.fillMaxSize().graphicsLayer { alpha = shade.value }.background(CameraColors.Background))
-    AnimatedVisibility(visible && enabled, modifier = Modifier.align(Alignment.Center),
+    // A little above the middle of the screen as the phone is held.
+    val above = when (rotation) {
+        90f -> BiasAlignment(.4f, 0f)
+        -90f -> BiasAlignment(-.4f, 0f)
+        180f, -180f -> BiasAlignment(0f, .4f)
+        else -> BiasAlignment(0f, -.4f)
+    }
+    AnimatedVisibility(visible && enabled, modifier = Modifier.align(above),
         enter = fadeIn(tween(140)), exit = fadeOut(tween(if (enabled) 220 else 100))) {
         RotatingCameraPanel(rotation) {
             AnimatedContent(mode, transitionSpec = { fadeIn(tween(140)) togetherWith fadeOut(tween(100)) },
@@ -62,8 +70,7 @@ internal fun BoxScope.CameraModeOverlay(mode: CaptureMode, rotation: Float, enab
                 Text(displayed.label, color = CameraColors.Accent, fontSize = 16.sp,
                     fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.testTag("Camera mode overlay")
-                        .background(CameraColors.MenuBackground, CameraStyle.PanelShape)
-                        .border(1.dp, CameraColors.MenuBorder, CameraStyle.PanelShape)
+                        .previewControlSurface(CameraStyle.PanelShape)
                         .padding(horizontal = 14.dp, vertical = 8.dp)
                         .semantics { liveRegion = LiveRegionMode.Polite })
             }

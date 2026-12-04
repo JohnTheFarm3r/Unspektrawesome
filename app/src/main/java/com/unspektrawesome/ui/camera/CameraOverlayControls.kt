@@ -7,6 +7,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.*
+import androidx.compose.ui.platform.testTag
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
@@ -89,26 +90,6 @@ internal fun CameraOverlayToggle(checked: Boolean, label: String, enabled: Boole
 }
 
 @Composable
-internal fun AeEngineOverlay(engine: AeEngine, enabled: Boolean, onToggle: () -> Unit) {
-    val custom = engine == AeEngine.SPEKTRA
-    val next = if (custom) AeEngine.ANDROID else AeEngine.SPEKTRA
-    val haptics = LocalHapticFeedback.current
-    // Compact switch: lime while Unspektra AE runs, white for the Android engine.
-    val ink = if (!enabled) CameraColors.Muted else if (custom) CameraColors.Accent else CameraColors.Text
-    Row(Modifier.heightIn(min = 36.dp)
-        .previewControlSurface(RoundedCornerShape(18.dp), selected = custom)
-        .clickable(enabled = enabled, role = Role.Button, onClickLabel = AppLanguage.format("Switch to {label}", mapOf("label" to (next.label)))) {
-            haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
-            onToggle()
-        }.languageSemantics { language -> contentDescription = language.text("Switch AE engine"); stateDescription = language.text(engine.label) }
-        .padding(horizontal = 10.dp, vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text("AE", color = ink, fontSize = 11.sp)
-        Text("⇄", color = ink, fontSize = 13.sp)
-    }
-}
-
-@Composable
 internal fun CameraOverlayAction(label: String, modifier: Modifier = Modifier, enabled: Boolean = true, onClick: () -> Unit) {
     if (LocalSettingsDesign.current) {
         SettingsButton(label, modifier, enabled, onClick = onClick)
@@ -155,25 +136,10 @@ internal fun CameraGridMenuAction(grid: CompositionGrid, onChange: (CompositionG
 
 @Composable
 internal fun CameraPhotoFormatMenuRow(saveOriginalDng: Boolean, onChange: (Boolean) -> Unit) {
-    Row(Modifier.fillMaxWidth().selectableGroup()
-        .languageSemantics { language -> contentDescription = language.text("Photo format") }
-        .padding(CameraStyle.QuickMenuRowPadding), horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically) {
-        Text("Output", color = CameraColors.Muted, fontSize = 12.sp, lineHeight = 16.sp,
-            modifier = Modifier.width(CameraStyle.QuickMenuLabelWidth))
-        BoxWithConstraints(Modifier.weight(1f)) {
-            val density = androidx.compose.ui.platform.LocalDensity.current
-            val measurer = androidx.compose.ui.text.rememberTextMeasurer()
-            val style = androidx.compose.material3.LocalTextStyle.current.copy(fontSize = 12.sp, lineHeight = 16.sp)
-            val padding = if (maxWidth < 170.dp) 6.dp else 8.dp
-            val minimumWidth = with(density) { measurer.measure("JPEG+DNG", style, softWrap = false).size.width.toDp() } + padding * 2 + 2.dp
-            val columns = if (minimumWidth * 2 + 6.dp <= maxWidth) 2 else 1
-            val width = with(density) { ((maxWidth.roundToPx() - kotlin.math.ceil(6.dp.toPx()).toInt() * (columns - 1)) / columns).toDp() }
-            FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                listOf(false, true).forEach { keepRaw ->
-                    VideoMenuChoice(if (keepRaw) "JPEG+DNG" else "JPEG", keepRaw == saveOriginalDng,
-                        modifier = Modifier.width(width), horizontalPadding = padding, onClick = { onChange(keepRaw) })
-                }
+    Box(Modifier.languageSemantics { language -> contentDescription = language.text("Photo format") }) {
+        PhoneToolSegmentRow(AppLanguage.text("Output")) {
+            listOf(false, true).forEach { keepRaw ->
+                PhoneToolSegment(if (keepRaw) "JPEG+DNG" else "JPEG", keepRaw == saveOriginalDng) { onChange(keepRaw) }
             }
         }
     }
@@ -187,32 +153,32 @@ internal fun CameraGridIcon(grid: CompositionGrid, ink: Color, modifier: Modifie
     }
 }
 
+/** How many seconds of burst frames are kept from before the shutter press. */
+@Composable
+internal fun CameraBurstHistoryMenuRow(seconds: Int, onChange: (Int) -> Unit) {
+    val haptics = LocalHapticFeedback.current
+    Box(Modifier.testTag("Burst history choices")) {
+        PhoneToolSegmentRow(AppLanguage.text("Before shutter")) {
+            (1..com.unspektrawesome.burst.BurstMemoryPlan.MAX_SECONDS).forEach { value ->
+                PhoneToolSegment(AppLanguage.format("{value1} s", mapOf("value1" to value)), value == seconds, translate = false) {
+                    haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                    onChange(value)
+                }
+            }
+        }
+    }
+}
+
 @Composable
 internal fun CameraTimerMenuRow(seconds: Int, onChange: (Int) -> Unit) {
     val haptics = LocalHapticFeedback.current
-    val choices = listOf(0, 3, 5, 10)
-    Row(Modifier.fillMaxWidth().selectableGroup()
-        .languageSemantics { language -> contentDescription = language.text("Self-timer") }
-        .padding(CameraStyle.QuickMenuRowPadding),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(Modifier.width(CameraStyle.QuickMenuLabelWidth), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-            CameraGlyphIcon(CameraGlyph.Timer, Modifier.size(14.dp), CameraColors.Muted)
-            Text("Timer", color = CameraColors.Muted, fontSize = 12.sp, lineHeight = 16.sp, modifier = Modifier.weight(1f))
-        }
-        BoxWithConstraints(Modifier.weight(1f)) {
-            val density = androidx.compose.ui.platform.LocalDensity.current
-            val measurer = androidx.compose.ui.text.rememberTextMeasurer()
-            val style = androidx.compose.material3.LocalTextStyle.current.copy(fontSize = 12.sp, lineHeight = 16.sp)
-            val labels = choices.map { if (it == 0) AppLanguage.text("Off") else AppLanguage.format("{value1} s", mapOf("value1" to it)) }
-            val minimumWidth = with(density) { labels.maxOf { measurer.measure(it, style, softWrap = false).size.width }.toDp() } + 10.dp
-            val columns = ((maxWidth + 6.dp) / (minimumWidth + 6.dp)).toInt().coerceIn(1, 4)
-            val width = with(density) { ((maxWidth.roundToPx() - kotlin.math.ceil(6.dp.toPx()).toInt() * (columns - 1)) / columns).toDp() }
-            FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                choices.forEachIndexed { index, value ->
-                    VideoMenuChoice(labels[index], value == seconds, Modifier.width(width), horizontalPadding = 4.dp) {
-                        haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
-                        onChange(value)
-                    }
+    Box(Modifier.languageSemantics { language -> contentDescription = language.text("Self-timer") }) {
+        PhoneToolSegmentRow(AppLanguage.text("Timer")) {
+            listOf(0, 3, 5, 10).forEach { value ->
+                PhoneToolSegment(if (value == 0) AppLanguage.text("OFF") else AppLanguage.format("{value1} s", mapOf("value1" to value)),
+                    value == seconds, translate = false) {
+                    haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                    onChange(value)
                 }
             }
         }

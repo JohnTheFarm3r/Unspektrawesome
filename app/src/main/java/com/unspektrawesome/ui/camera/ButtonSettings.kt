@@ -201,7 +201,9 @@ internal fun ButtonSettings(isActive: Boolean, onAssign: (ControlAction) -> Unit
     val usbEnabled by DirectUsbControls.enabled.collectAsState()
     val usbStatus by DirectUsbControls.status.collectAsState()
     val usbConnected = usbDevices.any { it.key in usbEnabled && usbStatus[it.key] == DirectUsbStatus.CONNECTED }
-    DiagramPage {
+    val renderer = LocalAppLanguage.current.renderer
+    val topics = listOf(SettingsTopic("Try your buttons", renderer.format("{count} connected", mapOf("count" to devices.size + 1)),
+        SettingsSymbol.Gamepad) {
         TryButtonsStage(live, bindings, devices, usbDevices.isNotEmpty(), usbDevices.any { it.key in usbEnabled }, usbConnected)
         NumberedSection(1, "Try your buttons") { DiagramValue("live", translate = true, color = Diagram.Hint) }
         LiveInputStrip(live, bindings)
@@ -217,28 +219,33 @@ internal fun ButtonSettings(isActive: Boolean, onAssign: (ControlAction) -> Unit
         usbDevices.firstOrNull { it.key in usbEnabled }?.let { device ->
             DirectConnectionStage(device.name, usbStatus[device.key] == DirectUsbStatus.CONNECTED)
         }
-        // Each stage explains the groups listed below it, numbered like their rows.
-        listOf(listOf(ControlGroup.CAPTURE, ControlGroup.LENS_MODE), listOf(ControlGroup.EXPOSURE, ControlGroup.IMAGE),
-            listOf(ControlGroup.SHORTCUTS)).forEach { groups ->
-            val actions = ControlAction.entries.filter { it.group in groups }
-            when (groups.first()) {
-                ControlGroup.CAPTURE -> InputFlowStage(actions, bindings, live)
-                ControlGroup.EXPOSURE -> StepperStage(actions, bindings, live)
-                else -> ShortcutStage(actions, bindings)
+    }) + ControlGroup.entries.map { group ->
+        val actions = ControlAction.entries.filter { it.group == group }
+        val assigned = actions.count { action -> bindings.any { it.action == action } }
+        SettingsTopic(group.label, renderer.format("{assigned} of {total} assigned", mapOf("assigned" to assigned, "total" to actions.size)),
+            when (group) {
+                ControlGroup.CAPTURE -> SettingsSymbol.Aperture
+                ControlGroup.LENS_MODE -> SettingsSymbol.Discover
+                ControlGroup.EXPOSURE -> SettingsSymbol.Sliders
+                ControlGroup.IMAGE -> SettingsSymbol.Focus
+                ControlGroup.SHORTCUTS -> SettingsSymbol.Grip
+            }, "Actions") {
+            // The stage explains the actions listed below it, numbered like their rows.
+            when (group) {
+                ControlGroup.CAPTURE, ControlGroup.LENS_MODE -> InputFlowStage(actions, bindings, live)
+                ControlGroup.EXPOSURE, ControlGroup.IMAGE -> StepperStage(actions, bindings, live)
+                ControlGroup.SHORTCUTS -> ShortcutStage(actions, bindings)
             }
-            groups.forEach { group ->
-                val groupActions = actions.filter { it.group == group }
-                DiagramSection(group.label) {
-                    DiagramValue("{assigned} of {total} assigned", arguments = mapOf(
-                        "assigned" to groupActions.count { action -> bindings.any { it.action == action } },
-                        "total" to groupActions.size), color = Diagram.Hint)
-                }
-                groupActions.forEach { action ->
-                    ControlActionRow(action, actions.indexOf(action) + 1, bindings.filter { it.action == action }, live,
-                        onAssign = { onAssign(action) })
-                }
+            DiagramSection(group.label) {
+                DiagramValue("{assigned} of {total} assigned", arguments = mapOf("assigned" to assigned, "total" to actions.size),
+                    color = Diagram.Hint)
+            }
+            actions.forEachIndexed { index, action ->
+                ControlActionRow(action, index + 1, bindings.filter { it.action == action }, live, onAssign = { onAssign(action) })
             }
         }
+    }
+    SettingsTopicPage(topics, footer = {
         if (resetConfirmation) {
             ResetPreviewStage(bindings)
             Column(Modifier.fillMaxWidth().padding(top = 8.dp).clip(Diagram.ControlShape).background(Diagram.Glass)
@@ -254,13 +261,13 @@ internal fun ButtonSettings(isActive: Boolean, onAssign: (ControlAction) -> Unit
                 }
             }
         } else {
-            DiagramButtonRow(Modifier.padding(top = 8.dp)) {
+            DiagramButtonRow(Modifier.padding(top = 14.dp)) {
                 DiagramButton("Reset to defaults", Modifier.fillMaxWidth(), symbol = SettingsSymbol.Reset) { resetConfirmation = true }
             }
             Text("Asks to confirm before anything changes.", color = Color(0xFF8C8C8C), fontSize = 11.sp, lineHeight = 15.sp,
                 textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
         }
-    }
+    })
 }
 
 /** Section label with the number its stage uses, and a muted value on the right. */

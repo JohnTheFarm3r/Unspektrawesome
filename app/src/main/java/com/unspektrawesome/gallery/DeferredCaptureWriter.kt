@@ -163,7 +163,7 @@ internal class DeferredCaptureWriter(private val context: Context) {
             val rendered = runCatching {
                 DngPreviewNative.render(pixels.pixels, pixels.width, pixels.height, pixels.stride, pixels.format,
                     pixels.region.left, pixels.region.top, channels, params, columns, rows,
-                    dcp?.tableValues, dcp?.tableDimensions, colors)
+                    dcp?.tableValues, dcp?.tableDimensions, colors, com.unspektrawesome.dsp.HexagonDsp.previewRenderer)
             }.onFailure { InternalLogRecorder.error("DeferredCapture", "native_preview_failed", it) }.getOrDefault(false)
             if (rendered) return Bitmap.createBitmap(colors, w, h, Bitmap.Config.ARGB_8888)
         }

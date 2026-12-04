@@ -11,6 +11,7 @@ import com.unspektrawesome.camera.RawOutput
 import com.unspektrawesome.camera.session.RawCaptureMetadata
 import com.unspektrawesome.camera.session.RawHardwareFrame
 import com.unspektrawesome.diagnostics.InternalLogRecorder
+import com.unspektrawesome.dsp.HexagonDsp
 import java.nio.ByteBuffer
 import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
@@ -53,7 +54,7 @@ internal class MultiFrameRing(context: Context) : AutoCloseable {
 
     private val context = context.applicationContext
     private val copier = Executors.newSingleThreadExecutor { Thread(it, "merge-frames") }
-    private val buffers = BurstBufferPool(0)
+    private val buffers = BurstBufferPool(0, dspShared = true)
     private val lock = Any()
     private val ring = ArrayDeque<Frame>()
     private val pending = AtomicInteger()
@@ -105,7 +106,8 @@ internal class MultiFrameRing(context: Context) : AutoCloseable {
             buffers.acquire(size.toInt())
         } ?: run { droppedFrames.incrementAndGet(); return }
         val entry = try {
-            RawFrameCompression.copy(frame.packedRawBytes, storage.pixels, width, height, frame.rowStrideBytes, output.format.ordinal)
+            if (!HexagonDsp.copyRows(frame.hardwareBuffer, frame.packedRawBytes, storage.pixels, rowBytes, height, frame.rowStrideBytes))
+                RawFrameCompression.copy(frame.packedRawBytes, storage.pixels, width, height, frame.rowStrideBytes, output.format.ordinal)
             Frame(storage, frame.metadata, output, rowBytes, frame.captureResult)
         } catch (error: Throwable) {
             storage.close()

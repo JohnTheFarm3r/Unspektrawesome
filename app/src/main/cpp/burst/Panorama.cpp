@@ -9,6 +9,8 @@
 #include <jni.h>
 #include <algorithm>
 #include <array>
+#include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <fcntl.h>
@@ -16,6 +18,7 @@
 #include <stdexcept>
 #include <sys/mman.h>
 #include <sys/stat.h>
+#include <sys/system_properties.h>
 #include <unistd.h>
 #include <vector>
 
@@ -167,13 +170,122 @@ bool translation(const Gray& previous, const Gray& current, Transform& transform
     for (const auto& other : selected) if (std::hypot(other.x - best.x, other.y - best.y) > 12 && other.score > best.score - .01) return false;
     transform = {1, 0, best.x, best.y}; return true;
 }
-std::vector<Match> matches(const std::vector<Feature>& previous, const std::vector<Feature>& current) {
+// Feature pairing on the DSP, handed over by the renderer library through Kotlin.
+struct DspFeatureMatcher {
+    uint32_t version;
+    int declined;
+    int (*match)(const float*, int, const float*, int, float*, int*, int*);
+};
+constexpr uint32_t kDspFeatureMatcherVersion = 1;
+// DSP pairings in a row that failed. After a few the GPU pairs every frame.
+std::atomic<int> dspMatchFailures{0};
+
+#if !defined(NDEBUG)
+// Pairs made-up descriptors of several counts on the DSP, with equal ones among them, and records how many of
+// its values differ from the same pairing made on the CPU.
+void checkDspMatcher(const DspFeatureMatcher& matcher) {
+    std::mt19937 random(7);
+    std::uniform_real_distribution<float> level(0.0f, 1.0f);
+    const auto descriptors = [&](int count) {
+        std::vector<float> values(size_t(count) * 128);
+        for (int i = 0; i < count; ++i) {
+            float* descriptor = values.data() + size_t(i) * 128;
+            // Every seventh repeats an earlier one, so equal distances occur.
+            if (i % 7 == 6) { std::copy_n(values.data() + size_t(i / 2) * 128, 128, descriptor); continue; }
+            double energy = 1e-9;
+            for (int k = 0; k < 128; ++k) { descriptor[k] = level(random) < .3f ? level(random) : 0.0f; energy += descriptor[k] * descriptor[k]; }
+            for (int k = 0; k < 128; ++k) descriptor[k] = float(descriptor[k] / std::sqrt(energy));
+        }
+        return values;
+    };
+    int total = 0, failed = 0, cases = 0;
+    for (const auto& [n, m] : {std::pair{1, 1}, {1, 300}, {300, 1}, {63, 65}, {64, 64}, {65, 63}, {255, 257}, {256, 256},
+             {257, 255}, {700, 700}, {1025, 40}}) {
+        const auto before = descriptors(n);
+        auto after = descriptors(m);
+        // Some after descriptors equal before ones, for distances of zero.
+        for (int i = 0; i < std::min(n, m); i += 5) std::copy_n(before.data() + size_t(i) * 128, 128, after.data() + size_t(i) * 128);
+        std::vector<panorama::Float4> nearest(size_t(n) + m);
+        int compute = 0, differing = 0;
+        const int error = matcher.match(before.data(), n, after.data(), m, nearest.front().data(), &compute, &differing);
+        ++cases;
+        failed += error != 0;
+        total += differing;
+    }
+    recordNativeDiagnostic(ANDROID_LOG_INFO, "PanoramaGpu",
+        "match self check: %d pairings, %d failed, %d values differ from the CPU's ranking", cases, failed, total);
+}
+#endif
+
+// For every descriptor the nearest and the second nearest of the other frame, as gpuMatch gives them. The DSP
+// pairs them when it can; otherwise, and when it fails, the GPU does.
+std::vector<panorama::Float4> nearestDescriptors(const std::vector<float>& before, const std::vector<float>& after,
+                                                 const DspFeatureMatcher* matcher) {
+    bool check = false;
+#if !defined(NDEBUG)
+    char value[PROP_VALUE_MAX]{};
+    __system_property_get("debug.unspektra.panorama_match_dsp", value);
+    if (value[0] == '0') matcher = nullptr;
+    // debug.unspektra.panorama_match_check=1 compares every pairing with the CPU's and the GPU's and records
+    // the result.
+    char checkValue[PROP_VALUE_MAX]{};
+    __system_property_get("debug.unspektra.panorama_match_check", checkValue);
+    check = checkValue[0] == '1';
+#endif
+    if (!matcher || matcher->version != kDspFeatureMatcherVersion || dspMatchFailures.load() >= 3)
+        return panorama::gpuMatch(before, after);
+#if !defined(NDEBUG)
+    static std::atomic<bool> selfChecked{false};
+    if (check && !selfChecked.exchange(true)) checkDspMatcher(*matcher);
+#endif
+    const int n = int(before.size() / 128), m = int(after.size() / 128);
+    std::vector<panorama::Float4> nearest(size_t(n) + m);
+    int compute = 0;
+    const auto started = std::chrono::steady_clock::now();
+    const int error = matcher->match(before.data(), n, after.data(), m, nearest.front().data(), &compute, nullptr);
+    const double dspMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
+    if (error != 0) {
+        if (error != matcher->declined && dspMatchFailures.fetch_add(1) == 0)
+            recordNativeDiagnostic(ANDROID_LOG_WARN, "PanoramaGpu", "DSP feature pairing failed (%d); pairing on the GPU", error);
+        return panorama::gpuMatch(before, after);
+    }
+    dspMatchFailures = 0;
+    if (check) {
+        // Paired once more to compare the DSP with the CPU, which is kept out of the time taken above.
+        std::vector<panorama::Float4> again(nearest.size());
+        int differing = -1;
+        if (matcher->match(before.data(), n, after.data(), m, again.front().data(), nullptr, &differing) != 0 ||
+            again != nearest)
+            differing = -1;
+        const auto gpuStarted = std::chrono::steady_clock::now();
+        const auto reference = panorama::gpuMatch(before, after);
+        const double gpuMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - gpuStarted).count();
+        int winners = 0, accepted = 0;
+        double distance = 0;
+        for (size_t i = 0; i < nearest.size(); ++i) {
+            const auto& a = nearest[i];
+            const auto& b = reference[i];
+            const auto accepts = [&](const panorama::Float4& v) { return v[1] < v[2] * .64 && (i >= size_t(m) || v[1] < .65); };
+            winners += int(a[0]) != int(b[0]);
+            accepted += accepts(a) != accepts(b);
+            distance = std::max(distance, double(std::abs(a[1] - b[1])));
+            if (b[2] < 1e19f) distance = std::max(distance, double(std::abs(a[2] - b[2])));
+        }
+        recordNativeDiagnostic(ANDROID_LOG_INFO, "PanoramaGpu",
+            "match check before=%d after=%d: %d values differ from the CPU's ranking; against the GPU %d nearest and %d "
+            "accepted differ, distances by up to %.6f; dsp_ms=%.2f compute_ms=%.2f gpu_ms=%.2f",
+            n, m, differing, winners, accepted, distance, dspMs, compute / 1000.0, gpuMs);
+    }
+    return nearest;
+}
+std::vector<Match> matches(const std::vector<Feature>& previous, const std::vector<Feature>& current,
+                           const DspFeatureMatcher* matcher) {
     if (previous.empty() || current.empty()) return {};
     std::vector<float> before, after;
     before.reserve(previous.size() * 128); after.reserve(current.size() * 128);
     for (const auto& feature : previous) before.insert(before.end(), feature.descriptor.begin(), feature.descriptor.end());
     for (const auto& feature : current) after.insert(after.end(), feature.descriptor.begin(), feature.descriptor.end());
-    const auto nearest = panorama::gpuMatch(before, after);
+    const auto nearest = nearestDescriptors(before, after, matcher);
     std::vector<Match> result;
     for (size_t i = 0; i < current.size(); ++i) {
         const auto& match = nearest[i];
@@ -207,8 +319,10 @@ std::vector<Match> inliers(const std::vector<Match>& points, const Transform& tr
     }
     return result;
 }
-jdoubleArray Java_com_unspektrawesome_panorama_PanoramaNative_align(JNIEnv* env, jobject, jobject before, jobject after, jdouble focal, jboolean plane) {
+jdoubleArray Java_com_unspektrawesome_panorama_PanoramaNative_align(JNIEnv* env, jobject, jobject before, jobject after, jdouble focal, jboolean plane,
+                                                                    jlong dsp) {
     try {
+        const auto* matcher = reinterpret_cast<const DspFeatureMatcher*>(static_cast<intptr_t>(dsp));
         Image previous(env, before), current(env, after);
         require(previous.info.width == current.info.width && previous.info.height == current.info.height && focal > 1 && std::isfinite(focal));
         require(previous.info.width <= 768 && previous.info.height <= 768);
@@ -218,7 +332,7 @@ jdoubleArray Java_com_unspektrawesome_panorama_PanoramaNative_align(JNIEnv* env,
             const auto rawCurrent = rectilinear ? gray(current, focal, true) : Gray{};
             const auto& reference = rectilinear ? rawPrevious : previousGray;
             const auto& source = rectilinear ? rawCurrent : currentGray;
-            const auto points = matches(features(reference), features(source));
+            const auto points = matches(features(reference), features(source), matcher);
             auto toRaw = [&](Point p) {
                 if (rectilinear) return p;
                 const double angle = (p.x - current.info.width * .5) / focal;
@@ -263,7 +377,7 @@ jdoubleArray Java_com_unspektrawesome_panorama_PanoramaNative_align(JNIEnv* env,
             return translation(previousGray, currentGray, transform) ? resultFor(transform, 0, 0) : nullptr;
         };
         const auto previousFeatures = features(previousGray), currentFeatures = features(currentGray);
-        const auto points = matches(previousFeatures, currentFeatures);
+        const auto points = matches(previousFeatures, currentFeatures, matcher);
         if (points.size() < 12) return fallback();
         std::mt19937 random(17);
         std::vector<Match> best;
@@ -590,7 +704,7 @@ void Java_com_unspektrawesome_panorama_PanoramaNative_resize(JNIEnv* env, jobjec
 
 bool registerPanorama(JNIEnv* env) {
     const JNINativeMethod methods[] = {
-        {"align", "(Landroid/graphics/Bitmap;Landroid/graphics/Bitmap;DZ)[D", reinterpret_cast<void*>(Java_com_unspektrawesome_panorama_PanoramaNative_align)},
+        {"align", "(Landroid/graphics/Bitmap;Landroid/graphics/Bitmap;DZJ)[D", reinterpret_cast<void*>(Java_com_unspektrawesome_panorama_PanoramaNative_align)},
         {"compose", "(Landroid/graphics/Bitmap;Ljava/lang/String;IID[DIIIZ)V", reinterpret_cast<void*>(Java_com_unspektrawesome_panorama_PanoramaNative_compose)},
         {"crop", "(Ljava/lang/String;II)[I", reinterpret_cast<void*>(Java_com_unspektrawesome_panorama_PanoramaNative_crop)},
         {"resize", "(Landroid/graphics/Bitmap;Landroid/graphics/Bitmap;I)V", reinterpret_cast<void*>(Java_com_unspektrawesome_panorama_PanoramaNative_resize)},

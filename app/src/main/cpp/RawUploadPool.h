@@ -87,9 +87,16 @@ public:
         device_ = VK_NULL_HANDLE;
     }
 
+    // While paused no copies are made: the frames are read on the CPU side, where this GPU memory is slow to
+    // read, so the caller keeps them in ordinary memory instead.
+    void pause(bool paused) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        paused_ = paused;
+    }
+
     std::unique_ptr<Lease> copy(const void* source, size_t sourceBytes, size_t rowLayoutBytes) {
         std::lock_guard<std::mutex> lock(mutex_);
-        if (!accepting_ || !source || sourceBytes == 0 || rowLayoutBytes == 0 || rowLayoutBytes > maxBytes_) return {};
+        if (!accepting_ || paused_ || !source || sourceBytes == 0 || rowLayoutBytes == 0 || rowLayoutBytes > maxBytes_) return {};
         const VkDeviceSize alignedBytes = (static_cast<VkDeviceSize>(rowLayoutBytes) + 3u) & ~VkDeviceSize{3u};
         if (alignedBytes > maxBytes_) return {};
         std::shared_ptr<Slot> available;
@@ -194,5 +201,6 @@ private:
     uint64_t nextGeneration_ = 0;
     uint32_t readers_ = 0;
     bool accepting_ = false;
+    bool paused_ = false;
     std::vector<std::shared_ptr<Slot>> slots_;
 };

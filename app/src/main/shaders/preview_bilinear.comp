@@ -32,6 +32,9 @@ layout(push_constant) uniform MeterRegion {
     uvec2 origin;
     uvec2 extent;
     uvec2 samples;
+    // The source crop in eighths of a sensor site.
+    ivec2 cropOrigin;
+    ivec2 cropSize;
 } meterRegion;
 #else
 layout(set = 0, binding = 2, rgba16f) uniform writeonly image2D previewOutput;
@@ -221,6 +224,31 @@ vec3 previewFilteredDemosaic(ivec2 position, vec2 sourceUv)
     return previewIntegerDemosaic(position);
 }
 
+#ifdef UNSPEKTRA_SENSOR_METER
+// The sensor site under the center of an output pixel. Whole numbers keep every meter implementation on the
+// same site where the center falls exactly between two.
+ivec2 meterSite(ivec2 outputPosition)
+{
+    ivec2 size = frameGeometry.transform.zw;
+    ivec2 center = 2 * outputPosition + 1;
+    if (frameGeometry.transform.y != 0) center.x = 2 * size.x - center.x;
+    ivec2 numerator = center;
+    ivec2 denominator = 2 * size;
+    if (frameGeometry.transform.x == 1) {
+        numerator = ivec2(center.y, 2 * size.x - center.x);
+        denominator = 2 * size.yx;
+    } else if (frameGeometry.transform.x == 2) {
+        numerator = 2 * size - center;
+    } else if (frameGeometry.transform.x == 3) {
+        numerator = ivec2(2 * size.y - center.y, center.x);
+        denominator = 2 * size.yx;
+    }
+    ivec2 eighths = meterRegion.cropOrigin +
+        ivec2(uvec2(numerator) * uvec2(meterRegion.cropSize) / uvec2(denominator));
+    return max(eighths, ivec2(0)) >> 3;
+}
+#endif
+
 void main()
 {
 #ifdef UNSPEKTRA_SENSOR_METER
@@ -254,9 +282,13 @@ void main()
 #endif
 
     vec2 sourceUv = geometrySourceUv(outputPosition);
+#ifdef UNSPEKTRA_SENSOR_METER
+    ivec2 rawPosition = clamp(meterSite(outputPosition), ivec2(0), rawParams.dimensions.xy - 1);
+#else
     ivec2 rawPosition = clamp(
         ivec2(floor(sourceUv * vec2(rawParams.dimensions.xy))),
         ivec2(0), rawParams.dimensions.xy - 1);
+#endif
 #ifdef UNSPEKTRA_PREVIEW_REMOSAIC
     if (previewRemosaic) {
         previewRemosaicSize = (frameGeometry.transform.x & 1) != 0 ?

@@ -201,6 +201,7 @@ private fun Legend(x: Number, y: Number, items: List<Pair<String, LegendLine>>, 
 /** Card title over a section label on the right, used to start each part of a page. */
 @Composable
 internal fun SetupPartHeader(title: String, section: String) {
+    if (repeatsTopicTitle(title)) { Box(settingsSearchTarget(title, heading = true)); return }
     val renderer = LocalAppLanguage.current.renderer
     Row(settingsSearchTarget(title, heading = true).fillMaxWidth().padding(start = 4.dp, end = 4.dp, top = 18.dp, bottom = 2.dp),
         verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -218,6 +219,7 @@ internal fun SetupPartHeader(title: String, section: String) {
  */
 @Composable
 internal fun SetupSection(label: String, number: Int? = null) {
+    if (repeatsTopicTitle(label)) { Box(settingsSearchTarget(label, heading = true)); return }
     val shown = LocalAppLanguage.current.renderer.text(label)
     Row(settingsSearchTarget(label, heading = true).fillMaxWidth().padding(start = 4.dp, end = 4.dp, top = 16.dp, bottom = 4.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -368,7 +370,7 @@ private fun OrientationGlyph(option: UiOrientation, on: Boolean) {
 // General
 
 @Composable
-internal fun SetupExposureStage(spektra: Boolean, median: Boolean, overlay: Boolean) {
+internal fun SetupExposureStage(spektra: Boolean, median: Boolean) {
     val center = spektra && !median
     val whole = spektra && median
     SetupStage(344) {
@@ -400,7 +402,6 @@ internal fun SetupExposureStage(spektra: Boolean, median: Boolean, overlay: Bool
             rbox(252, 122, 70, 146, 12)
             rbox(258, 134, 58, 84, 3, Faint, 1, dashed = true, fill = null)
             mountains(pts(258, 190, 274, 180, 288, 188, 302, 176, 316, 186))
-            rbox(262, 140, 30, 13, 6.5, if (overlay) Lime else Diagram.Line, 1, dashed = !overlay)
             fill(258, 224, 58, 38, Color.White.copy(alpha = .05f), 3)
             ring(287, 243, 9, Diagram.Ink, 1)
             rbox(264, 238, 10, 10, 2, Diagram.Line, 1, fill = null)
@@ -411,15 +412,12 @@ internal fun SetupExposureStage(spektra: Boolean, median: Boolean, overlay: Bool
         Note("Android", "camera system decides", 110, 30, if (spektra) NoteTone.Dim else NoteTone.On, 98)
         Note("Unspektra AE", "app meters the image", 110, 96, if (spektra) NoteTone.On else NoteTone.Dim, 98)
         Note("Exposure", "Shutter speed and ISO", 247, 59, maxWidth = 72)
-        TxtC("AE ⇄", 277, 141.5, 30, if (overlay) Lime else Diagram.Hint, 7f, FontWeight.SemiBold, translate = false, maxLines = 1)
         Num(1, 75, 69)
         Lab("Metering", if (!spektra) "With Unspektra AE" else if (median) "Median" else "Center weighted", null, 14, 164, spektra, 60,
             valueLines = 3)
         Note("Center weighted", "center counts more", 62, 228, if (center) NoteTone.On else NoteTone.Dim, 92)
         Note("Median", "whole frame", 160, 228, if (whole) NoteTone.On else NoteTone.Dim, 54)
         if (spektra) Num(2, 215, 149)
-        Num(3, 243, 138)
-        Lab("AE switch overlay", if (overlay) "On" else "Off", "tap to switch AE", 216, 272, overlay, 116)
         Legend(14, 314, listOf("Current choice" to LegendLine.Current, "Other choice" to LegendLine.Other), 196)
     }
 }
@@ -567,55 +565,6 @@ internal fun SetupJpegQualityStage(quality: Int) {
 }
 
 @Composable
-internal fun SetupBurstStage(seconds: Int, memoryBytes: Long) {
-    val renderer = LocalAppLanguage.current.renderer
-    val kept = seconds.coerceIn(1, com.unspektrawesome.burst.BurstMemoryPlan.MAX_SECONDS)
-    val start = 280 - 50 * kept
-    SetupStage(212) {
-        DiagramDrawing {
-            var x = 34
-            while (x + 10 <= 276) {
-                val inside = x >= start + 4
-                rbox(x, 82, 10, 26, 1, if (inside) Lime else Faint, 1, dashed = !inside,
-                    fill = if (inside) Lime.copy(alpha = .16f) else null)
-                x += 14
-            }
-            rbox(start, 74, 280 - start, 40, 3, Lime, 1, fill = null)
-            fill(start, 74, 280 - start, 40, Lime.copy(alpha = .06f), 3)
-            ln(24, 118, 300, 118)
-            for (second in 0..5) {
-                val tick = 280 - second * 50
-                ln(tick, 114, tick, 122, if (second == 0 || tick == start) Lime else Diagram.Ink, 1)
-            }
-            ln(280, 58, 280, 122, Lime)
-            ring(280, 50, 8, Lime, fill = Color.Black)
-            spot(280, 50, 4)
-            ln(start + 25, 140, start + 25, 174, Lime, 1, dashed = true)
-            rbox(150, 174, 172, 28, 6, Rule, 1)
-            rbox(159, 183, 14, 10, 1.5, Lime, 1, fill = null)
-            for (i in 0..2) { ln(162 + i * 4, 180, 162 + i * 4, 183, Lime, 1); ln(162 + i * 4, 193, 162 + i * 4, 196, Lime, 1) }
-        }
-        Cap("BURST · before shutter", 12, 10)
-        if (start - 50 >= 90) Txt("older frames are not kept", 34, 56, Dim, 9.5f, maxWidth = start - 50)
-        Txt(renderer.format("{value} s kept", mapOf("value" to kept)), start + 31, 143, Lime, 10f, translate = false, mono = true,
-            maxWidth = (330 - start - 31).coerceAtMost(140))
-        Txt("shutter press", 206, 30, Diagram.Hint, 9.5f, maxWidth = 64)
-        for (second in 0..5) {
-            val tick = 280 - second * 50
-            val label = if (second == 0) "0" else renderer.format("{value} s", mapOf("value" to "−$second"))
-            TxtC(label, tick, 126, 40, if (second == 0 || tick == start) Lime else Diagram.Hint, 9f, translate = false, mono = true, maxLines = 1)
-        }
-        Num(1, start - 9, 65)
-        Txt("Held in phone memory", 14, 178, Diagram.Hint, 9.5f, maxWidth = 128)
-        Box(Modifier.at(180.dp, 174.dp).size(138.dp, 28.dp), contentAlignment = Alignment.CenterStart) {
-            DiagramText(if (memoryBytes > 0) renderer.format("Automatic RAM · {value1} MB",
-                mapOf("value1" to (memoryBytes + 1024 * 1024 - 1) / (1024 * 1024))) else renderer.text("Automatic RAM"),
-                color = Lime, size = 10f, translate = false, mono = true, maxWidth = 138.dp)
-        }
-    }
-}
-
-@Composable
 internal fun SetupFaceTrackingStage(enabled: Boolean, focus: Boolean, exposure: Boolean) {
     val focusOn = enabled && focus
     val exposureOn = enabled && exposure
@@ -735,6 +684,49 @@ internal fun SetupModeSwipeStage(enabled: Boolean) {
             TxtC(name(mode), positions.getOrElse(index) { 280 }, 297, if (mode == CaptureMode.PANORAMA) 70 else 54,
                 if (mode == photo) Lime else Diagram.Hint, 10f, translate = false, mono = true, maxLines = 1)
         }
+    }
+}
+
+/** The button at the right end of the shutter row: settings, or the selfie camera. */
+@Composable
+internal fun SetupBottomButtonStage(selfie: Boolean) {
+    SetupStage(262) {
+        DiagramDrawing {
+            rbox(22, 24, 140, 226, 18)
+            rbox(30, 34, 124, 18, 4, Faint, 1, fill = Color.White.copy(alpha = .02f))
+            listOf(42, 54, 66, 118, 130, 142).forEach { ring(it, 43, 2.5, Diagram.Line, 1) }
+            route(pts(87, 40, 92, 46, 97, 40), false, color = Diagram.Line)
+            rbox(30, 56, 124, 132, 4, Faint, 1, fill = Color.White.copy(alpha = .02f))
+            mountains(pts(30, 170, 58, 132, 80, 150, 106, 118, 154, 160))
+            ln(44, 200, 140, 200, Color(0xFF2E2E2E), 2)
+            rbox(32, 220, 18, 18, 4, Diagram.Line, 1, fill = null)
+            ring(66, 229, 6, Diagram.Line, 1)
+            ring(92, 229, 11)
+            ring(92, 229, 7.5, Diagram.Ink, 0, fill = Diagram.Ink)
+            ring(118, 229, 6, Diagram.Line, 1)
+            ring(142, 229, 9, Lime, 1.2, fill = Lime.copy(alpha = .14f))
+            if (selfie) {
+                route(pts(137, 226, 142, 222, 147, 226), false, color = Lime)
+                route(pts(137, 232, 142, 236, 147, 232), false, color = Lime)
+            } else {
+                ring(142, 229, 4, Lime, 1.2)
+                ring(142, 229, 1.5, Lime, 0, fill = Lime)
+            }
+            ln(151, 229, 184, 229, Lime.copy(alpha = .6f), 1)
+            spot(184, 229, 2.5, Lime)
+            rbox(206, 60, 108, 78, 10, Rule, 1)
+            ring(234, 98, 9, if (selfie) Diagram.Line else Lime, 1)
+            ring(234, 98, 3.5, if (selfie) Diagram.Line else Lime, 1)
+            ring(286, 98, 9, if (selfie) Lime else Diagram.Line, 1)
+            route(pts(281, 95, 286, 91, 291, 95), false, color = if (selfie) Lime else Diagram.Line)
+            route(pts(281, 101, 286, 105, 291, 101), false, color = if (selfie) Lime else Diagram.Line)
+        }
+        Cap("Button shows", 214, 66, maxWidth = 96, size = 8f)
+        TxtC("Off", 234, 112, 46, if (selfie) Diagram.Hint else Lime, 9f)
+        TxtC("On", 286, 112, 46, if (selfie) Lime else Diagram.Hint, 9f)
+        Num(1, 4, 221)
+        Lab("Bottom right button", if (selfie) "Selfie camera" else "Settings",
+            if (selfie) "Switches to the front camera" else "Opens the settings pages", 190, 196, true, 130)
     }
 }
 

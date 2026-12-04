@@ -106,14 +106,17 @@
 #include "amaze_recovery_compute_spv.h"
 #include "amaze_recovery_raw_image_compute_spv.h"
 #include "SpektraVulkanRenderer.h"
+#include "SpektraProfileCurves.h"
 #include "PipelineCache.h"
 #include "CooperativeCompute.h"
 #include "NativeDiagnostics.h"
 #include "RawPreviewMetrics.h"
 #include "GpuPerformanceSession.h"
+#include <atomic>
 #include "RawPreviewQuality.h"
 #include "RawPreviewCompatibility.h"
 #include "CameraBayerBridge.h"
+#include "dsp/HexagonDsp.h"
 #include "preview_bayer_cell_input_0_compute_spv.h"
 #include "preview_bayer_cell_input_1_compute_spv.h"
 #include "preview_bayer_cell_input_2_compute_spv.h"
@@ -549,6 +552,8 @@ public:
         bool reused = device_ != VK_NULL_HANDLE;
         clearSurface();
         rejectedCameraImports_.clear();
+        rejectedDspImports_.clear();
+        reportedDspFormat_ = -1;
         rejectedRawImports_.clear();
         resetRawImageValidation();
         reportedCameraFormat_ = -1;
@@ -593,6 +598,12 @@ public:
             destroyDevice();
             return false;
         }
+    }
+
+    // The clock-holding job only helps video, where recording load spikes. Other modes let the GPU clock follow its load.
+    void setGpuPerformanceAllowed(bool allowed)
+    {
+        gpuPerformanceAllowed_.store(allowed, std::memory_order_relaxed);
     }
 
     void setGpuPerformanceActive(bool active)
@@ -900,6 +911,21 @@ public:
         Frame* activeFrame = nullptr;
         bool submitted = false;
         bool rawSubmitted = false;
+        DspCellJoin dspJoin;
+        // Waits for a DSP remosaic when render() leaves early, and ends its read of a mapped upload.
+        struct DspRemosaicJoin {
+            DspRemosaic* remosaic = nullptr;
+            RawUploadPool::Lease* upload = nullptr;
+            ~DspRemosaicJoin()
+            {
+                if (remosaic) remosaic->wait();
+                if (upload) upload->endRead();
+            }
+        } dspRemosaicJoin;
+        int64_t dspMeterRequest = 0;
+        // Declared after dspJoin so it is released first; holds the frame until a DSP meter reading has copied it.
+        DspMeterHold dspMeterHold;
+        bool dspCellsReady = false;
         bool imageAcquired = false;
         try {
             ExposureMeterExchange meter;
@@ -951,7 +977,10 @@ public:
                 throw std::runtime_error("ISP viewfinder frame has no usable image data");
             if (processingWidth <= 0 || processingHeight <= 0)
                 throw std::runtime_error("Processing dimensions must be positive");
-            gpuPerformance_.start(physicalDevice_, queueFamily_);
+            if (gpuPerformanceAllowed_.load(std::memory_order_relaxed))
+                gpuPerformance_.start(physicalDevice_, queueFamily_);
+            else
+                gpuPerformance_.stop();
 
             void* rawAddress = environment->GetDirectBufferAddress(rawParametersObject);
             jlong rawCapacity = environment->GetDirectBufferCapacity(rawParametersObject);
@@ -1052,7 +1081,7 @@ public:
                 ++presentationEpoch_;
                 lastPresentedImage_ = VK_NULL_HANDLE;
             }
-            if (!frame.bayerCells || hardwareBufferObject == nullptr || !bayerCellRawPreview())
+            if (!frame.bayerCells || (hardwareBufferObject == nullptr && !frame.dspCells) || !bayerCellRawPreview())
                 releaseImportedBuffer(frame);
             releaseIspImage(frame);
             frame.ispActive = ispInput;
@@ -1141,8 +1170,8 @@ public:
             frame.stabilizedStage.active = stabilizedTwoStage;
             bool recordingTile = false;
             if (recordingDownsample) {
-                // The shared-row tile holds every reduction up to 4x and avoids rereading sensor rows per pixel.
-                recordingTile = (!stabilized || stabilizedTwoStage) && footprint <= 4.0f && recordingTileSupported();
+                // The shared-row tile avoids rereading sensor rows per pixel at every reduction ratio.
+                recordingTile = (!stabilized || stabilizedTwoStage) && recordingTileSupported();
 #if !defined(NDEBUG)
                 char recordingOverride[PROP_VALUE_MAX]{};
                 __system_property_get("debug.unspektra.recording_filter", recordingOverride);
@@ -1228,17 +1257,68 @@ public:
                 cameraDescription.stride, cameraDescription.layers, static_cast<uint64_t>(rawParameters.layoutInfo[2]),
                 (lightweightRawPreview() ? 0u : 1u) + (recordingDownsample ? 2u : 0u) + (recordingNative ? 4u : 0u) +
                 (hotPixelRemoval > 0.5f ? 8u : 0u)};
-            if (!imported && inputMode != 0 && inputMode != 1 && cameraBuffer && bayerCellRawPreview() &&
-                (!stabilized || recordingDownsample) &&
+            const bool cellsInput = !imported && inputMode != 0 && inputMode != 1 && bayerCellRawPreview() &&
                 rawParameters.remosaic[0] <= 1 && !compatibleRawPreview() &&
-                (hotPixelRemoval <= 0.5f || (rawParameters.remosaic[2] == 0 && rawParameters.remosaic[3] == 0)) &&
+                (hotPixelRemoval <= 0.5f || (rawParameters.remosaic[2] == 0 && rawParameters.remosaic[3] == 0));
+            const bool cellsEligible = cellsInput && (!stabilized || recordingDownsample);
+            // Two-stage stabilization records natively and moves the finished picture afterwards, so the
+            // native recording program can read DSP cells as well.
+            const bool dspEligible = cellsInput && (!stabilized || recordingDownsample || (stabilizedTwoStage && recordingNative));
+            const float cellFootprint = std::max(previewGeometry.sourceCrop[2] * rawParameters.dimensions[0] / sourceWidth,
+                previewGeometry.sourceCrop[3] * rawParameters.dimensions[1] / sourceHeight);
+            const int cellStep = recordingDownsample ? 2 :
+                std::max(2, static_cast<int>(std::ceil(cellFootprint * 0.5f)) * 2);
+            // The DSP builds the cells from the CPU-visible RAW plane, which leaves the GPU free.
+            if (dspEligible && packedRawBytesObject &&
+                DspCellBuilder::supports(rawParameters.dimensions[0], rawParameters.dimensions[1], cellStep,
+                    rawParameters.layoutInfo[1], previewGeometry.rawBounds, hotPixelRemoval > 0.5f, recordingNative) &&
+                dspCellRawPreview() &&
+                std::find(rejectedDspImports_.begin(), rejectedDspImports_.end(), cameraImportKey) == rejectedDspImports_.end()) {
+                try {
+                    if (!frame.dspCells) frame.dspCells = std::make_unique<DspCellBuilder>();
+                    AHardwareBuffer* cells = frame.dspCells->sample(
+                        static_cast<const uint8_t*>(environment->GetDirectBufferAddress(packedRawBytesObject)),
+                        static_cast<size_t>(std::max<jlong>(0, environment->GetDirectBufferCapacity(packedRawBytesObject))),
+                        cameraBuffer,
+                        rawParameters.dimensions[0], rawParameters.dimensions[1], cellStep,
+                        rawParameters.layoutInfo[1], rawParameters.layoutInfo[0], rawParameters.layoutInfo[2],
+                        rawParameters.blackLevel, rawParameters.whiteLevel,
+                        previewGeometry.rawBounds, hotPixelRemoval > 0.5f, noiseS, noiseO);
+                    importRawBuffer(environment, nullptr, nullptr, rawParameters, frame, nullptr, cells);
+                    frame.bayerCells = true;
+                    // The DSP may still be writing the cells; render() waits before submitting GPU work.
+                    dspJoin.builder = frame.dspCells.get();
+                    timing.cameraGpuMs = 0.0;
+                    imported = true;
+                    if (reportedDspFormat_ != rawParameters.layoutInfo[1]) {
+                        recordNativeDiagnostic(ANDROID_LOG_INFO, "RawPreviewPerf",
+                            "Live RAW input: DSP camera cells shared with Vulkan, format=%d step=%d zero_copy=%d",
+                            rawParameters.layoutInfo[1], cellStep, frame.dspCells->zeroCopy());
+                        reportedDspFormat_ = rawParameters.layoutInfo[1];
+                    }
+                } catch (const std::exception& error) {
+                    dspJoin.builder = nullptr;
+                    releaseImportedBuffer(frame);
+                    // Cells that differ from the RAW plane mean the DSP misreads this layout, and a refused call
+                    // that it cannot take it: keep the DSP off for this camera setup. Any other failure is
+                    // treated as temporary; this frame uses the GPU.
+                    if (dynamic_cast<const DspCellError*>(&error)) {
+                        frame.dspCells.reset();
+                        rejectedDspImports_.push_back(cameraImportKey);
+                        recordNativeDiagnostic(ANDROID_LOG_WARN, "RawPreviewPerf",
+                            "DSP camera cells rejected: format=%d size=%dx%d stride=%d: %s",
+                            rawParameters.layoutInfo[1], rawParameters.dimensions[0], rawParameters.dimensions[1],
+                            rawParameters.layoutInfo[0], error.what());
+                    } else {
+                        noteDspFailure(error.what());
+                    }
+                }
+            }
+            if (cellsEligible && !imported && cameraBuffer &&
                 std::find(rejectedCameraImports_.begin(), rejectedCameraImports_.end(), cameraImportKey) == rejectedCameraImports_.end()) {
                 try {
                     if (!frame.cameraBridge) frame.cameraBridge = std::make_unique<CameraBayerBridge>();
-                    const float footprint = std::max(previewGeometry.sourceCrop[2] * rawParameters.dimensions[0] / sourceWidth,
-                        previewGeometry.sourceCrop[3] * rawParameters.dimensions[1] / sourceHeight);
-                    const int step = recordingDownsample ? 2 :
-                        std::max(2, static_cast<int>(std::ceil(footprint * 0.5f)) * 2);
+                    const int step = cellStep;
                     AHardwareBuffer* cells = frame.cameraBridge->sample(
                         cameraBuffer, rawParameters.dimensions[0], rawParameters.dimensions[1], step,
                         rawParameters.layoutInfo[1], rawParameters.layoutInfo[0], packedRawBytesObject ?
@@ -1286,8 +1366,12 @@ public:
                     recordNativeDiagnostic(ANDROID_LOG_WARN, "RawPreviewPerf", "Live RAW input: upload fallback: %s", error.what());
                 }
             }
+            // The DSP remosaics when it can read the camera plane; the GPU program remains the fallback.
+            const bool remosaicDsp = (packedRawBytesObject != nullptr || rawUpload != nullptr) &&
+                dspRemosaicAllowed(cameraRawParameters);
+            // The GPU reads the camera plane only when it remosaics itself, so its copy waits for the DSP.
             if (!imported) importRawBuffer(environment, hardwareBufferObject, packedRawBytesObject,
-                rawParameters, frame, rawUpload);
+                rawParameters, frame, rawUpload, nullptr, remosaicDsp);
 #if !defined(NDEBUG)
             if (videoTimestampNs > 0 && videoOutput_ && videoOutput_->traceFrames) __android_log_print(ANDROID_LOG_INFO, "VideoFrame",
                 "[VideoFrame] native_input pts_ns=%lld path=%s hardware=%d camera_rejections=%zu raw_rejections=%zu upload_us=%.0f",
@@ -1297,7 +1381,14 @@ public:
                 timing.since(uploadStarted) * 1000.0);
 #endif
             prepareHotPixels(frame, rawParameters, hotPixelRemoval > 0.5f && !frame.bayerCells);
-            prepareRemosaic(frame, rawParameters, videoOutput_ ? nullptr : &previewGeometry, reducedRemosaic);
+            frame.remosaicOnDsp = false;
+            try {
+                prepareRemosaic(frame, rawParameters, videoOutput_ ? nullptr : &previewGeometry, reducedRemosaic, remosaicDsp);
+            } catch (const std::exception& error) {
+                if (!remosaicDsp) throw;
+                noteDspFailure(error.what());
+                prepareRemosaic(frame, rawParameters, videoOutput_ ? nullptr : &previewGeometry, reducedRemosaic, false);
+            }
             if (frame.remosaic.reduced) {
                 // Later steps see the reduced frame, so sensor-pixel bounds shrink with it.
                 auto& bounds = processingGeometry.rawBounds;
@@ -1501,6 +1592,28 @@ public:
             std::memcpy(static_cast<uint8_t*>(frame.spektraMapped) + 128, &previewRecovery, sizeof(float));
             std::memcpy(frame.geometryMapped, &processingGeometry,
                         static_cast<size_t>(kGeometryParametersSize));
+            // The DSP remosaics alongside the frame setup below; it reads the camera plane, which stays valid
+            // until this call returns, and is waited for before the GPU work is recorded.
+            if (frame.remosaic.enabled && frame.remosaic.target == frame.dspRemosaicBuffer &&
+                frame.dspRemosaicBuffer != VK_NULL_HANDLE) {
+                const uint8_t* plane = nullptr;
+                size_t planeBytes = 0;
+                AHardwareBuffer* planeBuffer = nullptr;
+                if (packedRawBytesObject) {
+                    plane = static_cast<const uint8_t*>(environment->GetDirectBufferAddress(packedRawBytesObject));
+                    planeBytes = static_cast<size_t>(std::max<jlong>(0, environment->GetDirectBufferCapacity(packedRawBytesObject)));
+                    if (hardwareBufferObject) planeBuffer = AHardwareBuffer_fromHardwareBuffer(environment, hardwareBufferObject);
+                } else if (rawUpload) {
+                    plane = static_cast<const uint8_t*>(rawUpload->beginRead());
+                    if (plane) {
+                        dspRemosaicJoin.upload = rawUpload;
+                        planeBytes = rawUpload->size();
+                    }
+                }
+                if (plane && startDspRemosaic(frame, plane, planeBytes, planeBuffer, cameraRawParameters, processingGeometry,
+                        spektraParameters.data(), frame.hotPixels.enabled))
+                    dspRemosaicJoin.remosaic = frame.dspRemosaic.get();
+            }
             if (frame.stabilizedStage.active)
                 prepareStabilizedStage(frame, processingGeometry, rawParameters, std::max(footprint, 1.0f), frame.recordingNative);
             {
@@ -1522,7 +1635,10 @@ public:
             }
             updateFrameDescriptors(frame);
             if (frame.stabilizedStage.active) updateStabilizedDescriptors(frame);
-            prepareFocusLoupe(frame, environment, packedRawBytesObject, rawUpload, cameraRawParameters, previewGeometry, ispInput);
+            prepareFocusLoupe(frame, environment, packedRawBytesObject, rawUpload,
+                packedRawBytesObject && hardwareBufferObject
+                    ? AHardwareBuffer_fromHardwareBuffer(environment, hardwareBufferObject) : nullptr,
+                cameraRawParameters, previewGeometry, ispInput);
             if (frame.shadowStrength > 0.001f) updateShadowDescriptors(frame, true);
             if (frame.previewHighlightRecovery) updatePreviewRecoveryDescriptors(frame);
 
@@ -1547,9 +1663,54 @@ public:
                 injectAcquisitionFailure();
             }
 
+            if (dspJoin.builder) {
+                // The DSP built the cells alongside the frame setup above. Recording may already submit
+                // bounded parts of the RAW work, so the cells must be complete before recording starts.
+                DspCellBuilder* builder = dspJoin.builder;
+                dspJoin.builder = nullptr;
+                // A failed frame is already retried once. Raising an error here would rebuild the swapchain
+                // and stop a recording, so the frame keeps the previous cells instead: one repeated picture.
+                // The DSP stays in use unless failures repeat.
+                bool built = true;
+                try {
+                    builder->finish();
+                } catch (const std::exception& error) {
+                    built = false;
+                    noteDspFailure(error.what());
+                }
+                if (built) dspFailures_ = 0;
+                dspCellsReady = built;
+                timing.dspMs = builder->dspMs();
+                timing.dspComputeMs = builder->dspComputeMs();
+                timing.dspWaitMs = builder->waitMs();
+            }
+            if (dspRemosaicJoin.remosaic) {
+                DspRemosaic* remosaic = dspRemosaicJoin.remosaic;
+                dspRemosaicJoin.remosaic = nullptr;
+                frame.remosaicOnDsp = remosaic->finish();
+                if (!frame.remosaicOnDsp) noteDspFailure("DSP remosaic failed");
+                timing.dspMs = remosaic->dspMs();
+                timing.dspComputeMs = remosaic->dspComputeMs();
+                timing.dspWaitMs = remosaic->waitMs();
+            }
+            if (!frame.remosaicOnDsp) finishPackedRawUpload(frame);
+            frame.pendingRawUpload = {};
+            // Frames waiting for the renderer are copied into memory the DSP can read while it prepares the frames.
+            rawUploads_->pause(frame.remosaicOnDsp || dspCellsReady);
+            // Exposure metering can run on the DSP for every viewfinder input it can read, when requested.
+            if (meter.requestId > 0 && dspMeterEnabled()) {
+                float hotPixels = 0.0f;
+                std::memcpy(&hotPixels, spektraParameters.data() + 12, sizeof(float));
+                DspMeterInputs inputs{environment, packedRawBytesObject, hardwareBufferObject, rawUpload, ispPlanesObject,
+                    ispHardwareBufferObject, &cameraRawParameters, dspCellsReady, hotPixels > 0.5f};
+                if (startDspMeter(frame, meter, inputs, dspMeterHold)) dspMeterRequest = meter.requestId;
+            }
             require(vkResetCommandBuffer(frame.rawCommandBuffer, 0),
                     "vkResetCommandBuffer");
-            recordRawCommands(frame, meter, averageComplete);
+            // A reading taken on the DSP is not measured again on the GPU, unless the two are being compared.
+            ExposureMeterExchange gpuMeter = meter;
+            if (dspMeterRequest != 0 && !dspMeterCheck()) gpuMeter.requestId = 0;
+            recordRawCommands(frame, gpuMeter, averageComplete);
 
             VkSubmitInfo rawSubmit{VK_STRUCTURE_TYPE_SUBMIT_INFO};
             rawSubmit.commandBufferCount = 1;
@@ -1570,7 +1731,7 @@ public:
                 require(rawSubmitResult, "vkQueueSubmit for RAW processing");
             }
             rawSubmitted = true;
-            frame.meterId = meter.requestId;
+            frame.meterId = gpuMeter.requestId;
             previewFallbackTexture_.initialized = true;
             previewFallbackTexture_.uploadPending = false;
             if (frame.textureShading) {
@@ -1725,8 +1886,8 @@ public:
             timing.wallMs = timing.since(timing.started);
             frame.metrics.submitted(device_, timing);
             if (timing.enabled) __android_log_print(ANDROID_LOG_INFO, "RawPreviewPerf",
-                "path compact=%d unpack=%d cells=%d import=%d native=%d downsample=%d tile=%d stabilized=%d raster=%d lightweight=%d compat=%d hot=%d stage=%ux%u camera_rejections=%zu raw_rejections=%zu",
-                frame.compactActive, frame.unpackRaw, frame.bayerCells, static_cast<int>(frame.rawImportKind), frame.recordingNative, frame.recordingDownsample,
+                "path compact=%d unpack=%d cells=%d dsp=%d import=%d native=%d downsample=%d tile=%d stabilized=%d raster=%d lightweight=%d compat=%d hot=%d stage=%ux%u camera_rejections=%zu raw_rejections=%zu",
+                frame.compactActive, frame.unpackRaw, frame.bayerCells, frame.bayerCells && frame.dspCells != nullptr, static_cast<int>(frame.rawImportKind), frame.recordingNative, frame.recordingDownsample,
                 frame.recordingTile, previewGeometry.stabilization[0] > 0.5f, frame.rasterRaw, lightweightPreview,
                 compatibleRawPreview(), frame.hotPixels.enabled,
                 frame.stabilizedStage.active ? frame.stabilizedStage.width : 0u,
@@ -1791,6 +1952,8 @@ public:
     {
         std::lock_guard<std::mutex> operationLock(operationMutex_);
         rejectedCameraImports_.clear();
+        rejectedDspImports_.clear();
+        reportedDspFormat_ = -1;
         resetRawImageValidation();
         rejectedRawImports_.clear();
         reportedCameraFormat_ = -1;
@@ -2099,13 +2262,28 @@ public:
             shadingBytes = calibrationTableBytes(spektraParameters, shadingTexels, shadingAddress, shadingCapacity);
             updateLensShadingBuffer(frame,
                 shadingTexels > 0 || shadingBytes > sizeof(float) * 4 ? shadingAddress : nullptr, shadingBytes);
-            importRawBuffer(
-                environment, hardwareBufferObject, packedRawBytesObject,
-                rawParameters, frame);
             float hotPixelRemoval = 0.0f;
             std::memcpy(&hotPixelRemoval, spektraParameters.data() + 12, sizeof(float));
-            prepareHotPixels(frame, rawParameters, hotPixelRemoval > 0.5f);
-            prepareRemosaic(frame, rawParameters);
+            // The DSP remosaics when it can read the plane, and removes the hot pixels of a frame it does not
+            // remosaic; the GPU programs remain the fallback, and read the plane only then.
+            const bool remosaicDsp = packedRawBytesObject != nullptr && dspRemosaicAllowed(rawParameters);
+            const bool hotPixelsDsp = !remosaicDsp && hotPixelRemoval > 0.5f && packedRawBytesObject != nullptr &&
+                dspHotPixelsAllowed(rawParameters);
+            importRawBuffer(
+                environment, hardwareBufferObject, packedRawBytesObject,
+                rawParameters, frame, nullptr, nullptr, remosaicDsp || hotPixelsDsp);
+            frame.remosaicOnDsp = remosaicDsp && remosaicPhotoOnDsp(environment, frame, packedRawBytesObject,
+                rawParameters, geometryParameters, spektraParameters.data(), hotPixelRemoval > 0.5f);
+            frame.hotPixelsOnDsp = hotPixelsDsp && removeHotPixelsOnDsp(environment, frame, packedRawBytesObject,
+                rawParameters, geometryParameters, spektraParameters.data());
+            if (!frame.remosaicOnDsp) {
+                if (!frame.hotPixelsOnDsp) {
+                    finishPackedRawUpload(frame);
+                    prepareHotPixels(frame, rawParameters, hotPixelRemoval > 0.5f);
+                }
+                prepareRemosaic(frame, rawParameters);
+            }
+            frame.pendingRawUpload = {};
             const int32_t croppedCfa = rawParameters.layoutInfo[2] ^ (geometryParameters.rawBounds[0] & 1) ^
                 ((geometryParameters.rawBounds[1] & 1) << 1);
             ensureAmazePipelines(croppedCfa,
@@ -2153,6 +2331,7 @@ public:
             destroyPackedRawBuffer(frame);
             destroyRawBufferResources(frame.remosaic);
             destroyRawBufferResources(frame.hotPixels);
+            releaseDspRemosaic(frame);
 
             if (frame.useSpektraOutput) {
                 const char* spektraError = nullptr;
@@ -2391,6 +2570,8 @@ private:
         VkBuffer uniform = VK_NULL_HANDLE;
         VkDeviceMemory uniformMemory = VK_NULL_HANDLE;
         void* mapped = nullptr;
+        // The buffer later steps read: output, or a buffer the DSP fills.
+        VkBuffer target = VK_NULL_HANDLE;
         VkDescriptorPool pool = VK_NULL_HANDLE;
         VkDescriptorSet descriptor = VK_NULL_HANDLE;
         VkPipeline pipeline = VK_NULL_HANDLE;
@@ -2406,6 +2587,12 @@ private:
         VkDeviceMemory inputMemory = VK_NULL_HANDLE;
         void* inputMapped = nullptr;
         VkDeviceSize inputCapacity = 0;
+        // The region as the DSP copies it: a hardware buffer the DSP writes, imported as a storage buffer.
+        AHardwareBuffer* dspBuffer = nullptr;
+        uint16_t* dspMapped = nullptr;
+        VkBuffer dspInput = VK_NULL_HANDLE;
+        VkDeviceMemory dspMemory = VK_NULL_HANDLE;
+        VkDeviceSize dspCapacity = 0;
         VkBuffer score = VK_NULL_HANDLE;
         VkDeviceMemory scoreMemory = VK_NULL_HANDLE;
         void* scoreMapped = nullptr;
@@ -2489,6 +2676,16 @@ private:
         bool recordingTile = false;
         bool cellLinearSupported = false;
         std::unique_ptr<CameraBayerBridge> cameraBridge;
+        std::unique_ptr<DspCellBuilder> dspCells;
+        // Quad-Bayer remosaic on the DSP, written into a hardware buffer imported as the remosaic output.
+        std::unique_ptr<DspRemosaic> dspRemosaic;
+        AHardwareBuffer* dspRemosaicImported = nullptr;
+        VkBuffer dspRemosaicBuffer = VK_NULL_HANDLE;
+        VkDeviceMemory dspRemosaicMemory = VK_NULL_HANDLE;
+        // Set when this frame's remosaic, with hot pixel removal, was done on the DSP.
+        bool remosaicOnDsp = false;
+        // Set when the DSP removed this frame's hot pixels without a remosaic, into the same hardware buffer.
+        bool hotPixelsOnDsp = false;
         bool areaPrefilter = false;
         bool mhcPrefilter = false;
         bool nativeRawQuad = false;
@@ -2552,6 +2749,12 @@ private:
         VkPipeline previewPipeline = VK_NULL_HANDLE;
         RawImportKind rawImportKind = RawImportKind::None;
         VkBuffer packedRawBuffer = VK_NULL_HANDLE;
+        // A camera plane whose copy into packedRawBuffer waits until the DSP remosaic is known to have failed.
+        struct PendingRawUpload {
+            const void* source = nullptr;
+            size_t bytes = 0;
+            size_t alignedBytes = 0;
+        } pendingRawUpload;
         std::unique_ptr<RawUploadPool::GpuUse> rawUpload;
         uint64_t rawUploadGeneration = 0;
         VkDeviceMemory packedRawMemory = VK_NULL_HANDLE;
@@ -2707,6 +2910,19 @@ private:
     bool collectExposureMeter(ExposureMeterExchange& meter)
     {
         bool found = false;
+        const bool check = dspMeterCheck();
+        int64_t id = 0;
+        float ev = 0.0f;
+        double computeMs = 0.0, gatherMs = 0.0;
+        if (DspMeter::shared().take(id, ev, computeMs, gatherMs)) {
+            if (check) {
+                compareMeterReadings(dspMeterReadings_, gpuMeterReadings_, {id, ev, computeMs, gatherMs}, true);
+            } else if (id > meter.resultId) {
+                meter.resultId = id;
+                meter.correctionEv = ev;
+                found = true;
+            }
+        }
         for (Frame& completed : frames_) {
             if (completed.meterId == 0 || completed.fence == VK_NULL_HANDLE ||
                 vkGetFenceStatus(device_, completed.fence) != VK_SUCCESS) continue;
@@ -2716,10 +2932,301 @@ private:
                 std::memcpy(&ev, completed.meterMapped, sizeof(ev));
                 meter.correctionEv = ev;
                 found = true;
+                if (check) compareMeterReadings(gpuMeterReadings_, dspMeterReadings_, {completed.meterId, ev, 0.0, 0.0}, false);
             }
             completed.meterId = 0;
         }
         return found;
+    }
+
+    struct MeterReading {
+        int64_t id;
+        float ev;
+        double computeMs;
+        double gatherMs;
+    };
+
+    // Debug comparison of DSP and GPU readings for the same request, whichever arrives second.
+    void compareMeterReadings(std::deque<MeterReading>& own, std::deque<MeterReading>& other, MeterReading reading,
+                              bool fromDsp)
+    {
+        for (auto match = other.begin(); match != other.end(); ++match) {
+            if (match->id != reading.id) continue;
+            const MeterReading dsp = fromDsp ? reading : *match;
+            const MeterReading gpu = fromDsp ? *match : reading;
+            other.erase(match);
+            const double difference = std::abs(static_cast<double>(dsp.ev) - gpu.ev);
+            dspMeterLargest_ = std::max(dspMeterLargest_, difference);
+            if (++dspMeterCompared_ % 30 == 0) {
+                recordNativeDiagnostic(ANDROID_LOG_INFO, "RawPreviewPerf",
+                    "DSP meter check: %d readings, source=%s, last gpu=%.4f dsp=%.4f EV, largest difference %.4f EV, "
+                    "dsp_ms=%.2f copy_ms=%.2f", dspMeterCompared_, dspMeterSourceName_, gpu.ev, dsp.ev, dspMeterLargest_,
+                    dsp.computeMs, dsp.gatherMs);
+                dspMeterLargest_ = 0.0;
+            }
+            return;
+        }
+        own.push_back(reading);
+        if (own.size() > 16) own.pop_front();
+    }
+
+    // Metering runs on the GPU, which is already busy with the frame. Waking the DSP for every
+    // frame cost about 0.4 W on an idle viewfinder, so the DSP meter is only used when requested.
+    static bool dspMeterEnabled()
+    {
+        char value[PROP_VALUE_MAX]{};
+        __system_property_get("debug.unspektra.meter_dsp", value);
+        return value[0] == '1';
+    }
+
+    static bool dspMeterCheck()
+    {
+        char value[PROP_VALUE_MAX]{};
+        __system_property_get("debug.unspektra.meter_dsp_check", value);
+        return value[0] == '1';
+    }
+
+    // What a DSP meter reading may read from the current frame.
+    struct DspMeterInputs {
+        JNIEnv* environment;
+        jobject packedRawBytes;
+        jobject hardwareBuffer;
+        RawUploadPool::Lease* rawUpload;
+        jobject ispPlanes;
+        jobject ispHardwareBuffer;
+        // The camera plane's own layout, before hot pixel and remosaic outputs replace it.
+        const RawParameters* camera;
+        bool dspCellsReady;
+        bool hotPixels;
+    };
+
+    // Keeps the frame a DSP meter reading copies from readable until the copy is done.
+    struct DspMeterHold {
+        bool waiting = false;
+        RawUploadPool::Lease* upload = nullptr;
+        AHardwareBuffer* lockedIsp = nullptr;
+
+        void release()
+        {
+            if (waiting) DspMeter::shared().waitGather();
+            if (upload) upload->endRead();
+            if (lockedIsp) AHardwareBuffer_unlock(lockedIsp, nullptr);
+            waiting = false;
+            upload = nullptr;
+            lockedIsp = nullptr;
+        }
+
+        ~DspMeterHold() { release(); }
+    };
+
+    // The source crop in eighths of a sensor site. The GPU and DSP meters find the site under each sample from
+    // these whole numbers, so both read the same site where a sample falls exactly between two.
+    static std::array<int32_t, 4> meterSiteCrop(const Frame& frame)
+    {
+        RawParameters raw{};
+        std::memcpy(&raw, frame.rawMapped, sizeof(raw));
+        GeometryParameters geometry{};
+        std::memcpy(&geometry, frame.geometryMapped, sizeof(geometry));
+        std::array<int32_t, 4> crop{};
+        for (int i = 0; i < 4; ++i)
+            crop[i] = static_cast<int32_t>(
+                std::lround(static_cast<double>(geometry.sourceCrop[i]) * raw.dimensions[i & 1] * 8.0));
+        return crop;
+    }
+
+    // Sends the GPU meter's inputs to the DSP, from the same data the GPU meter reads: the DSP colour cells,
+    // the camera RAW plane with the same hot pixel removal and remosaic, or the processed camera stream.
+    bool startDspMeter(Frame& frame, const ExposureMeterExchange& meter, const DspMeterInputs& inputs,
+                       DspMeterHold& hold)
+    {
+        constexpr int kLinearRec709 = static_cast<int>(spektrafilm::ColorSpace::LinearRec709);
+        enum {
+            kCellW = 4, kCellH = 5, kCellStride = 6, kSource = 30, kSrcW, kSrcH, kSrcStride, kSrcFormat, kHot, kBlock,
+            kBlockCfa, kBlockPx, kBlockPy, kRemosaic, kIdentityLevels, kRemosaicW, kRemosaicH, kCellSites, kIspW,
+            kIspH, kIspFlags, kIspModel, kIspPlanes, kMosaicOutput = kIspPlanes + 9, kSiteCrop,
+            kLayoutSize = kSiteCrop + 4
+        };
+        const float* xyz = spektrafilm::inputMeterXyzMatrices();
+        const uint32_t* transfers = spektrafilm::colorTransferKinds();
+        if (!xyz || !transfers || transfers[kLinearRec709] != 0 || !frame.rawMapped || !frame.spektraMapped ||
+            !frame.geometryMapped || processingWidth_ == 0 || processingHeight_ == 0 || DspMeter::shared().busy())
+            return false;
+        RawParameters raw{};
+        std::memcpy(&raw, frame.rawMapped, sizeof(raw));
+        GeometryParameters geometry{};
+        std::memcpy(&geometry, frame.geometryMapped, sizeof(geometry));
+        std::array<float, kRawColorParametersSize / sizeof(float)> color{};
+        std::memcpy(color.data(), frame.spektraMapped, kRawColorParametersSize);
+        const uint32_t width = processingWidth_, height = processingHeight_;
+        const double scale = std::min(1.0, 256.0 / std::max(width, height));
+        const int32_t samplesWidth = std::max(1, static_cast<int32_t>(std::lround(width * scale)));
+        const int32_t samplesHeight = std::max(1, static_cast<int32_t>(std::lround(height * scale)));
+        const bool tapped = std::isfinite(meter.x) && std::isfinite(meter.y) && meter.x >= 0.0f && meter.y >= 0.0f;
+        std::vector<int32_t> layout{
+            raw.dimensions[0], raw.dimensions[1], static_cast<int32_t>(width), static_cast<int32_t>(height),
+            0, 0, 0, raw.layoutInfo[2], geometry.transform[0], geometry.transform[1] != 0 ? 1 : 0,
+            geometry.rawBounds[0], geometry.rawBounds[1], geometry.rawBounds[2], geometry.rawBounds[3],
+            static_cast<int32_t>(std::lround(color[34])), static_cast<int32_t>(std::lround(color[35])),
+            color[23] > 0.0f ? 1 : 0, static_cast<int32_t>(color[24]), meter.method, tapped ? 1 : 0,
+            tapped ? static_cast<int32_t>(std::clamp(meter.x, 0.0f, 1.0f) * (width - 1u)) : 0,
+            tapped ? static_cast<int32_t>(std::clamp(meter.y, 0.0f, 1.0f) * (height - 1u)) : 0,
+            samplesWidth, samplesHeight, videoOutput_ || frame.recordingDownsample ? 1 : 0,
+            geometry.transform[2], geometry.transform[3], raw.dimensions[2], raw.dimensions[3], 0};
+        layout.resize(kLayoutSize, 0);
+        const auto siteCrop = meterSiteCrop(frame);
+        std::copy(siteCrop.begin(), siteCrop.end(), layout.begin() + kSiteCrop);
+        std::vector<float> values(36);
+        for (int i = 0; i < 4; ++i) {
+            values[i] = raw.blackLevel[i];
+            values[4 + i] = raw.whiteLevel[i];
+            values[21 + i] = geometry.sourceCrop[i];
+            values[25 + i] = geometry.calibrationArray[i];
+        }
+        for (int i = 0; i < 3; ++i) {
+            values[8 + i] = color[i];
+            values[11 + i] = color[4 + i];
+            values[14 + i] = color[8 + i];
+            values[17 + i] = color[12 + i];
+            values[29 + i] = xyz[kLinearRec709 * 9 + 3 + i];
+        }
+        values[20] = color[25];
+        values[32] = color[29];
+        values[33] = color[30];
+
+        DspMeter::Source source;
+        std::vector<float> lensValues;
+        DspMeterHold held;
+        const char* sourceName = "";
+        if (frame.ispActive) {
+            // The processed stream: the copied planes, or the camera's own YUV image read through the CPU.
+            IspParameters isp{};
+            std::memcpy(&isp, frame.ispMapped, sizeof(isp));
+            const int32_t flags = isp.source[2];
+            int32_t model = 0;
+            if ((flags & kIspDriverRgb) != 0) {
+                if (isp_.key.model < VK_SAMPLER_YCBCR_MODEL_CONVERSION_YCBCR_709 ||
+                    isp_.key.model > VK_SAMPLER_YCBCR_MODEL_CONVERSION_YCBCR_2020) return false;
+                model = static_cast<int32_t>(isp_.key.model) |
+                    (isp_.key.range == VK_SAMPLER_YCBCR_RANGE_ITU_NARROW ? 0x100 : 0);
+            }
+            int32_t planes[9]{};
+            if (frame.ispImageInput) {
+                AHardwareBuffer* buffer = inputs.ispHardwareBuffer ?
+                    AHardwareBuffer_fromHardwareBuffer(inputs.environment, inputs.ispHardwareBuffer) : nullptr;
+                AHardwareBuffer_Planes locked{};
+                if (!buffer || AHardwareBuffer_lockPlanes(buffer, AHARDWAREBUFFER_USAGE_CPU_READ_OFTEN, -1, nullptr,
+                        &locked) != 0) return false;
+                held.lockedIsp = buffer;
+                if (locked.planeCount != 3) return false;
+                const auto* base = static_cast<const uint8_t*>(locked.planes[0].data);
+                for (uint32_t i = 1; i < 3; ++i)
+                    base = std::min(base, static_cast<const uint8_t*>(locked.planes[i].data));
+                size_t end = 0;
+                for (int i = 0; i < 3; ++i) {
+                    const auto& plane = locked.planes[i];
+                    const size_t planeWidth = i == 0 ? isp.source[0] : std::max(isp.source[0] / 2, 1);
+                    const size_t planeHeight = i == 0 ? isp.source[1] : std::max(isp.source[1] / 2, 1);
+                    const size_t offset = static_cast<size_t>(static_cast<const uint8_t*>(plane.data) - base);
+                    if (!plane.data || plane.rowStride == 0 || plane.pixelStride == 0) return false;
+                    end = std::max(end, offset + (planeHeight - 1) * plane.rowStride + (planeWidth - 1) * plane.pixelStride + 1);
+                    planes[i * 3] = static_cast<int32_t>(offset);
+                    planes[i * 3 + 1] = static_cast<int32_t>(plane.rowStride);
+                    planes[i * 3 + 2] = static_cast<int32_t>(plane.pixelStride);
+                }
+                source.data = base;
+                source.bytes = end;
+                sourceName = "processed image";
+            } else {
+                if (!inputs.ispPlanes) return false;
+                source.data = static_cast<const uint8_t*>(inputs.environment->GetDirectBufferAddress(inputs.ispPlanes));
+                source.bytes = static_cast<size_t>(std::max<jlong>(0, inputs.environment->GetDirectBufferCapacity(inputs.ispPlanes)));
+                for (int i = 0; i < 3; ++i)
+                    for (int j = 0; j < 3; ++j) planes[i * 3 + j] = isp.planes[i][j];
+                sourceName = "processed planes";
+            }
+            layout[kSource] = 2;
+            layout[kIspW] = isp.source[0];
+            layout[kIspH] = isp.source[1];
+            layout[kIspFlags] = flags;
+            layout[kIspModel] = model;
+            for (int i = 0; i < 9; ++i) layout[kIspPlanes + i] = planes[i];
+            values[34] = isp.exposure[0];
+            lensValues.assign(isp.curve, isp.curve + 256 * 4);
+        } else {
+            if (!frame.lensShadingMapped || frame.lensShadingCapacity < 16) return false;
+            const auto* lens = static_cast<const float*>(frame.lensShadingMapped);
+            lensValues.assign(lens, lens + frame.lensShadingCapacity / sizeof(float));
+            int cellsWidth = 0, cellsHeight = 0, cellsStride = 0;
+            if (frame.bayerCells && frame.dspCells && inputs.dspCellsReady &&
+                frame.dspCells->meterSource(source, cellsWidth, cellsHeight, cellsStride)) {
+                // The finished DSP cells, which outlive the frame, so the frame is not held.
+                layout[kCellW] = cellsWidth;
+                layout[kCellH] = cellsHeight;
+                layout[kCellStride] = cellsStride;
+                layout[kSource] = 0;
+                sourceName = "dsp cells";
+            } else {
+                // The camera RAW plane, with the GPU's hot pixel removal and remosaic redone on the DSP, or the
+                // DSP's own finished remosaic of this frame.
+                const RawParameters& camera = *inputs.camera;
+                const bool mosaicOutput = frame.remosaicOnDsp && frame.dspRemosaic && frame.dspRemosaic->data();
+                if (mosaicOutput) {
+                    source.data = reinterpret_cast<const uint8_t*>(frame.dspRemosaic->data());
+                    source.bytes = size_t(frame.remosaic.width) * size_t(frame.remosaic.height) * 2u;
+                    source.buffer = frame.dspRemosaic->buffer();
+                    source.dspWritten = true;
+                    sourceName = "dsp remosaic";
+                } else if (inputs.packedRawBytes) {
+                    source.data = static_cast<const uint8_t*>(inputs.environment->GetDirectBufferAddress(inputs.packedRawBytes));
+                    source.bytes = static_cast<size_t>(std::max<jlong>(0,
+                        inputs.environment->GetDirectBufferCapacity(inputs.packedRawBytes)));
+                    // The camera's hardware buffer holds this plane and is shared without copies.
+                    if (inputs.hardwareBuffer)
+                        source.buffer = AHardwareBuffer_fromHardwareBuffer(inputs.environment, inputs.hardwareBuffer);
+                    sourceName = inputs.hardwareBuffer ? "raw camera" : "raw copy";
+                } else if (inputs.rawUpload) {
+                    source.data = static_cast<const uint8_t*>(inputs.rawUpload->beginRead());
+                    if (!source.data) return false;
+                    held.upload = inputs.rawUpload;
+                    source.bytes = inputs.rawUpload->size();
+                    sourceName = "raw upload";
+                }
+                const int32_t format = camera.layoutInfo[1];
+                if (!source.data || format < 0 || format > 2) return false;
+                layout[kSource] = 1;
+                layout[kSrcW] = mosaicOutput ? static_cast<int32_t>(frame.remosaic.width) : camera.dimensions[0];
+                layout[kSrcH] = mosaicOutput ? static_cast<int32_t>(frame.remosaic.height) : camera.dimensions[1];
+                layout[kSrcStride] = mosaicOutput ? static_cast<int32_t>(frame.remosaic.width) * 2 : camera.layoutInfo[0];
+                layout[kSrcFormat] = mosaicOutput ? 0 : format;
+                layout[kMosaicOutput] = mosaicOutput ? 1 : 0;
+                // The camera colour cells remove hot pixels themselves; a finished remosaic already has.
+                layout[kHot] = !mosaicOutput && inputs.hotPixels && (frame.hotPixels.enabled || frame.bayerCells) ? 1 : 0;
+                layout[kBlock] = camera.remosaic[0];
+                layout[kBlockCfa] = camera.remosaic[1];
+                layout[kBlockPx] = camera.remosaic[2];
+                layout[kBlockPy] = camera.remosaic[3];
+                const auto& remosaic = frame.remosaic;
+                layout[kRemosaic] = !remosaic.enabled ? 0 : remosaic.reduced ? 3 : remosaic.previewSized ? 2 : 1;
+                layout[kRemosaicW] = static_cast<int32_t>(remosaic.width);
+                layout[kRemosaicH] = static_cast<int32_t>(remosaic.height);
+                layout[kIdentityLevels] = remosaicKeepsCodes(camera) ? 1 : 0;
+                // The GPU meter reads the camera colour cells, which keep one quad per cell, rather than every site.
+                layout[kCellSites] = frame.bayerCells ? 1 : 0;
+                if (frame.bayerCells) sourceName = "raw as camera cells";
+            }
+        }
+        if (!DspMeter::shared().start(meter.requestId, std::move(source), std::move(layout), std::move(values),
+                std::move(lensValues)))
+            return false;
+        // The DSP cells stay valid on their own; a camera frame is held until the reading has copied it.
+        hold.release();
+        hold.upload = held.upload;
+        hold.lockedIsp = held.lockedIsp;
+        hold.waiting = std::strcmp(sourceName, "dsp cells") != 0;
+        held.upload = nullptr;
+        held.lockedIsp = nullptr;
+        dspMeterSourceName_ = sourceName;
+        return true;
     }
 
     void createInstance()
@@ -3370,7 +3877,7 @@ private:
         layoutInfo.setLayoutCount = 1;
         layoutInfo.pSetLayouts = &computeDescriptorLayout_;
         VkPushConstantRange captureTransform{
-            VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(int32_t) * 6};
+            VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(int32_t) * 10};
         layoutInfo.pushConstantRangeCount = 1;
         layoutInfo.pPushConstantRanges = &captureTransform;
         require(vkCreatePipelineLayout(
@@ -3474,12 +3981,225 @@ private:
 
     static VkBuffer processedRawBuffer(const Frame& frame)
     {
-        return frame.remosaic.enabled ? frame.remosaic.output : frame.hotPixels.enabled ? frame.hotPixels.output : sourceRawBuffer(frame);
+        return frame.remosaic.enabled ? frame.remosaic.target : frame.hotPixels.enabled ? frame.hotPixels.target : sourceRawBuffer(frame);
     }
 
     static VkBuffer sourceRawBuffer(const Frame& frame)
     {
         return frame.rawUpload ? frame.rawUpload->buffer() : frame.packedRawBuffer;
+    }
+
+    // Imports the DSP remosaic output as a storage buffer.
+    void importDspRemosaic(Frame& frame, AHardwareBuffer* hardwareBuffer)
+    {
+        if (frame.dspRemosaicImported == hardwareBuffer && frame.dspRemosaicBuffer != VK_NULL_HANDLE) return;
+        destroyDspRemosaicImport(frame);
+        AHardwareBuffer_Desc description{};
+        AHardwareBuffer_describe(hardwareBuffer, &description);
+        VkExternalMemoryBufferCreateInfo external{VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_BUFFER_CREATE_INFO};
+        external.handleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_ANDROID_HARDWARE_BUFFER_BIT_ANDROID;
+        VkBufferCreateInfo info{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+        info.pNext = &external;
+        info.size = description.width;
+        info.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
+        info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+        require(vkCreateBuffer(device_, &info, nullptr, &frame.dspRemosaicBuffer), "vkCreateBuffer for the DSP remosaic");
+        VkAndroidHardwareBufferPropertiesANDROID properties{VK_STRUCTURE_TYPE_ANDROID_HARDWARE_BUFFER_PROPERTIES_ANDROID};
+        require(getAhbProperties_(device_, hardwareBuffer, &properties), "vkGetAndroidHardwareBufferPropertiesANDROID for the DSP remosaic");
+        VkMemoryDedicatedAllocateInfo dedicated{VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO};
+        dedicated.buffer = frame.dspRemosaicBuffer;
+        VkImportAndroidHardwareBufferInfoANDROID importInfo{VK_STRUCTURE_TYPE_IMPORT_ANDROID_HARDWARE_BUFFER_INFO_ANDROID};
+        importInfo.pNext = &dedicated;
+        importInfo.buffer = hardwareBuffer;
+        VkMemoryAllocateInfo allocation{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+        allocation.pNext = &importInfo;
+        allocation.allocationSize = properties.allocationSize;
+        allocation.memoryTypeIndex = memoryType(properties.memoryTypeBits, 0);
+        require(vkAllocateMemory(device_, &allocation, nullptr, &frame.dspRemosaicMemory), "vkAllocateMemory for the DSP remosaic");
+        require(vkBindBufferMemory(device_, frame.dspRemosaicBuffer, frame.dspRemosaicMemory, 0), "vkBindBufferMemory for the DSP remosaic");
+        frame.dspRemosaicImported = hardwareBuffer;
+        frame.computeDescriptorsDirty = true;
+    }
+
+    void destroyDspRemosaicImport(Frame& frame)
+    {
+        if (frame.dspRemosaicBuffer != VK_NULL_HANDLE) vkDestroyBuffer(device_, frame.dspRemosaicBuffer, nullptr);
+        if (frame.dspRemosaicMemory != VK_NULL_HANDLE) vkFreeMemory(device_, frame.dspRemosaicMemory, nullptr);
+        frame.dspRemosaicBuffer = VK_NULL_HANDLE;
+        frame.dspRemosaicMemory = VK_NULL_HANDLE;
+        frame.dspRemosaicImported = nullptr;
+    }
+
+    void releaseDspRemosaic(Frame& frame)
+    {
+        if (frame.dspRemosaic) frame.dspRemosaic->wait();
+        destroyDspRemosaicImport(frame);
+        frame.dspRemosaic.reset();
+    }
+
+    // Whole-number levels shared by both greens: the remosaic then moves sensor codes between sites without
+    // rescaling them.
+    static bool remosaicKeepsCodes(const RawParameters& raw)
+    {
+        bool keeps = raw.blackLevel[1] == raw.blackLevel[2] && raw.whiteLevel[1] == raw.whiteLevel[2];
+        for (size_t i = 0; i < 4; ++i) {
+            keeps = keeps && raw.blackLevel[i] >= 0 && raw.whiteLevel[i] <= 65535 &&
+                raw.whiteLevel[i] > raw.blackLevel[i] && raw.blackLevel[i] == std::floor(raw.blackLevel[i]) &&
+                raw.whiteLevel[i] == std::floor(raw.whiteLevel[i]);
+        }
+        return keeps;
+    }
+
+    // Quad-Bayer remosaic on the DSP, when the DSP runs, the levels of this frame need no rescaling and this
+    // camera layout has not been rejected.
+    bool dspRemosaicAllowed(const RawParameters& camera) const
+    {
+#if !defined(NDEBUG)
+        char override[PROP_VALUE_MAX]{};
+        __system_property_get("debug.unspektra.remosaic_dsp", override);
+        if (override[0] == '0') return false;
+#endif
+        const std::array<int32_t, 8> key{camera.dimensions[0], camera.dimensions[1], camera.layoutInfo[0], camera.layoutInfo[1],
+            camera.layoutInfo[2], camera.remosaic[0], camera.remosaic[1], camera.remosaic[2] * 16 + camera.remosaic[3]};
+        return camera.remosaic[0] > 1 && camera.remosaic[0] <= 4 && camera.layoutInfo[1] >= 0 && camera.layoutInfo[1] <= 2 &&
+            remosaicKeepsCodes(camera) &&
+            std::find(rejectedDspRemosaic_.begin(), rejectedDspRemosaic_.end(), key) == rejectedDspRemosaic_.end() &&
+            std::chrono::steady_clock::now() >= dspPausedUntil_ && hexagon::available();
+    }
+
+    // Hot pixel removal alone on the DSP, for a saved photo the DSP does not remosaic, when the DSP runs and
+    // this camera layout has not been rejected.
+    bool dspHotPixelsAllowed(const RawParameters& camera) const
+    {
+#if !defined(NDEBUG)
+        char override[PROP_VALUE_MAX]{};
+        __system_property_get("debug.unspektra.hot_pixels_dsp", override);
+        if (override[0] == '0') return false;
+#endif
+        const std::array<int32_t, 8> key{camera.dimensions[0], camera.dimensions[1], camera.layoutInfo[0], camera.layoutInfo[1],
+            camera.layoutInfo[2], camera.remosaic[0], camera.remosaic[1], camera.remosaic[2] * 16 + camera.remosaic[3] + 256};
+        bool levels = true;
+        for (size_t i = 0; i < 4; ++i) {
+            levels = levels && camera.blackLevel[i] >= 0 && camera.whiteLevel[i] <= 65535 &&
+                camera.whiteLevel[i] > camera.blackLevel[i];
+        }
+        return camera.remosaic[0] >= 0 && camera.remosaic[0] <= 4 && camera.layoutInfo[1] >= 0 && camera.layoutInfo[1] <= 2 &&
+            levels &&
+            std::find(rejectedDspRemosaic_.begin(), rejectedDspRemosaic_.end(), key) == rejectedDspRemosaic_.end() &&
+            std::chrono::steady_clock::now() >= dspPausedUntil_ && hexagon::available();
+    }
+
+    // Starts the DSP remosaic of the camera plane into the frame's remosaic output, with hot pixel removal first
+    // when hot is set. A saved photo's remosaic is complete on return. With clean set the DSP removes the hot
+    // pixels and leaves the frame's layout as it is. Returns false when the GPU must process this frame.
+    bool startDspRemosaic(Frame& frame, const uint8_t* plane, size_t planeBytes, AHardwareBuffer* planeBuffer,
+                          const RawParameters& camera, const GeometryParameters& geometry, const std::byte* color,
+                          bool hot, bool photo = false, bool clean = false)
+    {
+        if (!frame.dspRemosaic || frame.dspRemosaicBuffer == VK_NULL_HANDLE ||
+            (!clean && frame.remosaic.target != frame.dspRemosaicBuffer))
+            return false;
+        const auto& resources = frame.remosaic;
+        DspRemosaic::Layout layout{};
+        layout[DspRemosaic::kSrcW] = camera.dimensions[0];
+        layout[DspRemosaic::kSrcH] = camera.dimensions[1];
+        layout[DspRemosaic::kStride] = camera.layoutInfo[0];
+        layout[DspRemosaic::kFormat] = camera.layoutInfo[1];
+        layout[DspRemosaic::kCfa] = camera.layoutInfo[2];
+        layout[DspRemosaic::kBlock] = clean ? std::max(camera.remosaic[0], 1) : camera.remosaic[0];
+        layout[DspRemosaic::kBlockCfa] = camera.remosaic[1];
+        layout[DspRemosaic::kPhaseX] = camera.remosaic[2];
+        layout[DspRemosaic::kPhaseY] = camera.remosaic[3];
+        layout[DspRemosaic::kIdentity] = remosaicKeepsCodes(camera) ? 1 : 0;
+        layout[DspRemosaic::kMode] = clean ? DspRemosaic::kModeClean : resources.reduced ? DspRemosaic::kModeReduced :
+            resources.previewSized ? DspRemosaic::kModePreview : DspRemosaic::kModeFull;
+        layout[DspRemosaic::kOutW] = clean ? camera.dimensions[0] : static_cast<int32_t>(resources.width);
+        layout[DspRemosaic::kOutH] = clean ? camera.dimensions[1] : static_cast<int32_t>(resources.height);
+        for (int i = 0; i < 4; ++i) layout[DspRemosaic::kBoundX + i] = geometry.rawBounds[i];
+        // The GPU program rounds the crop with round(), which rounds halves to even.
+        for (int i = 0; i < 4; ++i)
+            layout[DspRemosaic::kCropX + i] = static_cast<int32_t>(std::nearbyint(geometry.sourceCrop[i] * camera.dimensions[i & 1]));
+        layout[DspRemosaic::kHot] = hot ? 1 : 0;
+        layout[DspRemosaic::kBackground] = photo ? 1 : 0;
+        DspRemosaic::Levels levels{};
+        for (int i = 0; i < 4; ++i) {
+            levels[i] = camera.blackLevel[i];
+            levels[4 + i] = camera.whiteLevel[i];
+        }
+        std::memcpy(&levels[8], color + 116, sizeof(float));
+        std::memcpy(&levels[9], color + 120, sizeof(float));
+        try {
+            frame.dspRemosaic->start(plane, planeBytes, planeBuffer, layout, levels);
+            return true;
+        } catch (const DspCellError& error) {
+            rejectedDspRemosaic_.push_back({camera.dimensions[0], camera.dimensions[1], camera.layoutInfo[0], camera.layoutInfo[1],
+                camera.layoutInfo[2], camera.remosaic[0], camera.remosaic[1],
+                camera.remosaic[2] * 16 + camera.remosaic[3] + (clean ? 256 : 0)});
+            recordNativeDiagnostic(ANDROID_LOG_WARN, "RawPreviewPerf", "DSP %s rejected for this camera layout: %s",
+                clean ? "hot pixel removal" : "remosaic", error.what());
+        } catch (const std::exception& error) {
+            noteDspFailure(error.what());
+        }
+        return false;
+    }
+
+    // Quad-Bayer remosaic of a saved photo on the DSP, with hot pixel removal first when hot is set. On success
+    // raw describes the remosaiced frame. Returns false when the GPU must do both.
+    bool remosaicPhotoOnDsp(JNIEnv* environment, Frame& frame, jobject packedRawBytesObject, RawParameters& raw,
+                            const GeometryParameters& geometry, const std::byte* color, bool hot)
+    {
+        try {
+            RawParameters remosaiced = raw;
+            // The DSP removes hot pixels itself, so the GPU's hot pixel output is not allocated.
+            prepareHotPixels(frame, remosaiced, false);
+            prepareRemosaic(frame, remosaiced, nullptr, false, true);
+            const auto* plane = static_cast<const uint8_t*>(environment->GetDirectBufferAddress(packedRawBytesObject));
+            const auto planeBytes = static_cast<size_t>(std::max<jlong>(0, environment->GetDirectBufferCapacity(packedRawBytesObject)));
+            if (plane && startDspRemosaic(frame, plane, planeBytes, nullptr, raw, geometry, color, hot, true)) {
+                recordNativeDiagnostic(ANDROID_LOG_INFO, "CapturePipeline", "renderer=%p stage=remosaic_dsp hot=%d ms=%.1f compute_ms=%.1f",
+                    static_cast<void*>(this), hot, frame.dspRemosaic->dspMs(), frame.dspRemosaic->dspComputeMs());
+                raw = remosaiced;
+                return true;
+            }
+        } catch (const std::exception& error) {
+            noteDspFailure(error.what());
+        }
+        destroyRawBufferResources(frame.remosaic);
+        releaseDspRemosaic(frame);
+        return false;
+    }
+
+    // Hot pixel removal of a saved photo on the DSP, for a frame the DSP does not remosaic. On success raw
+    // describes the cleaned frame, which later steps read in place of the GPU's hot pixel output. Returns false
+    // when the GPU must remove them.
+    bool removeHotPixelsOnDsp(JNIEnv* environment, Frame& frame, jobject packedRawBytesObject, RawParameters& raw,
+                              const GeometryParameters& geometry, const std::byte* color)
+    {
+        try {
+            const auto* plane = static_cast<const uint8_t*>(environment->GetDirectBufferAddress(packedRawBytesObject));
+            const auto planeBytes = static_cast<size_t>(std::max<jlong>(0, environment->GetDirectBufferCapacity(packedRawBytesObject)));
+            if (!frame.dspRemosaic) frame.dspRemosaic = std::make_unique<DspRemosaic>();
+            // Rows of 16-bit codes without padding, as the DSP remosaic writes them.
+            const size_t bytes = ((static_cast<size_t>(raw.dimensions[0]) * static_cast<size_t>(raw.dimensions[1]) + 1u) / 2u) * 4u;
+            importDspRemosaic(frame, frame.dspRemosaic->output(bytes));
+            if (plane && startDspRemosaic(frame, plane, planeBytes, nullptr, raw, geometry, color, true, true, true)) {
+                recordNativeDiagnostic(ANDROID_LOG_INFO, "CapturePipeline", "renderer=%p stage=hot_pixels_dsp ms=%.1f compute_ms=%.1f",
+                    static_cast<void*>(this), frame.dspRemosaic->dspMs(), frame.dspRemosaic->dspComputeMs());
+                auto& resources = frame.hotPixels;
+                resources.enabled = true;
+                resources.target = frame.dspRemosaicBuffer;
+                resources.width = static_cast<uint32_t>(raw.dimensions[0]);
+                resources.height = static_cast<uint32_t>(raw.dimensions[1]);
+                frame.computeDescriptorsDirty = true;
+                raw.layoutInfo[0] = raw.dimensions[0] * 2;
+                raw.layoutInfo[1] = 0;
+                return true;
+            }
+        } catch (const std::exception& error) {
+            noteDspFailure(error.what());
+        }
+        releaseDspRemosaic(frame);
+        return false;
     }
 
     void destroyRawBufferResources(RawBufferResources& resources)
@@ -3528,7 +4248,10 @@ private:
         return pipeline;
     }
 
-    void prepareRemosaic(Frame& frame, RawParameters& raw, const GeometryParameters* preview = nullptr, bool reduced = false)
+    // With dsp, the remosaic output is the DSP's hardware buffer; the GPU program still writes it when the DSP
+    // cannot.
+    void prepareRemosaic(Frame& frame, RawParameters& raw, const GeometryParameters* preview = nullptr, bool reduced = false,
+                         bool dsp = false)
     {
         auto& resources = frame.remosaic;
         const bool enabled = raw.remosaic[0] > 1;
@@ -3541,12 +4264,7 @@ private:
         const bool previewSized = resources.previewSized;
         const bool image = !frame.hotPixels.enabled && frame.rawImportKind == RawImportKind::Image;
         const bool alignedRaw16 = !image && raw.layoutInfo[1] == 0 && (raw.layoutInfo[0] & 1) == 0;
-        bool identityLevels = raw.blackLevel[1] == raw.blackLevel[2] && raw.whiteLevel[1] == raw.whiteLevel[2];
-        for (size_t i = 0; i < 4; ++i) {
-            identityLevels = identityLevels && raw.blackLevel[i] >= 0 && raw.whiteLevel[i] <= 65535 &&
-                raw.whiteLevel[i] > raw.blackLevel[i] && raw.blackLevel[i] == std::floor(raw.blackLevel[i]) &&
-                raw.whiteLevel[i] == std::floor(raw.whiteLevel[i]);
-        }
+        const bool identityLevels = remosaicKeepsCodes(raw);
         const auto pipeline = prepareRemosaicPipeline(raw.remosaic[0], identityLevels,
             image ? 2 : alignedRaw16 ? 1 : 0, reduced ? 2 : previewSized ? 1 : 0);
         const bool swapsAxes = previewSized && (preview->transform[0] & 1) != 0;
@@ -3555,16 +4273,26 @@ private:
         const uint32_t height = previewSized ? raw.dimensions[swapsAxes ? 2 : 3] :
             reduced ? raw.dimensions[1] / raw.remosaic[0] : raw.dimensions[1];
         const VkDeviceSize bytes = ((static_cast<VkDeviceSize>(width) * height + 1) / 2) * 4;
-        if (resources.capacity < bytes) {
-            destroyRawBufferResources(resources);
-            resources.enabled = true;
-            resources.previewSized = previewSized;
-            resources.reduced = reduced;
-            makeBuffer(bytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
-                resources.output, resources.memory, nullptr);
-            resources.capacity = bytes;
-            frame.computeDescriptorsDirty = true;
+        VkBuffer target = VK_NULL_HANDLE;
+        if (dsp) {
+            if (!frame.dspRemosaic) frame.dspRemosaic = std::make_unique<DspRemosaic>();
+            importDspRemosaic(frame, frame.dspRemosaic->output(static_cast<size_t>(bytes)));
+            target = frame.dspRemosaicBuffer;
+        } else {
+            if (resources.capacity < bytes) {
+                destroyRawBufferResources(resources);
+                resources.enabled = true;
+                resources.previewSized = previewSized;
+                resources.reduced = reduced;
+                makeBuffer(bytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
+                    resources.output, resources.memory, nullptr);
+                resources.capacity = bytes;
+                frame.computeDescriptorsDirty = true;
+            }
+            target = resources.output;
         }
+        frame.computeDescriptorsDirty |= resources.target != target;
+        resources.target = target;
         if (!resources.uniform) {
             makeBuffer(kRawParametersSize, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT,
                 VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
@@ -3592,9 +4320,9 @@ private:
         source.dimensions[3] = static_cast<int32_t>(height);
         std::memcpy(resources.mapped, &source, sizeof(source));
         const std::array<VkDescriptorBufferInfo, 4> buffers{{
-            {frame.hotPixels.enabled ? frame.hotPixels.output : sourceRawBuffer(frame), 0, VK_WHOLE_SIZE},
+            {frame.hotPixels.enabled ? frame.hotPixels.target : sourceRawBuffer(frame), 0, VK_WHOLE_SIZE},
             {resources.uniform, 0, kRawParametersSize},
-            {resources.output, 0, bytes},
+            {resources.target, 0, bytes},
             {frame.geometryUniform, 0, kGeometryParametersSize},
         }};
         VkDescriptorImageInfo sourceImage{rawIntegerSampler_, frame.importedImageView, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
@@ -3627,13 +4355,13 @@ private:
     void recordRemosaic(VkCommandBuffer commandBuffer, Frame& frame, camera_gpu::ComputeRecorder& recorder)
     {
         const auto& resources = frame.remosaic;
-        if (!resources.enabled) return;
+        if (!resources.enabled || frame.remosaicOnDsp) return;
         VkBufferMemoryBarrier barrier{VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER};
         barrier.srcAccessMask = VK_ACCESS_SHADER_READ_BIT;
         barrier.dstAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
         barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
         barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-        barrier.buffer = resources.output;
+        barrier.buffer = resources.target;
         barrier.size = VK_WHOLE_SIZE;
         vkCmdPipelineBarrier(commandBuffer, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
             VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 0, nullptr, 1, &barrier, 0, nullptr);
@@ -3719,7 +4447,8 @@ private:
             area = false;
             prefilter = false;
         }
-        if (compatibleRawPreview()) {
+        // A driver that cannot build the specialized per-sample programs gets the fixed ones of the same quality.
+        if (compatibleRawPreview() || (!reuse && scalarPreviewRejected_)) {
             const size_t quality = !filterArea ? 0u : (mhc ? 2u : 1u);
             const size_t source = previewRemosaic ? 2u : (image ? 1u : 0u);
             const size_t compatibleIndex = quality * 3u + source;
@@ -3854,7 +4583,13 @@ private:
                     "Using direct RAW preview after texture pipeline rejection: %s", error.what());
                 return previewPipeline(input, tiled, reuse, format, cfa, dcp, raster, texture, unpack, previewRemosaic, mhc, area, prefilter, filterArea, cells, stabilized);
             }
-            if (!reuse) throw;
+            if (!reuse) {
+                if (scalarPreviewRejected_ || compatibleRawPreview()) throw;
+                scalarPreviewRejected_ = true;
+                recordNativeDiagnostic(ANDROID_LOG_WARN, "RawPreviewPerf",
+                    "Using fixed RAW preview after per-sample pipeline rejection: %s", error.what());
+                return previewPipeline(input, tiled, reuse, format, cfa, dcp, raster, texture, unpack, previewRemosaic, mhc, area, prefilter, filterArea, cells, stabilized);
+            }
             previewShadingRejected_[shadingIndex] = true;
             reuse = false;
             recordNativeDiagnostic(ANDROID_LOG_WARN, "RawPreviewPerf",
@@ -3863,6 +4598,30 @@ private:
             return previewPipeline(input, tiled, reuse, format, cfa, dcp, raster, texture, unpack, previewRemosaic, mhc, area, prefilter, filterArea, cells, stabilized);
         }
         return pipeline;
+    }
+
+    // Colour cells from the Hexagon DSP, when the device runs the bundled DSP library.
+    bool dspCellRawPreview() const
+    {
+#if !defined(NDEBUG)
+        char dspOverride[PROP_VALUE_MAX]{};
+        __system_property_get("debug.unspektra.preview_dsp", dspOverride);
+        if (dspOverride[0] == '0') return false;
+#endif
+        return std::chrono::steady_clock::now() >= dspPausedUntil_ && hexagon::available();
+    }
+
+    // Temporary DSP failures keep the DSP in use. Only three in a row pause it, briefly, and reconnect it
+    // before it is tried again.
+    void noteDspFailure(const char* reason)
+    {
+        recordNativeDiagnostic(ANDROID_LOG_WARN, "RawPreviewPerf", "DSP camera cells failed: %s", reason);
+        if (++dspFailures_ < 3) return;
+        dspFailures_ = 0;
+        dspPausedUntil_ = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+        // The session itself may be broken, for example after the DSP restarted: open a fresh one.
+        hexagon::replaceSession();
+        recordNativeDiagnostic(ANDROID_LOG_WARN, "RawPreviewPerf", "DSP paused for 2 seconds after repeated failures");
     }
 
     bool bayerCellRawPreview() const
@@ -4010,6 +4769,8 @@ private:
             resources.capacity = bytes;
             frame.computeDescriptorsDirty = true;
         }
+        frame.computeDescriptorsDirty |= resources.target != resources.output;
+        resources.target = resources.output;
         if (!resources.uniform) {
             makeBuffer(kRawParametersSize, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT,
                 VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
@@ -4061,7 +4822,8 @@ private:
     void recordHotPixels(VkCommandBuffer command, Frame& frame, camera_gpu::ComputeRecorder& recorder)
     {
         const auto& resources = frame.hotPixels;
-        if (!resources.enabled) return;
+        // The DSP remosaic removes hot pixels itself, and the DSP may have removed them without a remosaic.
+        if (!resources.enabled || frame.remosaicOnDsp || frame.hotPixelsOnDsp) return;
         VkBufferMemoryBarrier barrier{VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER};
         barrier.srcAccessMask = VK_ACCESS_SHADER_READ_BIT;
         barrier.dstAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
@@ -4158,8 +4920,8 @@ private:
 
     bool recordingTileSupported() const
     {
-        // Shared-row filtering is tuned for Adreno.
-        return physicalProperties_.vendorID == 0x5143u && optimizedRawPreview() &&
+        // Shared-row filtering reads each sensor row once per tile instead of once per output pixel, on every GPU.
+        return optimizedRawPreview() &&
             physicalProperties_.limits.maxComputeSharedMemorySize >= kRecordingTileSharedBytes;
     }
 
@@ -5396,6 +6158,27 @@ private:
         probe = {};
     }
 
+    // Copies a camera plane left by importRawBuffer into the frame's GPU buffer. The plane must still be valid.
+    void finishPackedRawUpload(Frame& frame)
+    {
+        const auto upload = frame.pendingRawUpload;
+        frame.pendingRawUpload = {};
+        if (!upload.source || !frame.packedRawMapped) return;
+        std::memcpy(frame.packedRawMapped, upload.source, upload.bytes);
+        if (upload.alignedBytes != upload.bytes) {
+            std::memset(static_cast<std::byte*>(frame.packedRawMapped) + upload.bytes, 0, upload.alignedBytes - upload.bytes);
+        }
+        if (!frame.packedRawCoherent) {
+            VkMappedMemoryRange flush{
+                VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE};
+            flush.memory = frame.packedRawMemory;
+            flush.offset = 0;
+            flush.size = VK_WHOLE_SIZE;
+            require(vkFlushMappedMemoryRanges(device_, 1, &flush),
+                    "vkFlushMappedMemoryRanges for packed RAW upload");
+        }
+    }
+
     void importRawBuffer(
         JNIEnv* environment,
         jobject object,
@@ -5403,10 +6186,12 @@ private:
         const RawParameters& parameters,
         Frame& frame,
         RawUploadPool::Lease* rawUpload = nullptr,
-        AHardwareBuffer* preparedCells = nullptr)
+        AHardwareBuffer* preparedCells = nullptr,
+        bool deferCopy = false)
     {
         if (preparedCells && frame.bayerCells && frame.retainedHardwareBuffer == preparedCells)
             return;
+        frame.pendingRawUpload = {};
         releaseImportedBuffer(frame);
         if (packedRawBytesObject != nullptr || rawUpload != nullptr) {
             void* packedAddress = packedRawBytesObject == nullptr
@@ -5462,22 +6247,8 @@ private:
             frame.rawUploadGeneration = 0;
             uint64_t copiedBytes = std::min(
                 fullRowsBytes, static_cast<uint64_t>(packedCapacity));
-            std::memcpy(frame.packedRawMapped, packedAddress,
-                        static_cast<size_t>(copiedBytes));
-            if (alignedBytes != copiedBytes) {
-                std::memset(
-                    static_cast<std::byte*>(frame.packedRawMapped) + copiedBytes,
-                    0, static_cast<size_t>(alignedBytes - copiedBytes));
-            }
-            if (!frame.packedRawCoherent) {
-                VkMappedMemoryRange flush{
-                    VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE};
-                flush.memory = frame.packedRawMemory;
-                flush.offset = 0;
-                flush.size = VK_WHOLE_SIZE;
-                require(vkFlushMappedMemoryRanges(device_, 1, &flush),
-                        "vkFlushMappedMemoryRanges for packed RAW upload");
-            }
+            frame.pendingRawUpload = {packedAddress, static_cast<size_t>(copiedBytes), static_cast<size_t>(alignedBytes)};
+            if (!deferCopy) finishPackedRawUpload(frame);
             frame.rawImportKind = RawImportKind::Buffer;
             return;
         }
@@ -5972,6 +6743,7 @@ private:
         destroyPackedRawBuffer(captureFrame_);
         destroyRawBufferResources(captureFrame_.remosaic);
         destroyRawBufferResources(captureFrame_.hotPixels);
+        releaseDspRemosaic(captureFrame_);
         destroyCaptureResources();
         recordNativeDiagnostic(ANDROID_LOG_INFO, "CapturePipeline",
             "renderer=%p stage=buffers_released", static_cast<void*>(this));
@@ -8166,10 +8938,194 @@ private:
         loupe.inputCapacity = 0;
     }
 
+    void destroyFocusLoupeDspInput(FocusLoupeFrame& loupe)
+    {
+        if (loupe.dspInput) vkDestroyBuffer(device_, loupe.dspInput, nullptr);
+        if (loupe.dspMemory) vkFreeMemory(device_, loupe.dspMemory, nullptr);
+        if (loupe.dspBuffer && loupe.dspMapped) AHardwareBuffer_unlock(loupe.dspBuffer, nullptr);
+        if (loupe.dspBuffer) AHardwareBuffer_release(loupe.dspBuffer);
+        loupe.dspInput = VK_NULL_HANDLE;
+        loupe.dspMemory = VK_NULL_HANDLE;
+        loupe.dspBuffer = nullptr;
+        loupe.dspMapped = nullptr;
+        loupe.dspCapacity = 0;
+    }
+
+    // A hardware buffer of at least bytes for the loupe's region, which the DSP writes and Vulkan reads as a
+    // storage buffer. False when the device cannot provide one.
+    bool ensureFocusLoupeDspInput(FocusLoupeFrame& loupe, VkDeviceSize bytes)
+    {
+        if (loupe.dspInput != VK_NULL_HANDLE && bytes <= loupe.dspCapacity) return true;
+        destroyFocusLoupeDspInput(loupe);
+        const VkDeviceSize capacity = std::max<VkDeviceSize>(bytes, 512u * 1024u);
+        AHardwareBuffer_Desc description{};
+        description.width = static_cast<uint32_t>(capacity);
+        description.height = 1;
+        description.layers = 1;
+        description.format = AHARDWAREBUFFER_FORMAT_BLOB;
+        description.usage = AHARDWAREBUFFER_USAGE_GPU_DATA_BUFFER | AHARDWAREBUFFER_USAGE_CPU_READ_OFTEN |
+            AHARDWAREBUFFER_USAGE_CPU_WRITE_OFTEN;
+        if (AHardwareBuffer_allocate(&description, &loupe.dspBuffer) != 0) {
+            loupe.dspBuffer = nullptr;
+            return false;
+        }
+        void* mapped = nullptr;
+        // Kept mapped: the DSP writes through the buffer's memory and the CPU only reads it for checks.
+        if (AHardwareBuffer_lock(loupe.dspBuffer,
+                AHARDWAREBUFFER_USAGE_CPU_READ_OFTEN | AHARDWAREBUFFER_USAGE_CPU_WRITE_OFTEN, -1, nullptr,
+                &mapped) != 0 || !mapped) {
+            destroyFocusLoupeDspInput(loupe);
+            return false;
+        }
+        loupe.dspMapped = static_cast<uint16_t*>(mapped);
+        try {
+            VkExternalMemoryBufferCreateInfo external{VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_BUFFER_CREATE_INFO};
+            external.handleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_ANDROID_HARDWARE_BUFFER_BIT_ANDROID;
+            VkBufferCreateInfo info{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+            info.pNext = &external;
+            info.size = capacity;
+            info.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
+            info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+            require(vkCreateBuffer(device_, &info, nullptr, &loupe.dspInput), "vkCreateBuffer for the focus loupe region");
+            VkAndroidHardwareBufferPropertiesANDROID properties{
+                VK_STRUCTURE_TYPE_ANDROID_HARDWARE_BUFFER_PROPERTIES_ANDROID};
+            require(getAhbProperties_(device_, loupe.dspBuffer, &properties),
+                "vkGetAndroidHardwareBufferPropertiesANDROID for the focus loupe region");
+            VkMemoryDedicatedAllocateInfo dedicated{VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO};
+            dedicated.buffer = loupe.dspInput;
+            VkImportAndroidHardwareBufferInfoANDROID importInfo{
+                VK_STRUCTURE_TYPE_IMPORT_ANDROID_HARDWARE_BUFFER_INFO_ANDROID};
+            importInfo.pNext = &dedicated;
+            importInfo.buffer = loupe.dspBuffer;
+            VkMemoryAllocateInfo allocation{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+            allocation.pNext = &importInfo;
+            allocation.allocationSize = properties.allocationSize;
+            allocation.memoryTypeIndex = memoryType(properties.memoryTypeBits, 0);
+            require(vkAllocateMemory(device_, &allocation, nullptr, &loupe.dspMemory),
+                "vkAllocateMemory for the focus loupe region");
+            require(vkBindBufferMemory(device_, loupe.dspInput, loupe.dspMemory, 0),
+                "vkBindBufferMemory for the focus loupe region");
+        } catch (const std::exception&) {
+            destroyFocusLoupeDspInput(loupe);
+            return false;
+        }
+        loupe.dspCapacity = capacity;
+        return true;
+    }
+
+    // Points the loupe's programs at the buffer that holds this frame's region.
+    void bindFocusLoupeInput(FocusLoupeFrame& loupe, VkBuffer buffer)
+    {
+        VkDescriptorBufferInfo input{buffer, 0, VK_WHOLE_SIZE};
+        VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+        write.dstSet = loupe.compute;
+        write.dstBinding = 0;
+        write.descriptorCount = 1;
+        write.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+        write.pBufferInfo = &input;
+        vkUpdateDescriptorSets(device_, 1, &write, 0, nullptr);
+    }
+
+    // Copies the loupe's region on the DSP, into a buffer Vulkan reads directly. The first region of every
+    // plane layout is compared with the CPU's copy. False when the CPU has to copy the region: the DSP does
+    // not share the plane's memory or a buffer with Vulkan, or its call failed.
+    bool dspFocusLoupeRegion(FocusLoupeFrame& loupe, const focus_loupe::Source& source,
+                             const focus_loupe::Region& region, AHardwareBuffer* planeBuffer)
+    {
+        bool report = false;
+#if !defined(NDEBUG)
+        char override[PROP_VALUE_MAX]{};
+        __system_property_get("debug.unspektra.loupe_dsp", override);
+        if (override[0] == '0') return false;
+        // debug.unspektra.loupe_check=1 compares every region and records the result.
+        char checkOverride[PROP_VALUE_MAX]{};
+        __system_property_get("debug.unspektra.loupe_check", checkOverride);
+        report = checkOverride[0] == '1';
+#endif
+        const auto now = std::chrono::steady_clock::now();
+        if (loupeDspRejected_ || now < loupeDspPausedUntil_ || now < dspPausedUntil_ || !hexagon::available() ||
+            source.capacity > static_cast<size_t>(INT32_MAX))
+            return false;
+        const int lowX = std::max(0, source.bounds[0]), lowY = std::max(0, source.bounds[1]);
+        const int highX = std::min(source.width, source.bounds[0] + source.bounds[2]) - 1;
+        const int highY = std::min(source.height, source.bounds[1] + source.bounds[3]) - 1;
+        if (highX < lowX || highY < lowY) return false;
+        const size_t samples = static_cast<size_t>(region.stride) * static_cast<size_t>(region.height);
+        if (!ensureFocusLoupeDspInput(loupe, static_cast<VkDeviceSize>(samples * sizeof(uint16_t)))) {
+            loupeDspRejected_ = true;
+            recordNativeDiagnostic(ANDROID_LOG_WARN, "FocusLoupe",
+                "No buffer for the region that the DSP and Vulkan share; copying on the CPU");
+            return false;
+        }
+        // The job owns what it uses but the two buffers, so a call that never returns cannot touch this stack.
+        const std::array<int32_t, hexagon::kRegionLayoutLength> layout{source.rowStride, source.format, lowX, highX,
+            lowY, highY, source.block * 2, region.originX, region.originY, region.width, region.height, region.stride};
+        const uint8_t* plane = source.plane;
+        const int planeBytes = static_cast<int>(source.capacity);
+        uint16_t* output = loupe.dspMapped;
+        AHardwareBuffer* outputBuffer = loupe.dspBuffer;
+        const int outputValues = static_cast<int>(samples);
+        const auto compute = std::make_shared<int>(0);
+        const int error = runOnDsp([=] {
+            if (const int probe = dspDebugProbe()) return probe;
+            return hexagon::region(plane, planeBytes, planeBuffer, layout.data(), output, outputValues, outputBuffer,
+                                   compute.get());
+        }, std::chrono::milliseconds(150), DspWorker::regions());
+        const double dspMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - now).count();
+        if (error == hexagon::kRegionDeclined) {
+            if (report && loupeDeclines_++ < 5)
+                recordNativeDiagnostic(ANDROID_LOG_INFO, "FocusLoupe", "region declined by the DSP");
+            return false;
+        }
+        if (error != 0) {
+            // This frame's region is left to the CPU, and so are those of the next two seconds.
+            loupeDspPausedUntil_ = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+            if (!loupeDspErrorReported_) {
+                loupeDspErrorReported_ = true;
+                recordNativeDiagnostic(ANDROID_LOG_WARN, "FocusLoupe", "DSP region failed (%d); copying on the CPU", error);
+            }
+            return false;
+        }
+        const std::array<int32_t, 6> key{source.format, source.rowStride, source.width, source.height, source.block,
+            region.halo};
+        const bool known = std::find(loupeDspChecked_.begin(), loupeDspChecked_.end(), key) != loupeDspChecked_.end();
+        if (known && !report) return true;
+        loupeCheck_.resize(samples);
+        const auto cpuStarted = std::chrono::steady_clock::now();
+        const bool copied = focus_loupe::extract(source, region, loupeCheck_.data(), samples, loupeColumns_);
+        const double cpuMs =
+            std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - cpuStarted).count();
+        size_t differing = 0;
+        for (size_t i = 0; i < samples; ++i) differing += loupeCheck_[i] != output[i];
+        // Every region that differs from the one before is recorded, and every sixtieth of the same.
+        const std::array<int32_t, 10> checked{source.format, source.block, region.originX, region.originY,
+            region.width, region.height, source.bounds[0], source.bounds[1], source.bounds[2], source.bounds[3]};
+        if (report && (differing != 0 || checked != loupeCheckRecorded_ || loupeChecks_ % 60 == 0)) {
+            loupeCheckRecorded_ = checked;
+            recordNativeDiagnostic(ANDROID_LOG_INFO, "FocusLoupe",
+                "region check %dx%d at %d,%d format=%d block=%d: %zu of %zu samples differ, dsp_ms=%.2f "
+                "compute_ms=%.2f cpu_ms=%.2f", region.width, region.height, region.originX, region.originY,
+                source.format, source.block, differing, samples, dspMs, *compute / 1000.0, cpuMs);
+        }
+        ++loupeChecks_;
+        if (!copied || differing != 0) {
+            loupeDspRejected_ = true;
+            recordNativeDiagnostic(ANDROID_LOG_WARN, "FocusLoupe",
+                "The DSP's region differs from the CPU's in %zu samples; copying on the CPU", differing);
+            return false;
+        }
+        if (!known) {
+            if (loupeDspChecked_.size() >= 16) loupeDspChecked_.erase(loupeDspChecked_.begin());
+            loupeDspChecked_.push_back(key);
+        }
+        return true;
+    }
+
     void destroyFocusLoupe(Frame& frame)
     {
         auto& loupe = frame.loupe;
         destroyFocusLoupeInput(loupe);
+        destroyFocusLoupeDspInput(loupe);
         if (loupe.scoreMapped) vkUnmapMemory(device_, loupe.scoreMemory);
         if (loupe.score) vkDestroyBuffer(device_, loupe.score, nullptr);
         if (loupe.scoreMemory) vkFreeMemory(device_, loupe.scoreMemory, nullptr);
@@ -8312,8 +9268,9 @@ private:
     }
 
     // Copies the requested area of the RAW plane while the camera buffer is still held.
+    // planeBuffer is the hardware buffer behind packedRawBytesObject, when it has one.
     void prepareFocusLoupe(Frame& frame, JNIEnv* environment, jobject packedRawBytesObject,
-                           RawUploadPool::Lease* rawUpload, const RawParameters& raw,
+                           RawUploadPool::Lease* rawUpload, AHardwareBuffer* planeBuffer, const RawParameters& raw,
                            const GeometryParameters& geometry, bool ispInput)
     {
         auto& loupe = frame.loupe;
@@ -8359,7 +9316,10 @@ private:
                 focus_loupe::Region region;
                 if (focus_loupe::plan(source, request, region)) {
                     ensureFocusLoupeResources(frame, region, source.block);
-                    if (focus_loupe::extract(source, region, static_cast<uint16_t*>(loupe.inputMapped),
+                    // The DSP copies the region when it shares the plane's memory; otherwise the CPU does.
+                    const bool onDsp = dspFocusLoupeRegion(loupe, source, region, planeBuffer);
+                    if (onDsp) bindFocusLoupeInput(loupe, loupe.dspInput);
+                    if (onDsp || focus_loupe::extract(source, region, static_cast<uint16_t*>(loupe.inputMapped),
                             static_cast<size_t>(loupe.inputCapacity / sizeof(uint16_t)), loupeColumns_)) {
                         std::memset(loupe.scoreMapped, 0, 16);
                         loupe.region = region;
@@ -8840,8 +9800,12 @@ private:
 
     void recordRawCommands(Frame& frame, const ExposureMeterExchange& meter, bool averageComplete)
     {
+        // DSP-built cells and a DSP remosaic leave a lighter GPU pass. Sliced submission would wait on
+        // the GPU after the DSP, putting both in series and costing frame rate.
+        const bool dspInput = (frame.bayerCells && frame.dspCells != nullptr) || frame.remosaicOnDsp;
         const bool bounded = !frame.rasterRaw &&
-            camera_gpu::boundedPreview(static_cast<uint64_t>(processingWidth_) * processingHeight_, frame.nativeRawQuad);
+            camera_gpu::boundedPreview(static_cast<uint64_t>(processingWidth_) * processingHeight_,
+                frame.nativeRawQuad || dspInput);
         camera_gpu::ComputeRecorder recorder(device_, frame.rawCommandBuffer,
             [this](const VkSubmitInfo& submit, VkFence fence) {
                 std::lock_guard<std::recursive_mutex> queueLock(queueMutex_);
@@ -9073,13 +10037,16 @@ private:
             const double scale = std::min(1.0, 256.0 / std::max(region.extent.width, region.extent.height));
             const uint32_t sampleWidth = std::max(1u, static_cast<uint32_t>(std::lround(region.extent.width * scale)));
             const uint32_t sampleHeight = std::max(1u, static_cast<uint32_t>(std::lround(region.extent.height * scale)));
-            const uint32_t parameters[] = {static_cast<uint32_t>(region.offset.x), static_cast<uint32_t>(region.offset.y),
+            // The RAW meter also takes the source crop its sample sites are found from.
+            uint32_t parameters[10] = {static_cast<uint32_t>(region.offset.x), static_cast<uint32_t>(region.offset.y),
                 region.extent.width, region.extent.height, sampleWidth, sampleHeight};
+            const auto siteCrop = frame.ispActive ? std::array<int32_t, 4>{} : meterSiteCrop(frame);
+            std::memcpy(parameters + 6, siteCrop.data(), sizeof(siteCrop));
             vkCmdBindPipeline(frame.rawCommandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline);
             vkCmdBindDescriptorSets(frame.rawCommandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE,
                 meterLayout, 0, 1, meterSet, 0, nullptr);
             vkCmdPushConstants(frame.rawCommandBuffer, meterLayout, VK_SHADER_STAGE_COMPUTE_BIT,
-                0, sizeof(parameters), parameters);
+                0, frame.ispActive ? 6 * sizeof(uint32_t) : sizeof(parameters), parameters);
             vkCmdDispatch(frame.rawCommandBuffer, (sampleWidth + 7) / 8, (sampleHeight + 7) / 8, 1);
             if (!spektraRenderer_->recordAutoExposure(frame.rawCommandBuffer, frameIndex_, frame.meterPixels,
                     region.extent.width, region.extent.height, static_cast<spektrafilm::AutoExposureMethod>(meter.method),
@@ -9573,6 +10540,7 @@ private:
             destroyPackedRawBuffer(frame);
             destroyRawBufferResources(frame.remosaic);
             destroyRawBufferResources(frame.hotPixels);
+            releaseDspRemosaic(frame);
             releaseIspImage(frame);
             destroyIspPlanes(frame);
             if (frame.ispMapped != nullptr) vkUnmapMemory(device_, frame.ispUniformMemory);
@@ -9624,6 +10592,7 @@ private:
         destroyPackedRawBuffer(captureFrame_);
         destroyRawBufferResources(captureFrame_.remosaic);
         destroyRawBufferResources(captureFrame_.hotPixels);
+        releaseDspRemosaic(captureFrame_);
         if (captureFrame_.rawMapped != nullptr)
             vkUnmapMemory(device_, captureFrame_.rawUniformMemory);
         if (captureFrame_.spektraMapped != nullptr)
@@ -9701,6 +10670,7 @@ private:
             pipeline = VK_NULL_HANDLE;
         }
         previewShadingRejected_.fill(false);
+        scalarPreviewRejected_ = false;
         for (VkPipeline& pipeline : previewRasterPipelines_) {
             if (pipeline != VK_NULL_HANDLE) vkDestroyPipeline(device_, pipeline, nullptr);
             pipeline = VK_NULL_HANDLE;
@@ -9862,6 +10832,7 @@ private:
 
     VkInstance instance_ = VK_NULL_HANDLE;
     GpuPerformanceSession gpuPerformance_;
+    std::atomic<bool> gpuPerformanceAllowed_{false};
     std::shared_ptr<RawUploadPool> rawUploads_ = std::make_shared<RawUploadPool>();
     std::unique_ptr<VideoOutput> videoOutput_;
     bool videoFailed_ = false;
@@ -9932,6 +10903,16 @@ private:
     } isp_;
     bool ispImageSupported_ = false;
     std::vector<std::array<uint64_t, 12>> rejectedCameraImports_;
+    std::vector<std::array<uint64_t, 12>> rejectedDspImports_;
+    int reportedDspFormat_ = -1;
+    std::deque<MeterReading> dspMeterReadings_;
+    std::vector<std::array<int32_t, 8>> rejectedDspRemosaic_;
+    const char* dspMeterSourceName_ = "";
+    std::deque<MeterReading> gpuMeterReadings_;
+    double dspMeterLargest_ = 0.0;
+    int dspMeterCompared_ = 0;
+    int dspFailures_ = 0;
+    std::chrono::steady_clock::time_point dspPausedUntil_{};
     int reportedCameraFormat_ = -1;
     std::array<VkPipeline, 24576> previewPipelines_{};
     std::array<VkPipeline, 9> previewCompatiblePipelines_{};
@@ -9980,6 +10961,7 @@ private:
     PreviewTexture previewFallbackTexture_;
     VkRenderPass rawRenderPass_ = VK_NULL_HANDLE;
     std::array<bool, 768> previewShadingRejected_{};
+    bool scalarPreviewRejected_ = false;
     VkPhysicalDeviceProperties physicalProperties_{};
     bool lightweightPreview_ = false;
     VkPhysicalDeviceMemoryProperties memoryProperties_{};
@@ -10112,6 +11094,16 @@ private:
     std::vector<float> loupeGroupFine_;
     std::vector<int> loupeColumns_;
     bool loupeErrorReported_ = false;
+    // The DSP copy of the loupe's region: given up for good when a buffer cannot be shared or a region
+    // differed from the CPU's, and for a while after a failed call.
+    bool loupeDspRejected_ = false;
+    bool loupeDspErrorReported_ = false;
+    std::chrono::steady_clock::time_point loupeDspPausedUntil_{};
+    std::vector<std::array<int32_t, 6>> loupeDspChecked_;
+    std::vector<uint16_t> loupeCheck_;
+    std::array<int32_t, 10> loupeCheckRecorded_{};
+    uint32_t loupeChecks_ = 0;
+    uint32_t loupeDeclines_ = 0;
     std::vector<VkFramebuffer> framebuffers_;
     mutable std::mutex diagnosticMutex_;
     std::mutex operationMutex_;
@@ -10214,6 +11206,14 @@ Java_com_unspektrawesome_vulkan_VulkanRenderer_nativeSetSurface(
     VulkanRenderer* instance = renderer(handle);
     return instance != nullptr && instance->setSurface(environment, surface)
         ? JNI_TRUE : JNI_FALSE;
+}
+
+extern "C" void JNICALL
+Java_com_unspektrawesome_vulkan_VulkanRenderer_nativeSetGpuPerformanceAllowed(
+    JNIEnv*, jobject, jlong handle, jboolean allowed)
+{
+    if (VulkanRenderer* instance = renderer(handle))
+        instance->setGpuPerformanceAllowed(allowed == JNI_TRUE);
 }
 
 extern "C" void JNICALL
@@ -10489,6 +11489,7 @@ bool registerVulkanRenderer(JNIEnv* environment) {
         {"nativeLoadedPipelineCache", "(J)Z", reinterpret_cast<void*>(Java_com_unspektrawesome_vulkan_VulkanRenderer_nativeLoadedPipelineCache)},
         {"nativeSetSurface", "(JLandroid/view/Surface;)Z", reinterpret_cast<void*>(Java_com_unspektrawesome_vulkan_VulkanRenderer_nativeSetSurface)},
         {"nativeSetGpuPerformanceActive", "(JZ)V", reinterpret_cast<void*>(Java_com_unspektrawesome_vulkan_VulkanRenderer_nativeSetGpuPerformanceActive)},
+        {"nativeSetGpuPerformanceAllowed", "(JZ)V", reinterpret_cast<void*>(Java_com_unspektrawesome_vulkan_VulkanRenderer_nativeSetGpuPerformanceAllowed)},
         {"nativeSetVideoSurface", "(JLandroid/view/Surface;IIZ)Z", reinterpret_cast<void*>(Java_com_unspektrawesome_vulkan_VulkanRenderer_nativeSetVideoSurface)},
         {"nativeSetVideoColorSpace", "(Landroid/view/Surface;Z)Z", reinterpret_cast<void*>(Java_com_unspektrawesome_vulkan_VulkanRenderer_nativeSetVideoColorSpace)},
         {"nativeVideoFrames", "(J)J", reinterpret_cast<void*>(Java_com_unspektrawesome_vulkan_VulkanRenderer_nativeVideoFrames)},

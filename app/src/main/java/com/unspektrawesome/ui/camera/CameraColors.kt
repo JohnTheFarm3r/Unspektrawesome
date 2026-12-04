@@ -31,9 +31,6 @@ internal object CameraColors {
     fun viewfinderDockBackground(extension: Float): Brush = Brush.verticalGradient(menuGradient.map {
         it.copy(alpha = it.alpha * (1f - extension.coerceIn(0f, 1f)))
     })
-    fun viewfinderPanelBackground(overlap: Float, opacity: Float): Brush = Brush.verticalGradient(menuGradient.map {
-        it.copy(alpha = it.alpha + (opacity.coerceIn(0f, 1f) - it.alpha) * overlap.coerceIn(0f, 1f))
-    })
     val MenuCard = Color(0xFF111111)
     val MenuSelectedCard = MenuCard
     val AmbientCard = MenuCard.copy(alpha = .55f)

@@ -1,12 +1,18 @@
 package com.unspektrawesome.burst
 
+import android.os.SharedMemory
+import com.unspektrawesome.dsp.HexagonDsp
 import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.util.zip.Deflater
 import java.util.zip.Inflater
 
 internal object RawFrameCompression {
-    init { System.loadLibrary("unspektra_archive") }
+    init {
+        System.loadLibrary("unspektra_archive")
+        HexagonDsp.burstCoder.takeIf { it != 0L }?.let(::useDspCoder)
+    }
     external fun encode(source: ByteBuffer, width: Int, height: Int, stride: Int, format: Int, block: Int): Long
     external fun copy(source: ByteBuffer, destination: ByteBuffer, width: Int, height: Int, stride: Int, format: Int)
     external fun payload(handle: Long, preview: Boolean): ByteBuffer
@@ -14,7 +20,22 @@ internal object RawFrameCompression {
     /** Frees the tile buffers kept between frames for compressing RAW frames. */
     external fun releaseScratch()
     external fun decode(encoded: ByteArray, destination: ByteBuffer)
+
+    /**
+     * Runs [use] with memory for the [bytes] of a decoded frame. The DSP writes and reads it without copies when
+     * it is available.
+     */
+    inline fun <T> withPixels(name: String, bytes: Int, use: (ByteBuffer) -> T): T {
+        val shared = HexagonDsp.allocateShared(bytes)
+        if (shared != null) try { return use(shared) } finally { HexagonDsp.releaseShared(shared) }
+        val memory = SharedMemory.create(name, bytes)
+        try {
+            val pixels = memory.mapReadWrite().order(ByteOrder.nativeOrder())
+            try { return use(pixels) } finally { SharedMemory.unmap(pixels) }
+        } finally { memory.close() }
+    }
     external fun preview(encoded: ByteArray): ByteArray
+    private external fun useDspCoder(coder: Long)
 
     fun compressMetadata(bytes: ByteArray): ByteArray {
         require(bytes.isNotEmpty())

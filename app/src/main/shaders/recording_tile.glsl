@@ -40,22 +40,6 @@ vec4 recordingTile(ivec2 outputPosition, vec2 radius, vec4 offsetX, vec4 offsetY
     float centerX = geometrySourceUv(pointX).x * float(rawParams.dimensions.x);
     int firstX = int(floor((centerX - radius.x - 1.5) * 0.5)) + 1;
     int endX = int(ceil((centerX + radius.x - 0.5) * 0.5));
-    // Reuse each horizontal result for the eight output rows.
-    for (int row = lane / 8; row < rows; row += 8) {
-        vec4 sumX = vec4(0.0);
-        vec4 totalX = vec4(0.0);
-        uint mask = 0u;
-        for (int x = firstX; x < endX; ++x) {
-            vec4 weight = max(vec4(0.0), 1.0 - abs(float(x * 2) + offsetX - centerX) / radius.x);
-            vec4 value = recordingCell(ivec2(x, firstY + row) * 2, red, green);
-            sumX += value * weight;
-            totalX += weight;
-            if (rawColor.reserved1.z > 0.5) mask |= recordingClippedChannels(value, weight);
-        }
-        recordingRows[row * recordingRowStride + column] = sumX / max(totalX, vec4(0.000001));
-        recordingRowClips[row * recordingRowStride + column] = mask;
-    }
-    barrier();
     ivec2 local = geometryUnrotatePosition(outputPosition) - sourceFirst;
     float centerY = geometrySourceUv(outputPosition).y * float(rawParams.dimensions.y);
     int startY = int(floor((centerY - radius.y - 1.5) * 0.5)) + 1;
@@ -63,15 +47,39 @@ vec4 recordingTile(ivec2 outputPosition, vec2 radius, vec4 offsetX, vec4 offsetY
     vec4 sum = vec4(0.0);
     vec4 totalY = vec4(0.0);
     clipped = 0.0;
-    for (int y = startY; y < stopY; ++y) {
-        int index = (y - firstY) * recordingRowStride + local.x;
-        vec4 weight = max(vec4(0.0), 1.0 - abs(float(y * 2) + offsetY - centerY) / radius.y);
-        sum += recordingRows[index] * weight;
-        totalY += weight;
-        if (rawColor.reserved1.z > 0.5) {
-            uint mask = recordingRowClips[index];
-            vec4 channels = vec4(mask & 1u, (mask >> 1) & 1u, (mask >> 2) & 1u, (mask >> 3) & 1u);
-            if (dot(channels, weight) > 0.0) clipped = 1.0;
+    // The rows pass through shared memory in batches, so every reduction ratio uses the same filter. Each
+    // horizontal result is reused for the eight output rows. rows is the same for the whole workgroup.
+    for (int batch = 0; batch < rows; batch += recordingTileSize) {
+        int count = min(rows - batch, recordingTileSize);
+        // The previous batch must be read by every invocation before it is overwritten.
+        if (batch > 0) barrier();
+        for (int row = lane / 8; row < count; row += 8) {
+            vec4 sumX = vec4(0.0);
+            vec4 totalX = vec4(0.0);
+            uint mask = 0u;
+            for (int x = firstX; x < endX; ++x) {
+                vec4 weight = max(vec4(0.0), 1.0 - abs(float(x * 2) + offsetX - centerX) / radius.x);
+                vec4 value = recordingCell(ivec2(x, firstY + batch + row) * 2, red, green);
+                sumX += value * weight;
+                totalX += weight;
+                if (rawColor.reserved1.z > 0.5) mask |= recordingClippedChannels(value, weight);
+            }
+            recordingRows[row * recordingRowStride + column] = sumX / max(totalX, vec4(0.000001));
+            recordingRowClips[row * recordingRowStride + column] = mask;
+        }
+        barrier();
+        int from = max(startY, firstY + batch);
+        int to = min(stopY, firstY + batch + count);
+        for (int y = from; y < to; ++y) {
+            int index = (y - firstY - batch) * recordingRowStride + local.x;
+            vec4 weight = max(vec4(0.0), 1.0 - abs(float(y * 2) + offsetY - centerY) / radius.y);
+            sum += recordingRows[index] * weight;
+            totalY += weight;
+            if (rawColor.reserved1.z > 0.5) {
+                uint mask = recordingRowClips[index];
+                vec4 channels = vec4(mask & 1u, (mask >> 1) & 1u, (mask >> 2) & 1u, (mask >> 3) & 1u);
+                if (dot(channels, weight) > 0.0) clipped = 1.0;
+            }
         }
     }
     return sum / max(totalY, vec4(0.000001));

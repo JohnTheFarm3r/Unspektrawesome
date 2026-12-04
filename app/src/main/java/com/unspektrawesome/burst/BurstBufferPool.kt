@@ -1,11 +1,13 @@
 package com.unspektrawesome.burst
 
 import android.os.SharedMemory
+import com.unspektrawesome.dsp.HexagonDsp
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.concurrent.atomic.AtomicBoolean
 
-internal class BurstBufferPool(private var limit: Long) : AutoCloseable {
+/** Frames for the DSP burst coder can live in memory the DSP reads without copies when [dspShared] is set. */
+internal class BurstBufferPool(private var limit: Long, private val dspShared: Boolean = false) : AutoCloseable {
     private val free = ArrayDeque<Storage>()
     private var generation = 0L
     private var closed = false
@@ -36,6 +38,11 @@ internal class BurstBufferPool(private var limit: Long) : AutoCloseable {
             dispose(storage)
         }
         if (allocatedBytes + size > limit) return null
+        val shared = if (dspShared) HexagonDsp.allocateShared(size) else null
+        if (shared != null) {
+            allocatedBytes += size
+            return Lease(Storage(null, shared, generation), ::recycle)
+        }
         val memory = SharedMemory.create("burst-history", size)
         val pixels = try { memory.mapReadWrite().order(ByteOrder.nativeOrder()) }
             catch (error: Throwable) { memory.close(); throw error }
@@ -61,10 +68,11 @@ internal class BurstBufferPool(private var limit: Long) : AutoCloseable {
 
     private fun dispose(storage: Storage) {
         allocatedBytes -= storage.pixels.capacity()
-        try { SharedMemory.unmap(storage.pixels) } finally { storage.memory.close() }
+        val memory = storage.memory ?: return HexagonDsp.releaseShared(storage.pixels)
+        try { SharedMemory.unmap(storage.pixels) } finally { memory.close() }
     }
 
-    internal class Storage(val memory: SharedMemory, val pixels: ByteBuffer, val generation: Long)
+    internal class Storage(val memory: SharedMemory?, val pixels: ByteBuffer, val generation: Long)
 
     internal class Lease internal constructor(private val storage: Storage, private val release: (Storage) -> Unit) : AutoCloseable {
         val pixels: ByteBuffer get() = storage.pixels

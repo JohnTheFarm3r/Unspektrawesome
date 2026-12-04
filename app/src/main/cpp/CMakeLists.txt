@@ -1018,6 +1018,21 @@ target_compile_options(
     -Wno-missing-field-initializers
     -Werror)
 
+# Hexagon DSP offload. The app build generates the RPC stub; without it the DSP stays unused.
+set(UNSPEKTRA_DSP_STUB_DIR "" CACHE PATH "Generated Hexagon DSP stub directory")
+target_sources(unspektrawesome_vulkan PRIVATE dsp/HexagonDsp.cpp)
+if(UNSPEKTRA_DSP_STUB_DIR AND EXISTS "${UNSPEKTRA_DSP_STUB_DIR}/unspektra_dsp_stub.c")
+    add_library(unspektra_dsp_stub OBJECT "${UNSPEKTRA_DSP_STUB_DIR}/unspektra_dsp_stub.c")
+    target_include_directories(unspektra_dsp_stub SYSTEM PRIVATE "${UNSPEKTRA_DSP_STUB_DIR}")
+    set_target_properties(unspektra_dsp_stub PROPERTIES POSITION_INDEPENDENT_CODE ON C_VISIBILITY_PRESET hidden)
+    target_compile_options(unspektra_dsp_stub PRIVATE -O2 -w)
+    target_sources(unspektrawesome_vulkan PRIVATE $<TARGET_OBJECTS:unspektra_dsp_stub>)
+    target_include_directories(unspektrawesome_vulkan SYSTEM PRIVATE "${UNSPEKTRA_DSP_STUB_DIR}")
+    target_compile_definitions(unspektrawesome_vulkan PRIVATE UNSPEKTRA_HEXAGON_DSP=1)
+else()
+    target_compile_definitions(unspektrawesome_vulkan PRIVATE UNSPEKTRA_HEXAGON_DSP=0)
+endif()
+
 function(protect_native_library target identity_dir)
     target_include_directories(${target} PRIVATE "${identity_dir}")
     set_target_properties(${target} PROPERTIES

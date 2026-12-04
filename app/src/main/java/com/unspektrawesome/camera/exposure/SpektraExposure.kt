@@ -13,8 +13,10 @@ enum class AeMode(val isoLocked: Boolean, val shutterLocked: Boolean, val label:
     AUTO(false, false, "Auto"), ISO_PRIORITY(true, false, "ISO priority"),
     SHUTTER_PRIORITY(false, true, "Shutter priority"), MANUAL(true, true, "Manual");
 
-    fun toggleIso() = if (this == MANUAL) ISO_PRIORITY else from(!isoLocked, shutterLocked)
-    fun toggleShutter() = if (this == MANUAL) SHUTTER_PRIORITY else from(isoLocked, !shutterLocked)
+    // Holding a value locks it as the priority. Holding the other value moves the priority to it, and holding
+    // the locked one again returns to auto.
+    fun toggleIso() = if (this == ISO_PRIORITY) AUTO else ISO_PRIORITY
+    fun toggleShutter() = if (this == SHUTTER_PRIORITY) AUTO else SHUTTER_PRIORITY
 
     companion object {
         fun from(iso: Boolean, shutter: Boolean) = entries.first { it.isoLocked == iso && it.shutterLocked == shutter }

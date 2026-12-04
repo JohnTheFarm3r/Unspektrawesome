@@ -1,0 +1,77 @@
+#include "AEEStdDef.idl"
+#include "remote.idl"
+
+interface unspektra_dsp : remote_handle64 {
+    long ping(in long value, rout long result);
+    long double16(in sequence<uint16> input, rout sequence<uint16> output);
+
+    // Stores the per-channel table that maps a sensor code to its normalized half-float value.
+    // The table holds four channels of `codes` entries each.
+    long set_levels(in sequence<uint16> table, in long codes);
+
+    // Builds the viewfinder's colour cells from a camera RAW plane.
+    // layout: width, height, row stride, format, CFA, cell step, bounds x, y, width, height,
+    //         hot pixels, output width, output height, output row stride in pixels.
+    // levels: black R G1 G2 B, white R G1 G2 B, noise scale, noise offset, 1 / range R G1 G2 B.
+    long cells(in sequence<uint8> raw, in sequence<long> layout, in sequence<float> levels,
+               rout sequence<uint16> output, rout long computeMicroseconds);
+
+    // Lossless burst frame coding into tiles, identical to the CPU realtime tile codec.
+    // layout: width, height, row stride, format (0 RAW16, 1 RAW10, 2 RAW12), tile width, tile height,
+    //         slot bytes, CFA period, reduced width, reduced height. Tile i is written at
+    //         output + i * slot bytes; sizes[i] is its length. The tiles of the frame's reduced copy follow
+    //         the frame's own when the reduced size differs from the frame's.
+    long burst_encode(in sequence<uint8> raw, in sequence<long> layout, rout sequence<uint8> output,
+                      rout sequence<long> sizes, rout long computeMicroseconds);
+
+    // Decodes a frame of realtime tiles into 16-bit samples, identical to the CPU decoder.
+    // layout: width, height, tile width, tile height, tile count, then the offset and size of every tile's
+    //         stream in encoded, in row order. encoded must be readable 128 bytes past the last tile.
+    long burst_decode(in sequence<uint8> encoded, in sequence<long> layout, rout sequence<uint16> output,
+                      rout long computeMicroseconds);
+
+    // Quad-Bayer remosaic of a camera RAW plane into 16-bit Bayer sites, identical to the GPU remosaic program,
+    // with hot pixel removal first when enabled. layout and levels follow unspektra_dsp_remosaic.c. scratch is
+    // working memory from the caller; when it is too small nothing is computed and computeMicroseconds is the
+    // negative of the size it needs.
+    long remosaic(in sequence<uint8> raw, in sequence<long> layout, in sequence<float> levels,
+                  rout sequence<uint16> output, rout sequence<uint8> scratch, rout long computeMicroseconds);
+
+    // Exposure metering for the viewfinder, matching the GPU meter. source holds the DSP colour cells, the
+    // camera RAW plane or a processed camera stream; layout and values follow unspektra_dsp_meter.c.
+    // result: exposure correction in EV, metered luminance.
+    long meter(in sequence<uint8> source, in sequence<long> layout, in sequence<float> values,
+               in sequence<float> lens, rout sequence<float> result, rout long computeMicroseconds);
+
+    // Copies the rows of a camera RAW plane into closely packed rows.
+    // layout: row bytes, rows, source row stride.
+    long copy_rows(in sequence<uint8> source, in sequence<long> layout, rout sequence<uint8> output,
+                   rout long computeMicroseconds);
+
+    // Renders the small sRGB preview stored inside a saved RAW photo, following the application's CPU renderer
+    // to within one output level. layout and gamma follow unspektra_dsp_preview.c.
+    // output: one 0xAARRGGBB pixel per output column and row.
+    long preview(in sequence<uint8> raw, in sequence<long> layout, in sequence<uint8> gamma,
+                 rout sequence<long> output, rout long computeMicroseconds);
+
+    // Matches frames for the multi-frame merge in whole numbers; the layout and what is reported follow
+    // unspektra_dsp_align.c. align_reference builds the gray pyramids of the reference frame's bands and
+    // measures the texture of their finest tiles. align_frame matches another frame to those pyramids.
+    // scratch is a call's working memory: when it is too small the call succeeds and reports the bytes it
+    // needs as a negative time.
+    long align_reference(in sequence<uint8> raw, in sequence<long> layout, rout sequence<uint16> pyramid,
+                         rout sequence<long> tiles, rout sequence<uint8> scratch, rout long computeMicroseconds);
+    long align_frame(in sequence<uint8> raw, in sequence<long> layout, in sequence<uint16> pyramid,
+                     rout sequence<long> matches, rout sequence<uint8> scratch, rout long computeMicroseconds);
+
+    // Copies a region of a camera RAW plane as 16-bit samples, for the viewfinder's focus magnifier. Samples
+    // outside the usable area repeat the nearest usable one of the same colour. layout follows
+    // unspektra_dsp_copy.c.
+    long region(in sequence<uint8> source, in sequence<long> layout, rout sequence<uint16> output,
+                rout long computeMicroseconds);
+
+    // Pairs the feature descriptors of two panorama frames: for every descriptor, the nearest and the second
+    // nearest of the other frame. The buffers follow unspektra_dsp_align.c.
+    long match(in sequence<short> before, in sequence<short> after, in sequence<long> layout,
+               rout sequence<long> nearest, rout long computeMicroseconds);
+};

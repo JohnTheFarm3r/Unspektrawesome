@@ -303,11 +303,16 @@ class RawVulkanPreviewController(
             }, "UnspektrawesomeRawSave")
         }, ::onDeferredBufferChanged,
         allocate = { bytes ->
-            val memory = android.os.SharedMemory.create("Unspektrawesome RAW", bytes)
-            try {
-                val pixels = memory.mapReadWrite().order(ByteOrder.nativeOrder())
-                BufferedRawCaptureQueue.Storage(pixels) { android.os.SharedMemory.unmap(pixels); memory.close() }
-            } catch (error: Throwable) { memory.close(); throw error }
+            // The DSP renders the saved RAW's preview straight from memory it shares.
+            val shared = com.unspektrawesome.dsp.HexagonDsp.allocateShared(bytes)
+            if (shared != null) BufferedRawCaptureQueue.Storage(shared) { com.unspektrawesome.dsp.HexagonDsp.releaseShared(shared) }
+            else {
+                val memory = android.os.SharedMemory.create("Unspektrawesome RAW", bytes)
+                try {
+                    val pixels = memory.mapReadWrite().order(ByteOrder.nativeOrder())
+                    BufferedRawCaptureQueue.Storage(pixels) { android.os.SharedMemory.unmap(pixels); memory.close() }
+                } catch (error: Throwable) { memory.close(); throw error }
+            }
         },
     )
     private val deferredCaptures = ArrayDeque<PendingCapture>()
@@ -987,6 +992,49 @@ class RawVulkanPreviewController(
     private var videoLockPreviousControls: CameraControlState? = null
     private var videoLockOwner: ActiveSession? = null
     private var videoLock = RecordingLock.NONE
+    private var controlsLockPreviousControls: CameraControlState? = null
+    private var controlsLockOwner: ActiveSession? = null
+
+    /** Holds exposure, focus and white balance where they are, or returns them to how they were. */
+    fun setControlsLocked(locked: Boolean) { commands.submit { synchronized(lock) {
+        if (locked) lockControlsLocked() else unlockControlsLocked()
+    } } }
+
+    private fun lockControlsLocked() {
+        val owner = active ?: return
+        if (controlsLockOwner === owner || owner.session.state() != Camera2RawSession.State.STREAMING) return
+        if (panoramaState.value.busy || mutableVideoState.value.busy) return
+        val controls = mutableCameraControls.value
+        val exposure = controls.manualExposureSupported
+        if (exposure && controls.customAe && controls.exposureMode != AeMode.MANUAL) resetCustomExposureLocked(owner, AeMode.MANUAL)
+        if (!owner.session.freezeCaptureControls(controls.iso, controls.exposureTimeNs, exposure, true, true)) return
+        controlsLockPreviousControls = controls
+        controlsLockOwner = owner
+        mutableCameraControls.value = mutableCameraControls.value.let { current -> current.copy(
+            autoExposure = current.autoExposure && !exposure,
+            exposureMode = if (exposure) AeMode.MANUAL else current.exposureMode,
+            autoFocus = current.autoFocus && !controls.manualFocusSupported,
+            autoWhiteBalance = current.autoWhiteBalance && !controls.manualWhiteBalanceSupported) }
+        mutableControlsLocked.value = true
+        InternalLogRecorder.event("Preview", "controls locked iso=${controls.iso} exposure_ns=${controls.exposureTimeNs}")
+    }
+
+    private fun unlockControlsLocked() {
+        val previous = controlsLockPreviousControls
+        val owner = controlsLockOwner
+        controlsLockPreviousControls = null
+        controlsLockOwner = null
+        mutableControlsLocked.value = false
+        if (previous == null || owner == null || active !== owner) return
+        applyCameraControlsLocked(owner, previous)
+    }
+
+    /** A new camera session starts unlocked. */
+    private fun forgetControlsLockLocked() {
+        controlsLockPreviousControls = null
+        controlsLockOwner = null
+        mutableControlsLocked.value = false
+    }
     private val mutablePanoramaExportRequest = MutableStateFlow<String?>(null)
     internal val panoramaExportRequest = mutablePanoramaExportRequest.asStateFlow()
     private val panoramaRecorder = com.unspektrawesome.panorama.PanoramaRecorder(applicationContext, preview = { width, height ->
@@ -1199,6 +1247,9 @@ class RawVulkanPreviewController(
     /** The face that focus and exposure follow, placed on the viewfinder surface. */
     val trackedFace: StateFlow<TrackedFaceBox?> = mutableTrackedFace.asStateFlow()
     val cameraControls: StateFlow<CameraControlState> = mutableCameraControls.asStateFlow()
+    private val mutableControlsLocked = MutableStateFlow(false)
+    /** Exposure, focus and white balance held fixed by the lock button. */
+    val controlsLocked: StateFlow<Boolean> = mutableControlsLocked.asStateFlow()
     val rawImportCapabilities: StateFlow<Map<RawImportStreamKey, RawImportCapability>> =
         mutableRawImportCapabilities.asStateFlow()
 
@@ -1826,7 +1877,7 @@ class RawVulkanPreviewController(
             raw.getInt(RawShaderParameters.REMOSAIC_OFFSET + 8), raw.getInt(RawShaderParameters.REMOSAIC_OFFSET + 12),
             black, raw.getFloat(RawShaderParameters.WHITE_LEVEL_OFFSET),
             noise[0], noise[1],
-            motion, outputScale.toFloat(), target)
+            motion, outputScale.toFloat(), target, com.unspektrawesome.dsp.HexagonDsp.frameAligner)
     }
 
     private fun captureReadyLocked(owner: ActiveSession? = active): Boolean =
@@ -2259,6 +2310,7 @@ class RawVulkanPreviewController(
         cancelDeferredCapturesLocked()
         active?.session?.close()
         active = null
+        forgetControlsLockLocked()
         clearTapMeteringLocked()
         attachedSurface = null
         renderedFraming = null
@@ -2800,6 +2852,7 @@ class RawVulkanPreviewController(
         }
         mergeRing.reset()
         active = owner
+        forgetControlsLockLocked()
         startupGuard.starting(LensStartupGuard.configuration(camera, plan))
         scheduleSessionStartupTimeoutLocked(owner)
         if (renderedFrames > 0) lensSwitching = true
@@ -2894,7 +2947,7 @@ class RawVulkanPreviewController(
                     var copied = false
                     if (!uploaded) {
                         copied = previewFrames.submit(frame.packedRawBytes,
-                            if (rejections != null) ({ rejections[2] = it }) else null) { bytes ->
+                            if (rejections != null) ({ rejections[2] = it }) else null, frame.hardwareBuffer) { bytes ->
                             renderFrame(owner, metadata, output, rowStrideBytes, bytes, queuedAtNs, sample = sample)
                         }
                     }
@@ -3085,6 +3138,7 @@ class RawVulkanPreviewController(
                 Camera2RawSession.State.CLOSED -> {
                     active = null
                     reconcileLocked()
+                    forgetControlsLockLocked()
                 }
                 Camera2RawSession.State.UNSUPPORTED, Camera2RawSession.State.ERROR -> {
                     cancelDeferredCapturesLocked(owner)
@@ -3096,6 +3150,7 @@ class RawVulkanPreviewController(
                     }
                     active = null
                     blockedConfiguration = owner.key
+                    forgetControlsLockLocked()
                     failSessionRecoveryLocked("Lens session configuration failed")
                 }
                 else -> Unit
@@ -3629,6 +3684,7 @@ class RawVulkanPreviewController(
                         val frameTimingOutput = timingOutput ?: performanceOutput.takeIf { performanceHints.measuresGpu }
                         val ispPlanes = isp?.let { prepareIspParameters(owner, it) }
                         currentRenderer.setFocusLoupe(loupeValues ?: FocusLoupeRequest.DISABLED)
+                        currentRenderer.setGpuPerformanceAllowed(video.enabled)
                         val rendered = currentRenderer.render(
                             directHardware, copiedBytes,
                             rawParameterBuffer, rawColorParameterBuffer, geometryParameterBuffer,
