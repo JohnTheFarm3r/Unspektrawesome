@@ -59,12 +59,12 @@ import com.unspektrawesome.ui.camera.at
 
 /** Shared drawings and small controls of the gallery browser, viewer, information panel and BURST viewer. */
 internal object MediaArt {
-    val TileShade = Color(0x9E000000)
-    val SoftInk = Color(0xFFCFCFCF)
-    val Outline = Color(0xFFBDBDBD)
-    val Arrow = Color(0xFF6A6A6A)
-    val Connector = Color(0xFF444444)
-    val Detail = Color(0xFF8C8C8C)
+    val TileShade: Color get() = Diagram.tone(Color(0x9E000000))
+    val SoftInk: Color get() = Diagram.tone(Color(0xFFCFCFCF))
+    val Outline: Color get() = Diagram.tone(Color(0xFFBDBDBD))
+    val Arrow: Color get() = Diagram.tone(Color(0xFF6A6A6A))
+    val Connector: Color get() = Diagram.tone(Color(0xFF444444))
+    val Detail: Color get() = Diagram.tone(Color(0xFF8C8C8C))
     val Halation = Color(0xFFFF7974)
     val TileShape = RoundedCornerShape(3.dp)
     val BadgeShape = RoundedCornerShape(4.dp)
@@ -143,8 +143,8 @@ internal fun FilterTokens(included: List<Boolean>) {
     Canvas(Modifier.size(77.dp, 13.dp)) {
         included.forEachIndexed { index, on ->
             val left = index * 20.dp.toPx()
-            val ink = if (on) CameraColors.Accent else Color(0xFF4E4E4E)
-            drawRoundRect(if (on) CameraColors.Accent.copy(alpha = .75f) else Color(0xFF333333), Offset(left, 0f),
+            val ink = if (on) CameraColors.Accent else Diagram.tone(Color(0xFF4E4E4E))
+            drawRoundRect(if (on) CameraColors.Accent.copy(alpha = .75f) else Diagram.tone(Color(0xFF333333)), Offset(left, 0f),
                 Size(17.dp.toPx(), 13.dp.toPx()), CornerRadius(3.dp.toPx()), style = Stroke(1.dp.toPx()))
             val cx = left + 8.5.dp.toPx()
             val cy = 6.5.dp.toPx()
@@ -200,7 +200,7 @@ internal fun MediaRoundButton(label: String, modifier: Modifier = Modifier, enab
 @Composable
 internal fun QueueNoticeFlow(waiting: Int, modifier: Modifier = Modifier, onClick: () -> Unit) {
     Column(modifier.fillMaxWidth().padding(vertical = 6.dp).clip(Diagram.ControlShape)
-        .background(Color(0x990A0A0A)).border(1.dp, Diagram.Border, Diagram.ControlShape).dottedGrid()
+        .background(Diagram.tone(Color(0x990A0A0A))).border(1.dp, Diagram.Border, Diagram.ControlShape).dottedGrid()
         .clickable(role = Role.Button, onClick = onClick).padding(horizontal = 10.dp, vertical = 9.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -224,7 +224,7 @@ internal fun QueueNoticeFlow(waiting: Int, modifier: Modifier = Modifier, onClic
 private fun FlowChip(text: String, active: Boolean = false, translate: Boolean = true, arguments: Map<String, Any?>? = null) {
     Text(text, translate = translate, arguments = arguments, color = if (active) CameraColors.Accent else CameraColors.Text,
         fontSize = 10.sp, lineHeight = 13.sp, fontFamily = Diagram.Mono, maxLines = 1,
-        modifier = Modifier.background(Color(0xFF0A0A0A), MediaArt.BadgeShape)
+        modifier = Modifier.background(Diagram.tone(Color(0xFF0A0A0A)), MediaArt.BadgeShape)
             .border(1.dp, if (active) CameraColors.Accent else MediaArt.Outline, MediaArt.BadgeShape)
             .padding(horizontal = 7.dp, vertical = 3.dp))
 }
@@ -242,7 +242,7 @@ private fun FlowArrow(modifier: Modifier, color: Color = MediaArt.Arrow) {
 
 internal fun Modifier.dottedGrid(): Modifier = drawBehind {
     val step = 12.dp.toPx()
-    val dot = Color.White.copy(alpha = .08f)
+    val dot = Diagram.tone(Color.White.copy(alpha = .08f))
     var y = step / 2
     while (y < size.height) {
         var x = step / 2
@@ -267,7 +267,7 @@ internal fun VideoDurationBadge(durationMs: Long, modifier: Modifier = Modifier)
 internal fun BurstBadge(modifier: Modifier = Modifier) {
     Text("BURST", color = CameraColors.Text, fontSize = 10.sp, lineHeight = 13.sp, fontWeight = FontWeight.SemiBold,
         letterSpacing = 1.sp, modifier = modifier.background(MediaArt.TileShade, MediaArt.BadgeShape)
-            .border(1.dp, Color(0xFF555555), MediaArt.BadgeShape).padding(horizontal = 6.dp, vertical = 2.dp))
+            .border(1.dp, Diagram.tone(Color(0xFF555555)), MediaArt.BadgeShape).padding(horizontal = 6.dp, vertical = 2.dp))
 }
 
 @Composable
@@ -286,7 +286,7 @@ internal fun MediaCheckbox(checked: Boolean, modifier: Modifier = Modifier, roun
         val corner = CornerRadius(radius)
         if (checked) drawRoundRect(CameraColors.Accent, cornerRadius = corner)
         else {
-            drawRoundRect(Color.Black.copy(alpha = .5f), cornerRadius = corner)
+            drawRoundRect(Diagram.tone(Color.Black.copy(alpha = .5f)), cornerRadius = corner)
             val stroke = (if (round) 1.dp else 1.5.dp).toPx()
             drawRoundRect(Diagram.Ink, Offset(stroke / 2, stroke / 2), Size(this.size.width - stroke, this.size.height - stroke),
                 CornerRadius((radius - stroke / 2).coerceAtLeast(0f)), style = Stroke(stroke))
@@ -295,13 +295,13 @@ internal fun MediaCheckbox(checked: Boolean, modifier: Modifier = Modifier, roun
             moveTo(this@Canvas.size.width * .26f, this@Canvas.size.height * .52f)
             lineTo(this@Canvas.size.width * .44f, this@Canvas.size.height * .7f)
             lineTo(this@Canvas.size.width * .76f, this@Canvas.size.height * .33f)
-        }, Color.Black, style = Stroke((size.value / 7f).dp.toPx(), cap = StrokeCap.Round))
+        }, Diagram.tone(Color.Black), style = Stroke((size.value / 7f).dp.toPx(), cap = StrokeCap.Round))
     }
 }
 
 /** Small lime spinner used for items that are still being prepared or exported. */
 @Composable
-internal fun MediaSpinner(modifier: Modifier = Modifier, size: Dp = 22.dp, track: Color = Color(0xFF3A3A3A)) {
+internal fun MediaSpinner(modifier: Modifier = Modifier, size: Dp = 22.dp, track: Color = Diagram.tone(Color(0xFF3A3A3A))) {
     CircularProgressIndicator(modifier.size(size), color = CameraColors.Accent, strokeWidth = 2.dp, trackColor = track)
 }
 
@@ -358,7 +358,7 @@ internal fun ViewerActionBar(
 
 @Composable
 private fun ActionDivider() {
-    Box(Modifier.width(1.dp).fillMaxHeight().background(Color(0xFF1F1F1F)))
+    Box(Modifier.width(1.dp).fillMaxHeight().background(Diagram.tone(Color(0xFF1F1F1F))))
 }
 
 @Composable
@@ -456,12 +456,12 @@ internal fun InfoGrid(fields: List<PhotoInfoField>, columns: Int, modifier: Modi
     accent: (PhotoInfoField) -> Boolean = { false }) {
     if (fields.isEmpty()) return
     val shape = RoundedCornerShape(6.dp)
-    Column(modifier.fillMaxWidth().clip(shape).background(Color(0xCC0A0A0A)).border(1.dp, Color(0xFF1F1F1F), shape)) {
+    Column(modifier.fillMaxWidth().clip(shape).background(Diagram.tone(Color(0xCC0A0A0A))).border(1.dp, Diagram.tone(Color(0xFF1F1F1F)), shape)) {
         fields.chunked(columns.coerceAtLeast(1)).forEachIndexed { rowIndex, row ->
-            if (rowIndex > 0) Box(Modifier.fillMaxWidth().height(1.dp).background(Color(0xFF1F1F1F)))
+            if (rowIndex > 0) Box(Modifier.fillMaxWidth().height(1.dp).background(Diagram.tone(Color(0xFF1F1F1F))))
             Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
                 row.forEachIndexed { index, field ->
-                    if (index > 0) Box(Modifier.width(1.dp).fillMaxHeight().background(Color(0xFF1F1F1F)))
+                    if (index > 0) Box(Modifier.width(1.dp).fillMaxHeight().background(Diagram.tone(Color(0xFF1F1F1F))))
                     val span = if (index == row.lastIndex) columns - row.size + 1 else 1
                     Column(Modifier.weight(span.toFloat()).padding(horizontal = 8.dp, vertical = 5.dp),
                         verticalArrangement = Arrangement.spacedBy(1.dp)) {
@@ -555,7 +555,7 @@ internal fun InfoEndpoint(tag: String, text: String, accent: Boolean, modifier: 
     arguments: Map<String, Any?>? = null) {
     val ink = if (accent) CameraColors.Accent else MediaArt.SoftInk
     Row(modifier.padding(start = 16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Box(Modifier.size(26.dp, 18.dp).background(Color(0xFF0A0A0A), RoundedCornerShape(2.dp))
+        Box(Modifier.size(26.dp, 18.dp).background(Diagram.tone(Color(0xFF0A0A0A)), RoundedCornerShape(2.dp))
             .border(1.dp, if (accent) CameraColors.Accent else MediaArt.Outline, RoundedCornerShape(2.dp)), contentAlignment = Alignment.Center) {
             Text(tag, translate = false, color = ink, fontSize = 6.5.sp, lineHeight = 8.sp, fontFamily = Diagram.Mono)
         }
@@ -582,7 +582,7 @@ internal fun InfoChain(fields: List<PhotoInfoField>, modifier: Modifier = Modifi
     BoxWithConstraints(modifier.fillMaxWidth()) {
         val vertical = maxWidth < 280.dp || LocalDensity.current.fontScale >= 1.4f
         val node: @Composable (PhotoInfoField, Boolean, Modifier) -> Unit = { field, last, nodeModifier ->
-            Column(nodeModifier.background(Color(0xFF0A0A0A), RoundedCornerShape(3.dp))
+            Column(nodeModifier.background(Diagram.tone(Color(0xFF0A0A0A)), RoundedCornerShape(3.dp))
                 .border(1.dp, if (last) CameraColors.Accent else MediaArt.Outline, RoundedCornerShape(3.dp))
                 .padding(horizontal = 5.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(field.label, color = Diagram.Hint, fontSize = 8.5.sp, lineHeight = 10.sp)
@@ -617,7 +617,7 @@ internal fun VideoStreamMap(photo: GalleryPhoto, fileSize: String?, hasAudio: Bo
     val format = photo.mimeType.substringAfter('/').uppercase()
     Column(modifier.fillMaxWidth().padding(top = 7.dp)) {
         Box(Modifier.fillMaxWidth()) {
-            Column(Modifier.fillMaxWidth().background(Color(0x80000000), MediaArt.BadgeShape)
+            Column(Modifier.fillMaxWidth().background(Diagram.tone(Color(0x80000000)), MediaArt.BadgeShape)
                 .border(1.dp, MediaArt.Outline, MediaArt.BadgeShape).padding(start = 8.dp, end = 8.dp, top = 13.dp, bottom = 7.dp)) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Column(Modifier.width(40.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -634,12 +634,12 @@ internal fun VideoStreamMap(photo: GalleryPhoto, fileSize: String?, hasAudio: Bo
                                     val cells = 9
                                     for (index in 1 until cells) {
                                         val x = size.width * index / cells
-                                        drawLine(Color.Black, Offset(x, 0f), Offset(x, size.height), 2.dp.toPx())
+                                        drawLine(Diagram.tone(Color.Black), Offset(x, 0f), Offset(x, size.height), 2.dp.toPx())
                                     }
                                 }
                             }
                             if (hasAudio) Canvas(Modifier.fillMaxWidth().height(20.dp)) {
-                                drawRoundRect(Color(0xFF444444), cornerRadius = CornerRadius(2.dp.toPx()), style = Stroke(1.dp.toPx()))
+                                drawRoundRect(Diagram.tone(Color(0xFF444444)), cornerRadius = CornerRadius(2.dp.toPx()), style = Stroke(1.dp.toPx()))
                                 val bars = (size.width / 4.dp.toPx()).toInt().coerceAtLeast(1)
                                 for (index in 0 until bars) {
                                     val x = 3.dp.toPx() + index * 4.dp.toPx()
@@ -652,20 +652,20 @@ internal fun VideoStreamMap(photo: GalleryPhoto, fileSize: String?, hasAudio: Bo
                         }
                         Canvas(Modifier.matchParentSize()) {
                             val x = size.width * fraction
-                            drawLine(Color.White, Offset(x, 0f), Offset(x, size.height), 1.dp.toPx())
+                            drawLine(Diagram.tone(Color.White), Offset(x, 0f), Offset(x, size.height), 1.dp.toPx())
                             drawPath(Path().apply {
                                 moveTo(x - 3.5.dp.toPx(), -2.dp.toPx()); lineTo(x + 3.5.dp.toPx(), -2.dp.toPx()); lineTo(x, 3.dp.toPx()); close()
-                            }, Color.White)
+                            }, Diagram.tone(Color.White))
                         }
                     }
                 }
             }
             Text(renderer.format("{format} container", mapOf("format" to format)).uppercase(), translate = false,
                 color = MediaArt.SoftInk, fontSize = 8.5.sp, lineHeight = 11.sp, letterSpacing = 1.2.sp, fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.padding(start = 8.dp).offset(y = (-6).dp).background(Color(0xFF0A0A0A)).padding(horizontal = 5.dp))
+                modifier = Modifier.padding(start = 8.dp).offset(y = (-6).dp).background(Diagram.tone(Color(0xFF0A0A0A))).padding(horizontal = 5.dp))
             fileSize?.let {
                 Text(it, translate = false, color = Diagram.Hint, fontSize = 10.sp, lineHeight = 11.sp, fontFamily = Diagram.Mono,
-                    modifier = Modifier.align(Alignment.TopEnd).padding(end = 8.dp).offset(y = (-6).dp).background(Color(0xFF0A0A0A))
+                    modifier = Modifier.align(Alignment.TopEnd).padding(end = 8.dp).offset(y = (-6).dp).background(Diagram.tone(Color(0xFF0A0A0A)))
                         .padding(horizontal = 5.dp))
             }
         }
@@ -707,7 +707,7 @@ internal fun SettingsChangeTimeline(changes: List<Pair<Double, String?>>, durati
                     Size(size.width * (end - start), size.height))
             }
             starts.forEachIndexed { index, start ->
-                drawLine(if (index == 0) CameraColors.Accent else Color.White, Offset(size.width * start, -4.dp.toPx()),
+                drawLine(if (index == 0) CameraColors.Accent else Diagram.tone(Color.White), Offset(size.width * start, -4.dp.toPx()),
                     Offset(size.width * start, size.height + 4.dp.toPx()), 1.dp.toPx())
             }
         }
@@ -716,7 +716,7 @@ internal fun SettingsChangeTimeline(changes: List<Pair<Double, String?>>, durati
             val room = width * ((starts.getOrNull(index + 1) ?: 1f) - starts[index])
             val labelModifier = Modifier.offset(x = x.coerceAtMost((width - 40.dp).coerceAtLeast(0.dp))).widthIn(max = room.coerceAtLeast(40.dp))
             Text(String.format(java.util.Locale.ROOT, "%.3f s", time), translate = false, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                color = if (index == 0) CameraColors.Accent else Color.White, fontSize = 9.sp, lineHeight = 12.sp,
+                color = if (index == 0) CameraColors.Accent else Diagram.tone(Color.White), fontSize = 9.sp, lineHeight = 12.sp,
                 fontFamily = Diagram.Mono, modifier = labelModifier)
             film?.let {
                 Text(it, translate = false, maxLines = 1, overflow = TextOverflow.Ellipsis, color = Diagram.Hint, fontSize = 9.sp,
@@ -760,8 +760,8 @@ internal fun DiagramPen.cameraDiffusionArt(enabled: Boolean) {
 
 internal fun DiagramPen.filmArt(halation: Boolean) {
     box(3.dp, 5.dp, 52.dp, 30.dp, 0.dp, MediaArt.Outline, 1.dp)
-    line(3.dp, 10.dp, 55.dp, 10.dp, Color(0xFF555555), 1.dp)
-    line(3.dp, 30.dp, 55.dp, 30.dp, Color(0xFF555555), 1.dp)
+    line(3.dp, 10.dp, 55.dp, 10.dp, Diagram.tone(Color(0xFF555555)), 1.dp)
+    line(3.dp, 30.dp, 55.dp, 30.dp, Diagram.tone(Color(0xFF555555)), 1.dp)
     for (index in 0 until 7) {
         val x = (7 + index * 7).dp
         line(x, 7.5.dp, x + 3.dp, 7.5.dp, MediaArt.Outline, 1.dp)
@@ -777,8 +777,8 @@ internal fun DiagramPen.filmArt(halation: Boolean) {
 internal fun DiagramPen.printArt() {
     box(14.dp, 3.dp, 30.dp, 34.dp, 0.dp, MediaArt.Outline, 1.dp)
     box(18.dp, 7.dp, 22.dp, 18.dp, 0.dp, CameraColors.Accent, 1.dp)
-    line(18.dp, 30.dp, 32.dp, 30.dp, Color(0xFF555555), 1.dp)
-    line(18.dp, 33.dp, 27.dp, 33.dp, Color(0xFF555555), 1.dp)
+    line(18.dp, 30.dp, 32.dp, 30.dp, Diagram.tone(Color(0xFF555555)), 1.dp)
+    line(18.dp, 33.dp, 27.dp, 33.dp, Diagram.tone(Color(0xFF555555)), 1.dp)
 }
 
 /** Frames of a merge: used frames lime, unused ones dashed, joined into one result. */
@@ -804,7 +804,7 @@ internal fun DiagramPen.sensorArt() {
     circle(25.5.dp, 12.5.dp, 3.5.dp, CameraColors.Accent, 1.dp)
     line(25.5.dp, 19.dp, 25.5.dp, 63.dp, CameraColors.Accent.copy(alpha = .5f), 1.dp, dashed = true)
     box(7.dp, 64.dp, 44.dp, 33.dp, 0.dp, MediaArt.Outline, 1.dp)
-    listOf(69, 74, 79, 84, 89).forEach { line(12.dp, it.dp, 46.dp, it.dp, Color(0xFF2E2E2E), 1.dp) }
+    listOf(69, 74, 79, 84, 89).forEach { line(12.dp, it.dp, 46.dp, it.dp, Diagram.tone(Color(0xFF2E2E2E)), 1.dp) }
     polyline(listOf(7.dp to 70.dp, 7.dp to 64.dp, 13.dp to 64.dp), CameraColors.Accent)
     polyline(listOf(45.dp to 64.dp, 51.dp to 64.dp, 51.dp to 70.dp), CameraColors.Accent)
     polyline(listOf(7.dp to 91.dp, 7.dp to 97.dp, 13.dp to 97.dp), CameraColors.Accent)
@@ -821,7 +821,7 @@ internal fun DiagramPen.locationArt() {
 }
 
 internal fun DiagramPen.videoTrackArt() {
-    box(17.dp, 4.dp, 34.dp, 20.dp, 1.dp, Color(0xFF3A3A3A), 1.dp)
+    box(17.dp, 4.dp, 34.dp, 20.dp, 1.dp, Diagram.tone(Color(0xFF3A3A3A)), 1.dp)
     box(12.dp, 9.dp, 34.dp, 20.dp, 1.dp, MediaArt.Arrow, 1.dp)
     box(7.dp, 14.dp, 34.dp, 20.dp, 1.dp, CameraColors.Accent, 1.dp)
     line(7.dp, 42.dp, 41.dp, 42.dp, MediaArt.Arrow, 1.dp)
@@ -860,7 +860,7 @@ internal fun EmptyTimelineArt(modifier: Modifier = Modifier) {
                 moveTo(px(235.dp), px(25.dp)); lineTo(px(242.dp), px(30.dp)); lineTo(px(235.dp), px(35.dp)); close()
             }, Diagram.Ink)
             line(238.dp, 40.dp, 238.dp, 46.dp, Diagram.Line, 1.dp)
-            box(164.dp, 17.dp, 46.dp, 20.dp, 2.dp, Color(0xFF3A3A3A), 1.dp)
+            box(164.dp, 17.dp, 46.dp, 20.dp, 2.dp, Diagram.tone(Color(0xFF3A3A3A)), 1.dp)
             box(160.dp, 20.dp, 46.dp, 20.dp, 2.dp, Diagram.Ink, 1.3.dp)
             line(183.dp, 40.dp, 183.dp, 46.dp, Diagram.Line, 1.dp)
             box(118.dp, 20.dp, 28.dp, 20.dp, 2.dp, Diagram.Ink, 1.3.dp)
@@ -884,7 +884,7 @@ private fun DiagramPen.document(x: Float, y: Float, color: Color, dashed: Boolea
 
 private fun DiagramPen.documentStack(x: Float, y: Float, front: Color) {
     polyline(listOf((x + 12).dp to (y + 24).dp, (x + 12).dp to y.dp, (x + 28).dp to y.dp, (x + 34).dp to (y + 6).dp, (x + 34).dp to (y + 30).dp),
-        Color(0xFF3A3A3A), 1.3.dp)
+        Diagram.tone(Color(0xFF3A3A3A)), 1.3.dp)
     polyline(listOf((x + 6).dp to (y + 30).dp, (x + 6).dp to (y + 6).dp, (x + 22).dp to (y + 6).dp, (x + 28).dp to (y + 12).dp, (x + 28).dp to (y + 36).dp),
         Diagram.Line, 1.3.dp)
     document(x, y + 12, front)
@@ -976,7 +976,7 @@ internal fun BurstTimelineArt(timestamps: List<Long>, prepared: Int, current: In
                     on -> rect(x.dp, top.dp, barWidth.dp, height.dp, CameraColors.Accent)
                     selecting && index in selectedFrames -> box(x.dp, top.dp, barWidth.dp, height.dp, 0.dp, CameraColors.Accent, 1.dp)
                     index < prepared -> rect(x.dp, top.dp, barWidth.dp, height.dp, MediaArt.Detail)
-                    else -> box(x.dp, top.dp, barWidth.dp, height.dp, 0.dp, Color(0xFF3A3A3A), 1.dp)
+                    else -> box(x.dp, top.dp, barWidth.dp, height.dp, 0.dp, Diagram.tone(Color(0xFF3A3A3A)), 1.dp)
                 }
             }
             line(left.dp, 56.dp, (left + width).dp, 56.dp, Diagram.Line, 1.dp)
@@ -1001,7 +1001,7 @@ private fun BurstSecondsLabel(seconds: Double, modifier: Modifier) {
 internal fun BurstTimelineLegend(selecting: Boolean, modifier: Modifier = Modifier) {
     FlowRow(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         LegendSwatch("Preview ready") { drawRect(MediaArt.Detail) }
-        LegendSwatch("Preparing") { drawRect(Color(0xFF3A3A3A), style = Stroke(1.dp.toPx())) }
+        LegendSwatch("Preparing") { drawRect(Diagram.tone(Color(0xFF3A3A3A)), style = Stroke(1.dp.toPx())) }
         LegendSwatch("On screen") { drawRect(CameraColors.Accent) }
         if (selecting) LegendSwatch("Selected") { drawRect(CameraColors.Accent, style = Stroke(1.dp.toPx())) }
     }
@@ -1018,7 +1018,7 @@ private fun LegendSwatch(label: String, draw: DrawScope.() -> Unit) {
 /** Mono tag laid over an image, such as the full resolution marker. */
 @Composable
 internal fun ImageTag(text: String, modifier: Modifier = Modifier, accent: Boolean = true) {
-    Text(text, modifier.background(Color.Black.copy(alpha = .8f), RoundedCornerShape(3.dp))
+    Text(text, modifier.background(Diagram.tone(Color.Black.copy(alpha = .8f)), RoundedCornerShape(3.dp))
         .border(1.dp, if (accent) CameraColors.Accent else Diagram.Line, RoundedCornerShape(3.dp)).padding(horizontal = 6.dp, vertical = 2.dp),
         color = if (accent) CameraColors.Accent else MediaArt.SoftInk, fontSize = 10.sp, lineHeight = 13.sp, fontFamily = Diagram.Mono)
 }

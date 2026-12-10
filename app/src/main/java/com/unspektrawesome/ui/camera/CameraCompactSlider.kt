@@ -12,7 +12,9 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.key.*
@@ -34,7 +36,10 @@ internal fun CameraCompactSlider(value: Float, onValueChange: (Float) -> Unit, e
     modifier: Modifier = Modifier, thumbSize: Dp = 12.dp, minimumHeight: Dp = 48.dp,
     valueRange: ClosedFloatingPointRange<Float> = 0f..1f, sensitivity: Float = 1f,
     onReset: (() -> Unit)? = null, requireThumb: Boolean = true,
-    valueStep: Float? = null, stepMarks: Boolean = false) {
+    valueStep: Float? = null, stepMarks: Boolean = false, editorDefault: Float? = null) {
+    // The profile editor's look: a thin track across the full width, filled from the default value to the current
+    // one, with a tick at the default value and a soft halo around the thumb.
+    val editorStyle = editorDefault != null
     val span = valueRange.endInclusive - valueRange.start
     val currentValue by rememberUpdatedState(((value - valueRange.start) / span).coerceIn(0f, 1f))
     val currentNumber by rememberUpdatedState(value)
@@ -49,7 +54,8 @@ internal fun CameraCompactSlider(value: Float, onValueChange: (Float) -> Unit, e
     LaunchedEffect(value) {
         if (!dragging && value != emittedValue) touchFraction = null
     }
-    val accent = if (enabled) CameraColors.Accent else CameraColors.Muted
+    // The editor fades a whole unavailable row instead, so its slider keeps the accent.
+    val accent = if (enabled || editorStyle) CameraColors.Accent else CameraColors.Muted
     fun setValue(next: Float): Boolean {
         if (!enabled || !next.isFinite()) return false
         val selected = next.coerceIn(0f, 1f)
@@ -101,12 +107,12 @@ internal fun CameraCompactSlider(value: Float, onValueChange: (Float) -> Unit, e
                 reset?.invoke()
             })
         }
-        .pointerInput(enabled, rtl, thumbSize, sensitivity, valueRange, requireThumb, valueStep) {
+        .pointerInput(enabled, rtl, thumbSize, sensitivity, valueRange, requireThumb, valueStep, editorStyle) {
             if (enabled) {
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = onReset == null)
-                    val radius = thumbSize.toPx() / 2f
-                    val width = (size.width - thumbSize.toPx()).coerceAtLeast(1f)
+                    val radius = if (editorStyle) 0f else thumbSize.toPx() / 2f
+                    val width = (size.width - radius * 2f).coerceAtLeast(1f)
                     val displayed = touchFraction ?: currentValue
                     val thumbX = radius + width * if (rtl) 1f - displayed else displayed
                     val touchRadius = maxOf(radius, 24.dp.toPx())
@@ -152,12 +158,28 @@ internal fun CameraCompactSlider(value: Float, onValueChange: (Float) -> Unit, e
             }
         }) {
         val radius = thumbSize.toPx() / 2f
-        val left = Offset(radius, center.y)
-        val right = Offset(size.width - radius, center.y)
+        val inset = if (editorStyle) 0f else radius
+        val left = Offset(inset, center.y)
+        val right = Offset(size.width - inset, center.y)
         // With step marks the thumb jumps between the marks instead of following the finger.
         val displayed = if (stepMarks && valueStep != null) currentValue else touchFraction ?: currentValue
         val fraction = if (rtl) 1f - displayed else displayed
         val thumb = Offset(left.x + (right.x - left.x) * fraction, center.y)
+        if (editorDefault != null) {
+            val track = 4.dp.toPx()
+            fun x(of: Float) = left.x + (right.x - left.x) * if (rtl) 1f - of else of
+            val origin = x(((editorDefault - valueRange.start) / span).coerceIn(0f, 1f))
+            drawRoundRect(CameraColors.Border, Offset(left.x, center.y - track / 2), Size(right.x - left.x, track),
+                CornerRadius(track / 2))
+            drawRoundRect(CameraColors.RadioRing, Offset(origin - 1.dp.toPx(), center.y - 5.dp.toPx() - track / 2),
+                Size(2.dp.toPx(), 14.dp.toPx()), CornerRadius(1.dp.toPx()))
+            val fillStart = minOf(origin, thumb.x)
+            drawRoundRect(accent, Offset(fillStart, center.y - track / 2), Size(abs(thumb.x - origin), track),
+                CornerRadius(track / 2))
+            drawCircle(accent.copy(alpha = .15f), radius + 4.dp.toPx(), thumb)
+            drawCircle(accent, radius, thumb)
+            return@Canvas
+        }
         val stroke = thumbSize.toPx() / 4f
         drawLine(CameraColors.Surface, left, right, stroke, StrokeCap.Round)
         drawLine(accent, if (rtl) right else left, thumb, stroke, StrokeCap.Round)

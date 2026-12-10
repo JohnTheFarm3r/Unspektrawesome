@@ -173,7 +173,7 @@ internal fun CameraBurstHistoryMenuRow(seconds: Int, onChange: (Int) -> Unit) {
 internal fun CameraTimerMenuRow(seconds: Int, onChange: (Int) -> Unit) {
     val haptics = LocalHapticFeedback.current
     Box(Modifier.languageSemantics { language -> contentDescription = language.text("Self-timer") }) {
-        PhoneToolSegmentRow(AppLanguage.text("Timer")) {
+        PhoneToolSegmentRow(null) {
             listOf(0, 3, 5, 10).forEach { value ->
                 PhoneToolSegment(if (value == 0) AppLanguage.text("OFF") else AppLanguage.format("{value1} s", mapOf("value1" to value)),
                     value == seconds, translate = false) {

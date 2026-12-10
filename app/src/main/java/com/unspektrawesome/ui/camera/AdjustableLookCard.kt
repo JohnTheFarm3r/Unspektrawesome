@@ -15,6 +15,7 @@ import com.unspektrawesome.language.LanguageText as Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -35,6 +36,9 @@ import java.util.Locale
 import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.math.abs
+
+/** Room kept along a sideways card's bottom edge for its strength ruler. */
+internal val LookCardSidewaysRulerSpace = 14.dp
 
 @Composable
 internal fun AdjustableLookCard(
@@ -59,7 +63,12 @@ internal fun AdjustableLookCard(
     var dragging by remember { mutableStateOf(false) }
     var showAmount by remember { mutableStateOf(false) }
     var resetCount by remember { mutableIntStateOf(0) }
+    var resetShown by remember { mutableStateOf(false) }
     val haptics = LocalHapticFeedback.current
+    // Held sideways, the card's text turns with the phone and its ruler runs along the bottom as seen by
+    // the user. Swiping up or down on the screen then moves along that ruler, toward its right end.
+    val sideways = abs(rotationDegrees) == 90f
+    val dragSign = if (sideways) -sin(Math.toRadians(rotationDegrees.toDouble())).toFloat() else 1f
     val currentAmount by rememberUpdatedState(amount ?: 1f)
     val changeAmount by rememberUpdatedState(onAmountChange)
     val finishHint by rememberUpdatedState(onGestureHintFinished)
@@ -84,10 +93,18 @@ internal fun AdjustableLookCard(
     fun resetAmount() {
         changeAmount(defaultAmount.coerceIn(0f, maximumAmount))
         finishHint()
+        resetShown = true
         resetCount++
         haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
     }
-    val adjustmentEmphasis by animateFloatAsState(if (showAmount && active) 1f else 0f, label = "Card adjustment emphasis")
+    val adjustmentEmphasis by animateFloatAsState(if (showAmount && active && !resetShown) 1f else 0f, label = "Card adjustment emphasis")
+    // The selected card always shows its strength; the ruler brightens while it changes.
+    val valueShown by animateFloatAsState(if (active && !resetShown) 1f else 0f, label = "Card value")
+    // After a double-tap reset the card shows Default briefly and flashes its orange ring once.
+    LaunchedEffect(resetCount) {
+        if (resetShown) { delay(1100); resetShown = false }
+    }
+    val resetEmphasis by animateFloatAsState(if (resetShown) 1f else 0f, tween(if (resetShown) 120 else 400), label = "Card reset emphasis")
     val adjustment = if (amount == null || !enabled || toggleable && !active) Modifier else Modifier
         .pointerInput(showGestureHint) {
             if (showGestureHint) awaitPointerEventScope {
@@ -109,7 +126,7 @@ internal fun AdjustableLookCard(
                 }
             }
         }
-        .pointerInput(active, maximumAmount, dragDistanceMultiplier, reordering) {
+        .pointerInput(active, maximumAmount, dragDistanceMultiplier, reordering, dragSign) {
             if (!active || reordering) return@pointerInput
             var draft = currentAmount
             detectVerticalDragGestures(
@@ -118,7 +135,7 @@ internal fun AdjustableLookCard(
                 onDragCancel = { dragging = false },
             ) { change, delta ->
                 change.consume()
-                draft = (draft - delta * maximumAmount / (size.height.coerceAtLeast(1) * dragDistanceMultiplier))
+                draft = (draft - dragSign * delta * maximumAmount / (size.height.coerceAtLeast(1) * dragDistanceMultiplier))
                     .coerceIn(0f, maximumAmount)
                 changeAmount(draft)
             }
@@ -136,36 +153,70 @@ internal fun AdjustableLookCard(
                 true
             }) else emptyList()
         }
-        .then(adjustment)) {
+        .then(adjustment)
+        .drawWithContent {
+            drawContent()
+            if (resetEmphasis > 0f) drawRect(CameraColors.Accent.copy(alpha = .14f * resetEmphasis))
+        }) {
+        // A card is its own surface, so its text keeps the card's colours even when the drawer lies over the picture.
+        androidx.compose.runtime.CompositionLocalProvider(com.unspektrawesome.language.LocalTextOverPicture provides false) {
         if (amount != null && !reordering && (!toggleable || active)) {
-            Canvas(Modifier.matchParentSize()) {
-                val inset = 2.dp.toPx()
-                val y = inset + (size.height - inset * 2) * (1f - (amount / maximumAmount).coerceIn(0f, 1f))
-                val tint = if (active) CameraColors.Accent else CameraColors.Muted
-                val opacity = if (active) .22f + .78f * adjustmentEmphasis else .22f
-                drawRect(
-                    Brush.verticalGradient(
-                        listOf(tint.copy(alpha = .28f * opacity), tint.copy(alpha = .14f * opacity)),
-                        startY = y, endY = size.height,
-                    ),
-                    topLeft = Offset(inset, y),
-                    size = Size(size.width - inset * 2, size.height - y - inset),
-                )
-                drawLine(tint.copy(alpha = opacity), Offset(inset, y), Offset(size.width - inset, y), 2.dp.toPx())
-            }
+            // A ruler shows the strength: on the right edge, filling from the bottom, or along the bottom edge,
+            // filling from the left, when the card is turned sideways. It stays faint on cards that are not
+            // selected, so cards with a strength can be told apart; on the selected card it fills in lime.
+            val fraction = (amount / maximumAmount).coerceIn(0f, 1f)
+            val defaultFraction = (defaultAmount / maximumAmount).coerceIn(0f, 1f)
+            val accent = CameraColors.Accent
+            val faint = CameraColors.Faint
             content()
-            Text(
-                "{percentage}%", arguments = mapOf("percentage" to (percentage)),
-                color = CameraColors.Accent,
-                fontSize = 16.sp,
-                fontWeight = FontWeight.Medium,
-                modifier = Modifier.align(Alignment.Center).graphicsLayer {
-                    alpha = adjustmentEmphasis
-                    rotationZ = rotationDegrees
-                }.background(CameraColors.Glass, RoundedCornerShape(6.dp))
-                    .padding(horizontal = 8.dp, vertical = 4.dp)
-                    .clearAndSetSemantics { },
-            )
+            OrientedLookPanel(sideways, rotationDegrees, Modifier.matchParentSize()) {
+                Box(Modifier.fillMaxSize()) {
+                    Canvas(Modifier.matchParentSize()) {
+                        val ticks = 13
+                        val step = 1f / (ticks - 1)
+                        for (index in 0 until ticks) {
+                            val at = index * step
+                            val atDefault = abs(at - defaultFraction) < step / 2
+                            val lit = active && fraction > 0f && at <= fraction + step / 2
+                            val length = (if (atDefault) 10.dp else 7.dp).toPx()
+                            val color = when {
+                                lit -> accent.copy(alpha = .55f + .45f * maxOf(adjustmentEmphasis, .6f))
+                                active -> faint
+                                else -> faint.copy(alpha = .55f)
+                            }
+                            if (sideways) {
+                                val left = 12.dp.toPx()
+                                val x = left + (size.width - 2 * left) * at
+                                val bottom = size.height - 8.dp.toPx()
+                                drawLine(color, Offset(x, bottom - length), Offset(x, bottom), 2.dp.toPx(), StrokeCap.Round)
+                            } else {
+                                val right = size.width - 8.dp.toPx()
+                                val top = 12.dp.toPx()
+                                val bottom = size.height - 12.dp.toPx()
+                                val y = bottom - (bottom - top) * at
+                                drawLine(color, Offset(right - length, y), Offset(right, y), 2.dp.toPx(), StrokeCap.Round)
+                            }
+                        }
+                    }
+                    // The selected card shows its value large in the corner, and Default after a double-tap reset.
+                    Box(Modifier.align(Alignment.BottomStart)
+                        .padding(start = 9.dp, bottom = if (sideways) LookCardSidewaysRulerSpace + 3.dp else 5.dp).graphicsLayer {
+                        alpha = maxOf(valueShown, resetEmphasis)
+                    }.clearAndSetSemantics { }) {
+                        if (resetShown) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                            SettingsIcon(SettingsSymbol.Reset, Modifier.size(16.dp), CameraColors.Accent)
+                            Text("Default", color = CameraColors.Accent, fontSize = 17.sp, lineHeight = 20.sp, fontWeight = FontWeight.Bold,
+                                maxLines = 1)
+                        } else Row(verticalAlignment = Alignment.Bottom) {
+                            Text(percentage, translate = false, color = CameraColors.Text, fontSize = 24.sp, lineHeight = 26.sp,
+                                fontWeight = FontWeight.Bold, maxLines = 1, letterSpacing = (-.4).sp,
+                                style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum"))
+                            Text("%", translate = false, color = CameraColors.Muted, fontSize = 11.sp, lineHeight = 18.sp,
+                                fontWeight = FontWeight.Bold, maxLines = 1, modifier = Modifier.padding(start = 1.dp, bottom = 2.dp))
+                        }
+                    }
+                }
+            }
             if (showGestureHint) {
                 val progress = hintProgress.value
                 val opacity = ((progress - .15f) / .08f).coerceIn(0f, 1f) *
@@ -205,5 +256,6 @@ internal fun AdjustableLookCard(
         }
         if (amount == null || reordering || toggleable && !active) content()
         if (reordering) CardReorderIndicator(Modifier.align(Alignment.Center))
+        }
     }
 }

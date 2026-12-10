@@ -97,8 +97,17 @@ data class LensFocalLengthSettings(
     }
 }
 
-fun CameraPreferences.lensCaptureSettings(): LensCaptureSettings =
-    lensProfiles.firstOrNull { it.id == activeLensProfileId && it.enabled }?.capture ?: LensCaptureSettings()
+/**
+ * Capture settings of the lens profile in use. Photo profiles never average or skip frames, and video profiles never
+ * merge; values saved before the settings were split by mode stay stored but have no effect. The global merge
+ * frame count, while switched on, replaces the merge of every photo profile without changing what the profile stores.
+ */
+fun CameraPreferences.lensCaptureSettings(): LensCaptureSettings {
+    val profile = lensProfiles.firstOrNull { it.id == activeLensProfileId && it.enabled } ?: return LensCaptureSettings()
+    if (profile.mode == LensProfileMode.VIDEO) return profile.capture.copy(mergeEnabled = false)
+    val photo = profile.capture.copy(frameInterval = 1, averageFrames = 1)
+    return if (globalMergeEnabled) photo.copy(mergeEnabled = true, mergeFrames = globalMergeFrames) else photo
+}
 
 object LensFrameRates {
     fun advertised(camera: CameraDescriptor): List<Int> = camera.aeFpsRanges

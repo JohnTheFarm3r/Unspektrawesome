@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Camera grips whose controls the app reads directly. -->
+<resources>
+    <!-- Xiaomi photography kit -->
+    <usb-device vendor-id="10007" product-id="20658" />
+</resources>

@@ -124,7 +124,7 @@ internal class PreviewFrameDispatcher(
             bytes.clear()
             bytes.order(source.order())
             // The camera waits for this copy, so the DSP only makes it when it can start at once.
-            if (hardwareBuffer == null || !HexagonDsp.copyRows(hardwareBuffer, input, bytes, size, 1, size, whenIdle = true))
+            if (hardwareBuffer == null || HexagonDsp.copyRows(hardwareBuffer, input, bytes, size, 1, size, whenIdle = true) != HexagonDsp.ROWS_COPIED)
                 bytes.put(input).flip()
         } catch (error: Throwable) {
             synchronized(lock) { if (reserved == generation) recordingUsed -= charge }

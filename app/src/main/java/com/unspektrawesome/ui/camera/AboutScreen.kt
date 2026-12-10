@@ -23,7 +23,7 @@ import com.unspektrawesome.language.LocalAppLanguage
 internal fun AboutScreen(onCheckForUpdates: (() -> Unit)? = null) {
     val uriHandler = LocalUriHandler.current
     SettingsTopicPage(listOf(
-        SettingsTopic("Problem reports", null, SettingsSymbol.Logs) {
+        SettingsTopic("Export Diagnostic Logs", null, SettingsSymbol.Logs) {
             DiagnosticLogStage()
             DiagnosticLogCard()
         },
@@ -52,7 +52,7 @@ internal fun AboutScreen(onCheckForUpdates: (() -> Unit)? = null) {
                     onClick = onCheckForUpdates)
             }
         }
-        Text("Developer: JohnTheFarm3r", color = Color(0xFF8C8C8C), fontSize = 11.sp, lineHeight = 15.sp,
+        Text("Developer: JohnTheFarm3r", color = Diagram.tone(Color(0xFF8C8C8C)), fontSize = 11.sp, lineHeight = 15.sp,
             modifier = Modifier.padding(horizontal = 4.dp))
     })
 }
@@ -87,15 +87,15 @@ private fun AboutCreditsStage() {
     DiagramStage(270.dp, Modifier.clearAndSetSemantics { contentDescription = description }) {
         DiagramDrawing {
             box(118.dp, 12.dp, 98.dp, 46.dp)
-            line(104.dp, 32.dp, 118.dp, 32.dp, Color(0xFF6A6A6A), 1.dp)
-            line(216.dp, 32.dp, 230.dp, 32.dp, Color(0xFF6A6A6A), 1.dp)
+            line(104.dp, 32.dp, 118.dp, 32.dp, Diagram.tone(Color(0xFF6A6A6A)), 1.dp)
+            line(216.dp, 32.dp, 230.dp, 32.dp, Diagram.tone(Color(0xFF6A6A6A)), 1.dp)
             box(8.dp, 19.dp, 96.dp, 26.dp, 13.dp, CameraColors.Accent, 1.2.dp)
             box(230.dp, 19.dp, 96.dp, 26.dp, 13.dp, CameraColors.Accent, 1.2.dp)
             polyline(listOf(150.dp to 58.dp, 150.dp to 72.dp, 82.dp to 72.dp, 82.dp to 88.dp), CameraColors.Accent)
             arrow(82.dp, 86.dp, 82.dp, 90.dp, CameraColors.Accent)
             box(14.dp, 90.dp, 136.dp, 46.dp)
             arrow(82.dp, 136.dp, 82.dp, 172.dp, CameraColors.Accent)
-            line(82.dp, 154.dp, 94.dp, 154.dp, Color(0xFF6A6A6A), 1.dp)
+            line(82.dp, 154.dp, 94.dp, 154.dp, Diagram.tone(Color(0xFF6A6A6A)), 1.dp)
             box(94.dp, 143.dp, 80.dp, 22.dp, 11.dp, CameraColors.Accent, 1.2.dp, fill = CameraColors.Accent.copy(alpha = .08f))
             box(14.dp, 176.dp, 136.dp, 46.dp)
             arrow(150.dp, 199.dp, 188.dp, 199.dp, CameraColors.Accent)
@@ -122,14 +122,14 @@ private fun AboutCreditsStage() {
                 lineHeight = 11.sp, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
         }
         CreditsText("Unspektrawesome", 202.dp, 176.dp, 116.dp, CameraColors.Text, 11f, FontWeight.SemiBold, translate = false)
-        CreditsText("Unofficial partial port of spektrafilm", 202.dp, 192.dp, 116.dp, Color(0xFFCFCFCF), 8.5f)
+        CreditsText("Unofficial partial port of spektrafilm", 202.dp, 192.dp, 116.dp, Diagram.tone(Color(0xFFCFCFCF)), 8.5f)
         DiagramNumber(1, Modifier.at(109.dp, 4.dp))
         DiagramNumber(2, Modifier.at(5.dp, 82.dp))
         DiagramNumber(3, Modifier.at(165.dp, 136.dp))
         DiagramNumber(4, Modifier.at(231.dp, 112.dp))
         Column(Modifier.at(252.dp, 92.dp).width(78.dp)) {
             DiagramLabel("Not affiliated", null)
-            Text("Name and work belong to its author", color = Color(0xFF8C8C8C), fontSize = 10.sp, lineHeight = 13.sp, maxLines = 4,
+            Text("Name and work belong to its author", color = Diagram.tone(Color(0xFF8C8C8C)), fontSize = 10.sp, lineHeight = 13.sp, maxLines = 4,
                 overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
         }
         CreditsText("Credited work in this app", 36.dp, 245.dp, 108.dp, Diagram.Hint, 9f)

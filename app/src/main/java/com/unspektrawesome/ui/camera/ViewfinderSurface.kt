@@ -28,8 +28,10 @@ internal fun CameraViewport(modifier: Modifier, content: @Composable BoxScope.()
 }
 
 @Composable
-internal fun CameraDock(modifier: Modifier, content: @Composable ColumnScope.() -> Unit) {
-    Column(modifier, horizontalAlignment = Alignment.CenterHorizontally, content = content)
+internal fun CameraDock(modifier: Modifier, overPicture: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
+    androidx.compose.runtime.CompositionLocalProvider(LocalControlsOverPicture provides overPicture) {
+        Column(modifier, horizontalAlignment = Alignment.CenterHorizontally, content = content)
+    }
 }
 
 @Composable

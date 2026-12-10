@@ -112,5 +112,5 @@ internal fun StorageAccessPage(granted: Boolean, unavailable: Boolean = false, o
 
 @Composable
 private fun StorageParagraph(text: String) {
-    Text(text, color = Color(0xFFB0B0B0), fontSize = 12.5.sp, lineHeight = 18.sp)
+    Text(text, color = Diagram.tone(Color(0xFFB0B0B0)), fontSize = 12.5.sp, lineHeight = 18.sp)
 }

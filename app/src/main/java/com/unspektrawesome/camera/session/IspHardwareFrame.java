@@ -21,6 +21,8 @@ public final class IspHardwareFrame implements AutoCloseable {
     public final RawOutput rawOutput;
     /** Decoded RAW row stride, or 0 before the session has seen a RAW frame. */
     public final int rawRowStrideBytes;
+    /** The frame's Android data space, or 0 when the platform does not report one. */
+    public final int dataSpace;
     private final Image image;
     private int references = 1;
     private boolean ownerClosed;
@@ -36,11 +38,21 @@ public final class IspHardwareFrame implements AutoCloseable {
         this.width = image.getWidth();
         this.height = image.getHeight();
         this.format = image.getFormat();
+        int space = 0;
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+            try { space = image.getDataSpace(); } catch (RuntimeException ignored) { }
+        }
+        this.dataSpace = space;
     }
 
-    /** CPU-readable planes, available only for YUV_420_888 frames while a lease is held. */
+    /** Whether the frame holds 16-bit samples with ten significant bits. */
+    public boolean tenBit() {
+        return format == ImageFormat.YCBCR_P010;
+    }
+
+    /** CPU-readable planes, available only for YUV_420_888 and P010 frames while a lease is held. */
     public synchronized Image.Plane[] planes() {
-        if (references == 0 || format != ImageFormat.YUV_420_888) return null;
+        if (references == 0 || format != ImageFormat.YUV_420_888 && format != ImageFormat.YCBCR_P010) return null;
         try { return image.getPlanes(); } catch (RuntimeException ignored) { return null; }
     }
 

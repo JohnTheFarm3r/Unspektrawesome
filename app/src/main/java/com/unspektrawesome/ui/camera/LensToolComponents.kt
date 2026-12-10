@@ -66,7 +66,7 @@ internal fun LensToolDialog(
                   .clickable(interactionSource = null, indication = null, onClick = onDismiss))
               RotatingCameraPanel(LocalCameraWindowRotation.current, maxWidth = 592.dp) {
                 BoxWithConstraints(modifier.fillMaxWidth().fillMaxHeight(.94f).clip(LensToolShape)
-                    .background(CameraColors.Background).background(Color(0xF00C0C0C))
+                    .background(CameraColors.Background).background(Diagram.tone(Color(0xF00C0C0C)))
                     .border(1.dp, Diagram.Border, LensToolShape)
                     .pointerInput(Unit) { detectTapGestures(onTap = {}) }) {
                     val maximumFooterHeight = maxHeight * .45f
@@ -173,7 +173,7 @@ internal fun LensToolActionPair(
 internal fun LensToolNotice(text: String) {
     Row(Modifier.fillMaxWidth().clip(Diagram.ControlShape).background(Diagram.Glass)
         .drawBehind {
-            drawRoundRect(Color(0xFF3A3A3A), cornerRadius = CornerRadius(8.dp.toPx()),
+            drawRoundRect(Diagram.tone(Color(0xFF3A3A3A)), cornerRadius = CornerRadius(8.dp.toPx()),
                 style = Stroke(1.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 3.dp.toPx()))))
         }.padding(horizontal = 10.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         SettingsIcon(SettingsSymbol.Info, Modifier.padding(top = 1.dp).size(13.dp), Diagram.Hint)
@@ -186,7 +186,7 @@ internal fun LensToolNotice(text: String) {
 internal fun LensToolCheck(checked: Boolean, filled: Boolean = false) {
     val shape = RoundedCornerShape(4.dp)
     Box(Modifier.size(18.dp).background(if (checked && filled) CameraColors.Accent else Color.Transparent, shape)
-        .border(1.5.dp, if (checked) CameraColors.Accent else Color(0xFF6A6A6A), shape), contentAlignment = Alignment.Center) {
-        if (checked) SettingsIcon(SettingsSymbol.Check, Modifier.size(12.dp), if (filled) Color.Black else CameraColors.Accent)
+        .border(1.5.dp, if (checked) CameraColors.Accent else Diagram.tone(Color(0xFF6A6A6A)), shape), contentAlignment = Alignment.Center) {
+        if (checked) SettingsIcon(SettingsSymbol.Check, Modifier.size(12.dp), if (filled) CameraColors.OnAccent else CameraColors.Accent)
     }
 }

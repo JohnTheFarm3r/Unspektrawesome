@@ -40,6 +40,7 @@ class PhotoViewerActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        com.unspektrawesome.settings.AppAppearance.paintWindow(this)
         enableEdgeToEdge()
         photoUri = intent.data
         if (photoUri == null) { finish(); return }

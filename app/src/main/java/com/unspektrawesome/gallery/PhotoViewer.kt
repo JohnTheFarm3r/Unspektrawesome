@@ -66,6 +66,15 @@ internal fun PhotoViewer(photos: List<GalleryPhoto>, initialUri: String, jobs: L
             override val pageCount: Int get() = currentPhotos.size
         }
     }
+    // After a rotation the gallery reloads its list, so the viewer can open before the list arrives.
+    // It keeps the saved item until the list contains it, instead of settling on the first item.
+    var located by remember(initialUri) { mutableStateOf(photos.any { it.uri.toString() == selectedMediaUri }) }
+    LaunchedEffect(photos, located) {
+        if (located || photos.isEmpty()) return@LaunchedEffect
+        val index = photos.indexOfFirst { it.uri.toString() == selectedMediaUri }
+        if (index >= 0) pager.scrollToPage(index)
+        located = true
+    }
     val photoKey: (Int) -> Any = remember {
         { index -> currentPhotos.getOrNull(index)?.uri?.toString() ?: index }
     }
@@ -73,7 +82,8 @@ internal fun PhotoViewer(photos: List<GalleryPhoto>, initialUri: String, jobs: L
     var nestedUri by rememberSaveable(initialUri) { mutableStateOf<String?>(null) }
     var lastPageUri by rememberSaveable(initialUri) { mutableStateOf<String?>(null) }
     val settled = currentPhotos.getOrNull(pager.settledPage)
-    LaunchedEffect(settled?.uri, pager.isScrollInProgress) {
+    LaunchedEffect(settled?.uri, pager.isScrollInProgress, located) {
+        if (!located) return@LaunchedEffect
         if (!pager.isScrollInProgress && settled != null) selectedMediaUri = settled.uri.toString()
         if (!pager.isScrollInProgress && settled != null && lastPageUri != settled.uri.toString()) {
             lastPageUri = settled.uri.toString()
@@ -182,7 +192,7 @@ internal fun PhotoViewer(photos: List<GalleryPhoto>, initialUri: String, jobs: L
                     AnimatedVisibility(controlsVisible && !videoPage, modifier = Modifier.align(Alignment.BottomCenter).padding(8.dp),
                         enter = fadeIn(tween(180)), exit = fadeOut(tween(180))) {
                         Column(Modifier.widthIn(max = 600.dp).fillMaxWidth().clip(Diagram.WindowShape)
-                            .background(Color(0xE60C0C0C)).border(1.dp, Diagram.Border, Diagram.WindowShape)
+                            .background(Diagram.tone(Color(0xE60C0C0C))).border(1.dp, Diagram.Border, Diagram.WindowShape)
                             .testTag("Photo viewer floating controls")
                             .onSizeChanged { photoControlsHeight = with(density) { it.height.toDp() } }) {
                             viewerActions { }

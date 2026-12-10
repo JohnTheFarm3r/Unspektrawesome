@@ -29,7 +29,7 @@ internal enum class CameraGuideStep {
 }
 
 internal val CAMERA_GUIDE_STEPS = CameraGuideStep.entries.size
-internal const val CAMERA_GUIDE_REVISION = 62
+internal const val CAMERA_GUIDE_REVISION = 63
 
 private data class CameraGuidePage(val title: String, val description: String)
 
@@ -73,7 +73,7 @@ internal fun CameraGuideOverlay(
         CameraGuideStep.TOP_TOOLS to CameraGuidePage(
             "Top camera tools",
             when {
-                menuOpen -> "Tap JPEG or JPEG+DNG to choose the file format. JPEG+DNG keeps the original RAW alongside the photo. The selected label turns lime. Tap Grid to cycle composition guides and use the timer for delayed photos. Reset look restores defaults after confirmation."
+                menuOpen -> "Tap Format to switch between JPEG and JPEG+DNG. JPEG+DNG keeps the original RAW alongside the photo. Format turns lime while JPEG+DNG is on. Tap Grid to cycle composition guides and use the timer for delayed photos. Reset look restores defaults after confirmation."
                 else -> "Crop: tap a ratio card to apply it. Scroll to Custom to save your own proportions; hold a saved card to edit or delete it. Resolution shows the saved photo size. Crops apply before spektrafilm. Settings > Viewfinder > Framing & controls > Preview behind controls chooses whether large frames extend behind the controls or fit above the dock.\n\nZebra marks deep shadows in blue/black and highlights near clipping in red/white. Histogram toggles the RGB graph; tap the graph to change its size or double-tap to hide it. Both follow VF-S.\n\nThe peaking button between the arrow and Flash enables focus peaking during autofocus. Flash cycles Off, Auto in low light, Always on, and On capture on supported lenses. Sun enables maximum screen brightness in the viewfinder and Gallery, including photo previews. Tap again to follow device brightness in both.\n\nTap the arrow or swipe down in portrait to open the centered quick menu. In landscape, swipe away from the toolbar side toward the viewfinder. If the film panel is open, the first swipe closes it; swipe again to open the quick menu. Swipe back or tap outside to close.\n\nSwipe crop cards sideways and tap a ratio to apply it. Tap Done to close the panel."
             }),
         CameraGuideStep.CREATE_PROFILE to CameraGuidePage("Create a custom profile",

@@ -8,10 +8,13 @@ import com.unspektrawesome.burst.BurstBufferPool
 import com.unspektrawesome.burst.RawFrameCompression
 import com.unspektrawesome.camera.RawFormat
 import com.unspektrawesome.camera.RawOutput
+import com.unspektrawesome.camera.SensorMetadata
 import com.unspektrawesome.camera.session.RawCaptureMetadata
 import com.unspektrawesome.camera.session.RawHardwareFrame
 import com.unspektrawesome.diagnostics.InternalLogRecorder
 import com.unspektrawesome.dsp.HexagonDsp
+import com.unspektrawesome.settings.RawLevelCalibration
+import com.unspektrawesome.vulkan.params.RawShaderParameters
 import java.nio.ByteBuffer
 import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
@@ -19,19 +22,38 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 
-/** Keeps copies of the newest RAW preview frames so a photo can merge the frames before the shutter press. */
+/**
+ * Keeps copies of the newest RAW preview frames so a photo can merge the frames before the shutter press.
+ * Frames of two-byte samples whose white level fits in 10 or 12 bits are kept packed as RAW10 or RAW12, which
+ * holds more frames in the same memory.
+ */
 internal class MultiFrameRing(context: Context) : AutoCloseable {
-    data class Settings(val enabled: Boolean, val frames: Int) {
+    /** [sensor] and [levels] give the white level photos use, which decides whether frames can be packed. */
+    data class Settings(
+        val enabled: Boolean,
+        val frames: Int,
+        val sensor: SensorMetadata? = null,
+        val levels: RawLevelCalibration? = null,
+    ) {
         companion object { val DISABLED = Settings(false, 0) }
     }
 
+    /** [source] is the camera's output; [output] the layout the frame is kept in, packed when it differs. */
     class Frame internal constructor(
         private val storage: BurstBufferPool.Lease,
         val metadata: RawCaptureMetadata,
+        val source: RawOutput,
         val output: RawOutput,
         val rowBytes: Int,
         val captureResult: CaptureResult?,
     ) {
+        /** Highest code the kept layout holds; codes above it were stored as it. */
+        val largestCode: Int get() = when (output.format) {
+            RawFormat.RAW10 -> 1023
+            RawFormat.RAW12 -> 4095
+            RawFormat.RAW_SENSOR -> 65535
+        }
+
         val pixels: ByteBuffer get() = storage.pixels
         val receivedAtMs: Long = SystemClock.elapsedRealtime()
         private var references = 1
@@ -64,6 +86,7 @@ internal class MultiFrameRing(context: Context) : AutoCloseable {
     private var capacity = 0
     private var frameBytes = 0L
     private var requestedFrames = 0
+    private var levels: Pair<SensorMetadata?, RawLevelCalibration?>? = null
 
     val dropped: Long get() = droppedFrames.get()
     val buffered: Int get() = synchronized(lock) { ring.size }
@@ -73,6 +96,12 @@ internal class MultiFrameRing(context: Context) : AutoCloseable {
         if (!settings.enabled || settings.frames < MultiFrameSelection.MIN_FRAMES) {
             if (buffered > 0) reset()
             return
+        }
+        // Packed frames hold codes up to the white level they were kept with, so new levels start a new ring.
+        val frameLevels = settings.sensor to settings.levels
+        if (levels != frameLevels) {
+            if (levels != null) reset()
+            levels = frameLevels
         }
         val width = frame.output.size.width
         if (width % 2 != 0 || frame.output.format == RawFormat.RAW10 && width % 4 != 0) return
@@ -93,9 +122,12 @@ internal class MultiFrameRing(context: Context) : AutoCloseable {
     }
 
     private fun copy(frame: RawHardwareFrame, settings: Settings, token: Long) {
-        val output = frame.output
-        val width = output.size.width
-        val height = output.size.height
+        val source = frame.output
+        val width = source.size.width
+        val height = source.size.height
+        val kept = keptFormat(frame, settings)
+        val output = if (kept == source.format) source
+            else RawOutput(kept, source.size, source.minimumFrameDurationNs, source.stallDurationNs, source.maximumResolutionMode)
         val rowBytes = packedRowBytes(width, output.format)
         val size = rowBytes.toLong() * height
         if (size > Int.MAX_VALUE) return
@@ -106,9 +138,17 @@ internal class MultiFrameRing(context: Context) : AutoCloseable {
             buffers.acquire(size.toInt())
         } ?: run { droppedFrames.incrementAndGet(); return }
         val entry = try {
-            if (!HexagonDsp.copyRows(frame.hardwareBuffer, frame.packedRawBytes, storage.pixels, rowBytes, height, frame.rowStrideBytes))
-                RawFrameCompression.copy(frame.packedRawBytes, storage.pixels, width, height, frame.rowStrideBytes, output.format.ordinal)
-            Frame(storage, frame.metadata, output, rowBytes, frame.captureResult)
+            val copied = if (output === source)
+                HexagonDsp.copyRows(frame.hardwareBuffer, frame.packedRawBytes, storage.pixels, rowBytes, height, frame.rowStrideBytes)
+            else HexagonDsp.packRows(frame.hardwareBuffer, frame.packedRawBytes, storage.pixels, width, height,
+                frame.rowStrideBytes, output.format.ordinal)
+            if (copied == HexagonDsp.ROWS_MEMORY_REFUSED) storage.refusedByDsp()
+            if (copied != HexagonDsp.ROWS_COPIED) {
+                if (output === source)
+                    RawFrameCompression.copy(frame.packedRawBytes, storage.pixels, width, height, frame.rowStrideBytes, output.format.ordinal)
+                else RawFrameCompression.pack(frame.packedRawBytes, storage.pixels, width, height, frame.rowStrideBytes, output.format.ordinal)
+            }
+            Frame(storage, frame.metadata, source, output, rowBytes, frame.captureResult)
         } catch (error: Throwable) {
             storage.close()
             throw error
@@ -191,6 +231,21 @@ internal class MultiFrameRing(context: Context) : AutoCloseable {
         reset()
         copier.shutdown()
         synchronized(lock) { buffers.close() }
+    }
+
+    /** The layout a frame is kept in: RAW10 or RAW12 for two-byte samples whose white level fits, else the camera's. */
+    private fun keptFormat(frame: RawHardwareFrame, settings: Settings): RawFormat {
+        val format = frame.output.format
+        val sensor = settings.sensor ?: return format
+        val levels = settings.levels ?: return format
+        if (format != RawFormat.RAW_SENSOR) return format
+        val white = RawShaderParameters.whiteLevel(sensor, frame.metadata, levels) ?: return format
+        val width = frame.output.size.width
+        return when {
+            white <= 1023 && width % 4 == 0 -> RawFormat.RAW10
+            white <= 4095 && width % 2 == 0 -> RawFormat.RAW12
+            else -> format
+        }
     }
 
     companion object {

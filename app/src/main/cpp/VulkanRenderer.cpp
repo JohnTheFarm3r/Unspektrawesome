@@ -606,6 +606,12 @@ public:
         gpuPerformanceAllowed_.store(allowed, std::memory_order_relaxed);
     }
 
+    // Time one camera frame may take, so slower helpers can be replaced before they lower the frame rate.
+    void setFrameBudgetNs(int64_t budgetNs)
+    {
+        frameBudgetNs_.store(std::max<int64_t>(0, budgetNs), std::memory_order_relaxed);
+    }
+
     void setGpuPerformanceActive(bool active)
     {
         std::lock_guard<std::mutex> operationLock(operationMutex_);
@@ -912,6 +918,7 @@ public:
         bool submitted = false;
         bool rawSubmitted = false;
         DspCellJoin dspJoin;
+        std::array<uint64_t, 12> dspCellsKey{};
         // Waits for a DSP remosaic when render() leaves early, and ends its read of a mapped upload.
         struct DspRemosaicJoin {
             DspRemosaic* remosaic = nullptr;
@@ -1164,8 +1171,9 @@ public:
             const float footprint = std::max(
                 previewGeometry.sourceCrop[2] * pathWidth / sourceWidth,
                 previewGeometry.sourceCrop[3] * pathHeight / sourceHeight);
-            const bool recordingDownsample = recordingProcessing && downsamplingRaw;
-            const bool recordingNative = recordingProcessing && !downsamplingRaw && (!stabilized || stabilizedTwoStage);
+            // ISP frames are already demosaicked; only the ISP program reads them.
+            const bool recordingDownsample = recordingProcessing && downsamplingRaw && !ispInput;
+            const bool recordingNative = recordingProcessing && !downsamplingRaw && (!stabilized || stabilizedTwoStage) && !ispInput;
             frame.computeDescriptorsDirty |= frame.stabilizedStage.active != stabilizedTwoStage;
             frame.stabilizedStage.active = stabilizedTwoStage;
             bool recordingTile = false;
@@ -1266,12 +1274,17 @@ public:
             const bool dspEligible = cellsInput && (!stabilized || recordingDownsample || (stabilizedTwoStage && recordingNative));
             const float cellFootprint = std::max(previewGeometry.sourceCrop[2] * rawParameters.dimensions[0] / sourceWidth,
                 previewGeometry.sourceCrop[3] * rawParameters.dimensions[1] / sourceHeight);
-            const int cellStep = recordingDownsample ? 2 :
+            // The recording filter reads every Bayer quad. At large reductions in the viewfinder, cells
+            // average blocks of at most half an output pixel instead, so the filter reads a fraction of
+            // the cells with nearly the same result. Recordings and the exposure zebra, which must see
+            // single clipped sites, keep every quad.
+            const int cellStep = recordingDownsample ?
+                (videoOutput_ || frame.exposureZebra > 0.5f ? 2 : std::max(2, static_cast<int>(std::floor(cellFootprint * 0.25f)) * 2)) :
                 std::max(2, static_cast<int>(std::ceil(cellFootprint * 0.5f)) * 2);
             // The DSP builds the cells from the CPU-visible RAW plane, which leaves the GPU free.
             if (dspEligible && packedRawBytesObject &&
                 DspCellBuilder::supports(rawParameters.dimensions[0], rawParameters.dimensions[1], cellStep,
-                    rawParameters.layoutInfo[1], previewGeometry.rawBounds, hotPixelRemoval > 0.5f, recordingNative) &&
+                    rawParameters.layoutInfo[1], previewGeometry.rawBounds, hotPixelRemoval > 0.5f) &&
                 dspCellRawPreview() &&
                 std::find(rejectedDspImports_.begin(), rejectedDspImports_.end(), cameraImportKey) == rejectedDspImports_.end()) {
                 try {
@@ -1288,6 +1301,7 @@ public:
                     frame.bayerCells = true;
                     // The DSP may still be writing the cells; render() waits before submitting GPU work.
                     dspJoin.builder = frame.dspCells.get();
+                    dspCellsKey = cameraImportKey;
                     timing.cameraGpuMs = 0.0;
                     imported = true;
                     if (reportedDspFormat_ != rawParameters.layoutInfo[1]) {
@@ -1311,6 +1325,7 @@ public:
                             rawParameters.layoutInfo[0], error.what());
                     } else {
                         noteDspFailure(error.what());
+                        noteDspCellPace(cameraImportKey, std::numeric_limits<double>::infinity());
                     }
                 }
             }
@@ -1680,6 +1695,8 @@ public:
                 }
                 if (built) dspFailures_ = 0;
                 dspCellsReady = built;
+                // A failed or timed-out frame counts as one that missed its time.
+                noteDspCellPace(dspCellsKey, built ? builder->dspMs() : std::numeric_limits<double>::infinity());
                 timing.dspMs = builder->dspMs();
                 timing.dspComputeMs = builder->dspComputeMs();
                 timing.dspWaitMs = builder->waitMs();
@@ -2405,6 +2422,462 @@ public:
         }
     }
 
+    // Look editor. editorDevelop runs the photo's RAW stage once and keeps the developed image; editorGrade then
+    // re-runs only the film stage, and only when the look changed, and reads back any part of the picture scaled to
+    // the bitmap. The photo export above is not involved.
+    struct EditorImage {
+        VkImage image = VK_NULL_HANDLE;
+        VkDeviceMemory memory = VK_NULL_HANDLE;
+        uint32_t width = 0;
+        uint32_t height = 0;
+        bool initialized = false;
+    };
+
+    bool editorDevelop(
+        JNIEnv* environment,
+        jobject packedRawBytesObject,
+        jobject rawParametersObject,
+        jobject rawColorParametersObject,
+        jobject geometryParametersObject,
+        jobject lensShadingObject)
+    {
+        const auto started = std::chrono::steady_clock::now();
+        std::lock_guard<std::mutex> operationLock(operationMutex_);
+        camera_gpu::ExportScope exportScope(true, 0);
+        bool rawSubmitted = false;
+        editorDeveloped_ = false;
+        editorGraded_ = false;
+        try {
+            if (device_ == VK_NULL_HANDLE) {
+                selectDeviceAndQueue();
+                createDeviceResources();
+            }
+            pipelineCache_.refresh();
+            void* rawAddress = environment->GetDirectBufferAddress(rawParametersObject);
+            jlong rawCapacity = environment->GetDirectBufferCapacity(rawParametersObject);
+            void* spektraAddress = environment->GetDirectBufferAddress(rawColorParametersObject);
+            jlong spektraCapacity = environment->GetDirectBufferCapacity(rawColorParametersObject);
+            void* geometryAddress = environment->GetDirectBufferAddress(geometryParametersObject);
+            jlong geometryCapacity = environment->GetDirectBufferCapacity(geometryParametersObject);
+            if (packedRawBytesObject == nullptr || rawAddress == nullptr ||
+                (rawCapacity != 64 && rawCapacity < static_cast<jlong>(kRawParametersSize)))
+                throw std::runtime_error("RAW parameters must be a direct ByteBuffer of at least 64 bytes");
+            if (spektraAddress == nullptr || spektraCapacity < static_cast<jlong>(kRawColorParametersSize))
+                throw std::runtime_error("RAW color parameters must be a direct ByteBuffer of at least 144 bytes");
+
+            RawParameters rawParameters{};
+            std::memcpy(&rawParameters, rawAddress, std::min(static_cast<size_t>(rawCapacity), sizeof(rawParameters)));
+            if (rawCapacity == 64) rawParameters.remosaic[1] = rawParameters.layoutInfo[2];
+            validateRawParameters(rawParameters);
+            auto geometryParameters = readGeometry(geometryAddress, geometryCapacity, rawParameters);
+            if (geometryParameters.transform[0] < 0 || geometryParameters.transform[0] > 3 ||
+                geometryParameters.transform[2] <= 0 || geometryParameters.transform[3] <= 0)
+                throw std::runtime_error("Capture geometry has an invalid transform or output size");
+            for (float value : geometryParameters.sourceCrop) {
+                if (!std::isfinite(value)) throw std::runtime_error("Capture source crop must be finite");
+            }
+            if (geometryParameters.sourceCrop[0] < -0.0001f || geometryParameters.sourceCrop[1] < -0.0001f ||
+                geometryParameters.sourceCrop[2] <= 0.0f || geometryParameters.sourceCrop[3] <= 0.0f ||
+                geometryParameters.sourceCrop[0] + geometryParameters.sourceCrop[2] > 1.0001f ||
+                geometryParameters.sourceCrop[1] + geometryParameters.sourceCrop[3] > 1.0001f)
+                throw std::runtime_error("Capture source crop must stay within normalized RAW bounds");
+            geometryParameters.sourceCrop[0] = std::max(geometryParameters.sourceCrop[0], 0.0f);
+            geometryParameters.sourceCrop[1] = std::max(geometryParameters.sourceCrop[1], 0.0f);
+            validateRawBounds(geometryParameters, rawParameters);
+            const uint32_t rawWidth = static_cast<uint32_t>(geometryParameters.rawBounds[2]);
+            const uint32_t rawHeight = static_cast<uint32_t>(geometryParameters.rawBounds[3]);
+            const uint32_t outputWidth = static_cast<uint32_t>(geometryParameters.transform[2]);
+            const uint32_t outputHeight = static_cast<uint32_t>(geometryParameters.transform[3]);
+            rawParameters.dimensions[2] = static_cast<int32_t>(outputWidth);
+            rawParameters.dimensions[3] = static_cast<int32_t>(outputHeight);
+
+            std::array<std::byte, kRawColorParametersSize> spektraParameters{};
+            std::memcpy(spektraParameters.data(), spektraAddress, spektraParameters.size());
+            float shadingWidthValue = 0.0f;
+            float shadingHeightValue = 0.0f;
+            std::memcpy(&shadingWidthValue, spektraParameters.data() + 136, sizeof(float));
+            std::memcpy(&shadingHeightValue, spektraParameters.data() + 140, sizeof(float));
+            const uint32_t shadingWidth = checkedMapDimension(shadingWidthValue, "Lens shading width");
+            const uint32_t shadingHeight = checkedMapDimension(shadingHeightValue, "Lens shading height");
+            if ((shadingWidth == 0) != (shadingHeight == 0))
+                throw std::runtime_error("Lens shading width and height must both be zero or positive");
+            const uint64_t shadingTexels = static_cast<uint64_t>(shadingWidth) * shadingHeight;
+            if (shadingTexels > 1024u * 1024u) throw std::runtime_error("Lens shading map is unreasonably large");
+            VkDeviceSize shadingBytes = shadingTexels == 0 ? sizeof(float) * 4 : shadingTexels * sizeof(float) * 4;
+            void* shadingAddress = lensShadingObject == nullptr ? nullptr : environment->GetDirectBufferAddress(lensShadingObject);
+            const jlong shadingCapacity = lensShadingObject == nullptr ? -1 : environment->GetDirectBufferCapacity(lensShadingObject);
+            if (shadingTexels > 0 && (shadingAddress == nullptr || shadingCapacity < static_cast<jlong>(shadingBytes)))
+                throw std::runtime_error("Lens shading map must contain width times height interleaved R, G-even, G-odd, B float gains");
+
+            Frame& frame = captureFrame_;
+            frame.useSpektraOutput = false;
+            require(vkWaitForFences(device_, 1, &frame.fence, VK_TRUE, std::numeric_limits<uint64_t>::max()),
+                    "vkWaitForFences for editor develop");
+            releaseImportedBuffer(frame);
+            ensureCaptureResources(outputWidth, outputHeight, false);
+            // The editor reads back through its own smaller images, so the full-size readback copies can go.
+            dropCaptureReadback();
+            std::memcpy(&captureChromaStrength_, spektraParameters.data() + 112, sizeof(float));
+            if (!std::isfinite(captureChromaStrength_) || captureChromaStrength_ < 0.0f || captureChromaStrength_ > 1.0f)
+                throw std::runtime_error("Capture chroma denoise strength must be between 0 and 1");
+            if (captureChromaStrength_ > 0.001f) ensureChromaDenoiseResources();
+            float recovery = 0.0f;
+            std::memcpy(&recovery, spektraParameters.data() + 76, sizeof(float));
+            captureHighlightRecovery_ = recovery > 0.5f;
+            ensureAmazeResources(rawWidth, rawHeight);
+            ensureHighlightRecoveryResources();
+            std::memcpy(&frame.shadowStrength, spektraParameters.data() + 108, sizeof(float));
+            if (frame.shadowStrength > 0.001f) ensureShadowResources(frame, rawWidth, rawHeight, false);
+            shadingBytes = calibrationTableBytes(spektraParameters, shadingTexels, shadingAddress, shadingCapacity);
+            updateLensShadingBuffer(frame,
+                shadingTexels > 0 || shadingBytes > sizeof(float) * 4 ? shadingAddress : nullptr, shadingBytes);
+            float hotPixelRemoval = 0.0f;
+            std::memcpy(&hotPixelRemoval, spektraParameters.data() + 12, sizeof(float));
+            importRawBuffer(environment, nullptr, packedRawBytesObject, rawParameters, frame, nullptr, nullptr, false);
+            frame.remosaicOnDsp = false;
+            frame.hotPixelsOnDsp = false;
+            finishPackedRawUpload(frame);
+            prepareHotPixels(frame, rawParameters, hotPixelRemoval > 0.5f);
+            prepareRemosaic(frame, rawParameters);
+            frame.pendingRawUpload = {};
+            const int32_t croppedCfa = rawParameters.layoutInfo[2] ^ (geometryParameters.rawBounds[0] & 1) ^
+                ((geometryParameters.rawBounds[1] & 1) << 1);
+            ensureAmazePipelines(croppedCfa, processedRawKind(frame) == RawImportKind::Image ? 1u : 0u);
+            if (captureColorPipeline_ == VK_NULL_HANDLE)
+                captureColorPipeline_ = createComputeProgram(kCaptureColorSpirv.data(), kCaptureColorSpirv.size(), nullptr);
+            std::memcpy(frame.rawMapped, &rawParameters, sizeof(rawParameters));
+            std::memcpy(frame.spektraMapped, spektraParameters.data(), spektraParameters.size());
+            std::memcpy(frame.geometryMapped, &geometryParameters, sizeof(geometryParameters));
+            updateCaptureDescriptor(frame);
+            updateShadowDescriptors(frame, false);
+            updateAmazeDescriptors(frame);
+
+            require(vkResetCommandBuffer(frame.commandBuffer, 0), "vkResetCommandBuffer for editor develop");
+            const VkImage developed = recordCaptureCommands(frame);
+            VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO};
+            submit.commandBufferCount = 1;
+            submit.pCommandBuffers = &frame.commandBuffer;
+            require(vkResetFences(device_, 1, &frame.fence), "vkResetFences for editor develop");
+            VkResult submitResult;
+            {
+                std::lock_guard<std::recursive_mutex> queueLock(queueMutex_);
+                submitResult = vkQueueSubmit(queue_, 1, &submit, frame.fence);
+            }
+            if (submitResult != VK_SUCCESS) {
+                restoreSignaledFence(frame);
+                require(submitResult, "vkQueueSubmit for editor develop");
+            }
+            rawSubmitted = true;
+            require(vkWaitForFences(device_, 1, &frame.fence, VK_TRUE, std::numeric_limits<uint64_t>::max()),
+                    "vkWaitForFences for editor develop");
+            releaseImportedBuffer(frame);
+            destroyAmazeResources();
+            destroyShadowResources(frame);
+            destroyPackedRawBuffer(frame);
+            destroyRawBufferResources(frame.remosaic);
+            destroyRawBufferResources(frame.hotPixels);
+            editorDevelopedImage_ = developed;
+            editorDeveloped_ = true;
+            recordNativeDiagnostic(ANDROID_LOG_INFO, "EditorPipeline", "renderer=%p stage=developed output=%ux%u elapsed_ms=%.1f",
+                static_cast<void*>(this), outputWidth, outputHeight,
+                std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count());
+            pipelineCache_.save();
+            return true;
+        } catch (const std::exception& error) {
+            releaseImportedBuffer(captureFrame_);
+            if (!rawSubmitted) {
+                captureInitialized_ = false;
+                captureSpektraLayoutInitialized_ = false;
+                amazeLayoutsInitialized_ = false;
+                hrLayoutsInitialized_ = false;
+                chromaInitialized_ = false;
+            }
+            if (device_ != VK_NULL_HANDLE && captureFrame_.fence != VK_NULL_HANDLE &&
+                vkGetFenceStatus(device_, captureFrame_.fence) == VK_SUCCESS) {
+                editorReleaseLocked();
+            }
+            setDiagnostic(error.what());
+            return false;
+        }
+    }
+
+    // Renders [viewX, viewY, viewWidth, viewHeight] (fractions of the picture) of the developed image with the
+    // film look into the bitmap. The film stage runs again only when the look, time or quality changed; [preview]
+    // uses the viewfinder's quicker film path instead of the saved photo's.
+    bool editorGrade(JNIEnv* environment, jobject spektraFilmParametersObject, double timeSeconds, jobject bitmapObject,
+        float viewX, float viewY, float viewWidth, float viewHeight, bool preview)
+    {
+        const auto started = std::chrono::steady_clock::now();
+        std::lock_guard<std::mutex> operationLock(operationMutex_);
+        camera_gpu::ExportScope exportScope(true, 0);
+        struct BitmapLock {
+            JNIEnv* environment;
+            jobject bitmap = nullptr;
+            ~BitmapLock() { if (bitmap != nullptr) AndroidBitmap_unlockPixels(environment, bitmap); }
+        } bitmapLock{environment};
+        if (!editorDeveloped_ || device_ == VK_NULL_HANDLE) {
+            setDiagnostic("The editor has no developed RAW");
+            return false;
+        }
+        try {
+            void* filmAddress = environment->GetDirectBufferAddress(spektraFilmParametersObject);
+            const jlong filmCapacity = environment->GetDirectBufferCapacity(spektraFilmParametersObject);
+            if (filmAddress == nullptr || filmCapacity < static_cast<jlong>(kSpektraFilmParametersSize))
+                throw std::runtime_error("SpektraFilm parameters must be a direct ByteBuffer of at least 648 bytes");
+            std::array<std::byte, kSpektraFilmParametersSize> film{};
+            std::memcpy(film.data(), filmAddress, film.size());
+            int32_t filmEnabled = 0;
+            std::memcpy(&filmEnabled, film.data(), sizeof(filmEnabled));
+
+            AndroidBitmapInfo info{};
+            void* pixels = nullptr;
+            if (AndroidBitmap_getInfo(environment, bitmapObject, &info) != ANDROID_BITMAP_RESULT_SUCCESS ||
+                info.format != ANDROID_BITMAP_FORMAT_RGBA_8888 || info.stride != info.width * 4u ||
+                info.width == 0 || info.height == 0 ||
+                AndroidBitmap_lockPixels(environment, bitmapObject, &pixels) != ANDROID_BITMAP_RESULT_SUCCESS)
+                throw std::runtime_error("Capture requires a mutable tightly packed RGBA8 bitmap");
+            bitmapLock.bitmap = bitmapObject;
+
+            const bool filmChanged = filmEnabled != 0 &&
+                (!editorGraded_ || editorGradedTime_ != timeSeconds || editorGradedPreview_ != preview || std::memcmp(editorGradedFilm_.data(), film.data(), film.size()) != 0);
+            if (filmChanged) {
+                editorGraded_ = false;
+                const char* spektraError = nullptr;
+                if (!SpektraFilmRenderVulkanImagesWithRendererNative(spektraRenderer_.get(), editorDevelopedImage_,
+                        captureSpektraImage_, captureWidth_, captureHeight_, film.data(), film.size(), timeSeconds, preview,
+                        &spektraError))
+                    throw std::runtime_error(std::string("Editor film render failed: ") +
+                        (spektraError ? spektraError : "unknown native error"));
+                editorGradedFilm_ = film;
+                editorGradedTime_ = timeSeconds;
+                editorGradedPreview_ = preview;
+                editorGraded_ = true;
+            }
+            const VkImage source = filmEnabled != 0 ? captureSpektraImage_ : editorDevelopedImage_;
+
+            const auto clampView = [](float value) { return std::isfinite(value) ? std::clamp(value, 0.0f, 1.0f) : 0.0f; };
+            const int32_t left = static_cast<int32_t>(std::floor(clampView(viewX) * captureWidth_));
+            const int32_t top = static_cast<int32_t>(std::floor(clampView(viewY) * captureHeight_));
+            const int32_t right = std::max(left + 1, std::min(static_cast<int32_t>(captureWidth_),
+                static_cast<int32_t>(std::ceil(clampView(viewX + viewWidth) * captureWidth_))));
+            const int32_t bottom = std::max(top + 1, std::min(static_cast<int32_t>(captureHeight_),
+                static_cast<int32_t>(std::ceil(clampView(viewY + viewHeight) * captureHeight_))));
+
+            // Steps from the visible part down to the bitmap. Every step after the first halves the size, so the
+            // result averages the pixels it covers instead of skipping them.
+            std::vector<std::pair<uint32_t, uint32_t>> steps;
+            {
+                const double factor = std::max(double(right - left) / info.width, double(bottom - top) / info.height);
+                int levels = factor > 4.0 ? static_cast<int>(std::ceil(std::log2(factor))) - 2 : 0;
+                for (int level = levels; level >= 1; --level)
+                    steps.emplace_back(info.width << level, info.height << level);
+            }
+            steps.emplace_back(info.width, info.height);
+            ensureEditorReadback(steps, info.width, info.height);
+
+            Frame& frame = captureFrame_;
+            require(vkWaitForFences(device_, 1, &frame.fence, VK_TRUE, std::numeric_limits<uint64_t>::max()),
+                    "vkWaitForFences for editor readback");
+            require(vkResetCommandBuffer(frame.commandBuffer, 0), "vkResetCommandBuffer for editor readback");
+            recordEditorReadback(frame.commandBuffer, source, {left, top, right, bottom}, info.width, info.height);
+            VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO};
+            submit.commandBufferCount = 1;
+            submit.pCommandBuffers = &frame.commandBuffer;
+            require(vkResetFences(device_, 1, &frame.fence), "vkResetFences for editor readback");
+            VkResult submitResult;
+            {
+                std::lock_guard<std::recursive_mutex> queueLock(queueMutex_);
+                submitResult = vkQueueSubmit(queue_, 1, &submit, frame.fence);
+            }
+            if (submitResult != VK_SUCCESS) {
+                restoreSignaledFence(frame);
+                require(submitResult, "vkQueueSubmit for editor readback");
+            }
+            require(vkWaitForFences(device_, 1, &frame.fence, VK_TRUE, std::numeric_limits<uint64_t>::max()),
+                    "vkWaitForFences for editor readback");
+            std::memcpy(pixels, editorStagingMapped_, static_cast<size_t>(info.width) * info.height * 4u);
+            recordNativeDiagnostic(ANDROID_LOG_INFO, "EditorPipeline",
+                "renderer=%p stage=graded film=%d view=%dx%d output=%ux%u steps=%zu elapsed_ms=%.1f",
+                static_cast<void*>(this), filmChanged ? 1 : 0, right - left, bottom - top, info.width, info.height,
+                steps.size(), std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count());
+            return true;
+        } catch (const std::exception& error) {
+            editorGraded_ = false;
+            setDiagnostic(error.what());
+            return false;
+        }
+    }
+
+    void editorRelease()
+    {
+        std::lock_guard<std::mutex> operationLock(operationMutex_);
+        if (device_ == VK_NULL_HANDLE) return;
+        if (captureFrame_.fence != VK_NULL_HANDLE)
+            vkWaitForFences(device_, 1, &captureFrame_.fence, VK_TRUE, std::numeric_limits<uint64_t>::max());
+        editorReleaseLocked();
+    }
+
+    void editorReleaseLocked()
+    {
+        editorDeveloped_ = false;
+        editorGraded_ = false;
+        editorDevelopedImage_ = VK_NULL_HANDLE;
+        destroyEditorReadback();
+        releaseCaptureWorkingResources();
+    }
+
+    void dropCaptureReadback()
+    {
+        if (captureStagingMapped_ != nullptr) vkUnmapMemory(device_, captureStagingMemory_);
+        if (captureStaging_ != VK_NULL_HANDLE) vkDestroyBuffer(device_, captureStaging_, nullptr);
+        if (captureStagingMemory_ != VK_NULL_HANDLE) vkFreeMemory(device_, captureStagingMemory_, nullptr);
+        if (captureReadbackImage_ != VK_NULL_HANDLE) vkDestroyImage(device_, captureReadbackImage_, nullptr);
+        if (captureReadbackMemory_ != VK_NULL_HANDLE) vkFreeMemory(device_, captureReadbackMemory_, nullptr);
+        captureStagingMapped_ = nullptr;
+        captureStaging_ = VK_NULL_HANDLE;
+        captureStagingMemory_ = VK_NULL_HANDLE;
+        captureReadbackImage_ = VK_NULL_HANDLE;
+        captureReadbackMemory_ = VK_NULL_HANDLE;
+        captureReadbackInitialized_ = false;
+    }
+
+    void ensureEditorReadback(const std::vector<std::pair<uint32_t, uint32_t>>& steps, uint32_t width, uint32_t height)
+    {
+        bool same = editorSteps_.size() == steps.size();
+        for (size_t index = 0; same && index < steps.size(); ++index)
+            same = editorSteps_[index].width == steps[index].first && editorSteps_[index].height == steps[index].second;
+        if (!same) {
+            for (auto& step : editorSteps_) destroyEditorImage(step);
+            editorSteps_.assign(steps.size(), {});
+            for (size_t index = 0; index < steps.size(); ++index) {
+                EditorImage& step = editorSteps_[index];
+                VkImageCreateInfo imageInfo{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
+                imageInfo.imageType = VK_IMAGE_TYPE_2D;
+                imageInfo.format = VK_FORMAT_R8G8B8A8_UNORM;
+                imageInfo.extent = {steps[index].first, steps[index].second, 1};
+                imageInfo.mipLevels = 1;
+                imageInfo.arrayLayers = 1;
+                imageInfo.samples = VK_SAMPLE_COUNT_1_BIT;
+                imageInfo.tiling = VK_IMAGE_TILING_OPTIMAL;
+                imageInfo.usage = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+                imageInfo.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+                imageInfo.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+                require(vkCreateImage(device_, &imageInfo, nullptr, &step.image), "vkCreateImage for editor readback");
+                VkMemoryRequirements requirements{};
+                vkGetImageMemoryRequirements(device_, step.image, &requirements);
+                VkMemoryAllocateInfo allocation{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+                allocation.allocationSize = requirements.size;
+                allocation.memoryTypeIndex = memoryType(requirements.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+                require(vkAllocateMemory(device_, &allocation, nullptr, &step.memory), "vkAllocateMemory for editor readback");
+                require(vkBindImageMemory(device_, step.image, step.memory, 0), "vkBindImageMemory for editor readback");
+                step.width = steps[index].first;
+                step.height = steps[index].second;
+            }
+        }
+        const VkDeviceSize stagingSize = VkDeviceSize(width) * height * 4u;
+        if (editorStagingSize_ != stagingSize) {
+            destroyEditorStaging();
+            makeBuffer(stagingSize, VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+                VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
+                editorStaging_, editorStagingMemory_, &editorStagingMapped_);
+            editorStagingSize_ = stagingSize;
+        }
+    }
+
+    void recordEditorReadback(VkCommandBuffer command, VkImage source, std::array<int32_t, 4> region,
+        uint32_t width, uint32_t height)
+    {
+        VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+        begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+        require(vkBeginCommandBuffer(command, &begin), "vkBeginCommandBuffer for editor readback");
+        const VkImageSubresourceRange range{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+        const auto barrier = [&](VkImage image, VkAccessFlags srcAccess, VkAccessFlags dstAccess, VkImageLayout from,
+                                 VkImageLayout to, VkPipelineStageFlags srcStage, VkPipelineStageFlags dstStage) {
+            VkImageMemoryBarrier value{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+            value.srcAccessMask = srcAccess;
+            value.dstAccessMask = dstAccess;
+            value.oldLayout = from;
+            value.newLayout = to;
+            value.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+            value.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+            value.image = image;
+            value.subresourceRange = range;
+            vkCmdPipelineBarrier(command, srcStage, dstStage, 0, 0, nullptr, 0, nullptr, 1, &value);
+        };
+        barrier(source, VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_SHADER_READ_BIT, VK_ACCESS_TRANSFER_READ_BIT,
+            VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+            VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT);
+        VkImage from = source;
+        VkOffset3D fromStart{region[0], region[1], 0};
+        VkOffset3D fromEnd{region[2], region[3], 1};
+        for (EditorImage& step : editorSteps_) {
+            barrier(step.image, step.initialized ? VK_ACCESS_TRANSFER_READ_BIT : 0, VK_ACCESS_TRANSFER_WRITE_BIT,
+                step.initialized ? VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL : VK_IMAGE_LAYOUT_UNDEFINED,
+                VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                step.initialized ? VK_PIPELINE_STAGE_TRANSFER_BIT : VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
+                VK_PIPELINE_STAGE_TRANSFER_BIT);
+            VkImageBlit blit{};
+            blit.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+            blit.srcOffsets[0] = fromStart;
+            blit.srcOffsets[1] = fromEnd;
+            blit.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+            blit.dstOffsets[1] = {static_cast<int32_t>(step.width), static_cast<int32_t>(step.height), 1};
+            vkCmdBlitImage(command, from, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, step.image,
+                VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &blit, VK_FILTER_LINEAR);
+            barrier(step.image, VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_TRANSFER_READ_BIT,
+                VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT);
+            step.initialized = true;
+            from = step.image;
+            fromStart = {0, 0, 0};
+            fromEnd = {static_cast<int32_t>(step.width), static_cast<int32_t>(step.height), 1};
+        }
+        VkBufferImageCopy copy{};
+        copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+        copy.imageExtent = {width, height, 1};
+        vkCmdCopyImageToBuffer(command, editorSteps_.back().image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+            editorStaging_, 1, &copy);
+        barrier(source, VK_ACCESS_TRANSFER_READ_BIT, VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT,
+            VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_GENERAL,
+            VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT);
+        VkBufferMemoryBarrier stagingForHost{VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER};
+        stagingForHost.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+        stagingForHost.dstAccessMask = VK_ACCESS_HOST_READ_BIT;
+        stagingForHost.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        stagingForHost.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        stagingForHost.buffer = editorStaging_;
+        stagingForHost.size = VK_WHOLE_SIZE;
+        vkCmdPipelineBarrier(command, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT, 0, 0, nullptr,
+            1, &stagingForHost, 0, nullptr);
+        require(vkEndCommandBuffer(command), "vkEndCommandBuffer for editor readback");
+    }
+
+    void destroyEditorImage(EditorImage& image)
+    {
+        if (image.image != VK_NULL_HANDLE) vkDestroyImage(device_, image.image, nullptr);
+        if (image.memory != VK_NULL_HANDLE) vkFreeMemory(device_, image.memory, nullptr);
+        image = {};
+    }
+
+    void destroyEditorStaging()
+    {
+        if (editorStagingMapped_ != nullptr) vkUnmapMemory(device_, editorStagingMemory_);
+        if (editorStaging_ != VK_NULL_HANDLE) vkDestroyBuffer(device_, editorStaging_, nullptr);
+        if (editorStagingMemory_ != VK_NULL_HANDLE) vkFreeMemory(device_, editorStagingMemory_, nullptr);
+        editorStagingMapped_ = nullptr;
+        editorStaging_ = VK_NULL_HANDLE;
+        editorStagingMemory_ = VK_NULL_HANDLE;
+        editorStagingSize_ = 0;
+    }
+
+    void destroyEditorReadback()
+    {
+        if (device_ == VK_NULL_HANDLE) return;
+        for (auto& step : editorSteps_) destroyEditorImage(step);
+        editorSteps_.clear();
+        destroyEditorStaging();
+    }
+
     std::string diagnostic() const
     {
         std::lock_guard<std::mutex> lock(diagnosticMutex_);
@@ -3102,6 +3575,8 @@ private:
             IspParameters isp{};
             std::memcpy(&isp, frame.ispMapped, sizeof(isp));
             const int32_t flags = isp.source[2];
+            // The DSP meter reads 8-bit planes with the 8-bit tone curve only.
+            if ((flags & (kIspSixteenBit | kIspHlg | kIspBt2020)) != 0) return false;
             int32_t model = 0;
             if ((flags & kIspDriverRgb) != 0) {
                 if (isp_.key.model < VK_SAMPLER_YCBCR_MODEL_CONVERSION_YCBCR_709 ||
@@ -4624,6 +5099,29 @@ private:
         recordNativeDiagnostic(ANDROID_LOG_WARN, "RawPreviewPerf", "DSP paused for 2 seconds after repeated failures");
     }
 
+    // The DSP builds cells alongside the GPU, so it only helps while it keeps up with the camera. A camera setup
+    // whose cells take longer than a frame, for example a full-resolution sensor mode, or keep failing, for
+    // example while other DSP work fills the DSP, moves to the GPU cells.
+    void noteDspCellPace(const std::array<uint64_t, 12>& key, double dspMs)
+    {
+        const int64_t budgetNs = frameBudgetNs_.load(std::memory_order_relaxed);
+        if (key != dspPaceKey_) {
+            dspPaceKey_ = key;
+            dspSlowFrames_ = 0;
+        }
+        if (budgetNs <= 0 || dspMs * 1'000'000.0 <= static_cast<double>(budgetNs)) {
+            dspSlowFrames_ = 0;
+            return;
+        }
+        if (++dspSlowFrames_ < kDspSlowFrameLimit) return;
+        dspSlowFrames_ = 0;
+        rejectedDspImports_.push_back(key);
+        recordNativeDiagnostic(ANDROID_LOG_INFO, "RawPreviewPerf",
+            "DSP camera cells too slow, using GPU cells: size=%llux%llu format=%llu dsp_ms=%.1f budget_ms=%.1f",
+            static_cast<unsigned long long>(key[0]), static_cast<unsigned long long>(key[1]),
+            static_cast<unsigned long long>(key[3]), dspMs, budgetNs / 1'000'000.0);
+    }
+
     bool bayerCellRawPreview() const
     {
 #if !defined(NDEBUG)
@@ -5584,6 +6082,10 @@ private:
     static constexpr int32_t kIspFullRange = 1;
     static constexpr int32_t kIspDriverRgb = 2;
     static constexpr int32_t kIspRangeFromBuffer = 4;
+    // 16-bit samples with ten significant bits, and the BT.2020 HLG encoding of 10-bit camera frames.
+    static constexpr int32_t kIspSixteenBit = 8;
+    static constexpr int32_t kIspHlg = 16;
+    static constexpr int32_t kIspBt2020 = 32;
 
     // The shadow pass finishes ISP frames with the shared RAW color program, which must not
     // apply the sensor matrix, white balance, lens shading or DCP a second time.
@@ -5935,7 +6437,8 @@ private:
             const int32_t* plane = parameters.planes[index];
             const int64_t planeWidth = index == 0 ? width : std::max<int64_t>(width / 2, 1);
             const int64_t planeHeight = index == 0 ? height : std::max<int64_t>(height / 2, 1);
-            const int64_t end = int64_t(plane[0]) + (planeHeight - 1) * int64_t(plane[1]) + (planeWidth - 1) * int64_t(plane[2]) + 1;
+            const int64_t sampleBytes = (parameters.source[2] & kIspSixteenBit) != 0 ? 2 : 1;
+            const int64_t end = int64_t(plane[0]) + (planeHeight - 1) * int64_t(plane[1]) + (planeWidth - 1) * int64_t(plane[2]) + sampleBytes;
             if (plane[0] < 0 || plane[1] <= 0 || plane[2] <= 0 || end > capacity)
                 throw std::runtime_error("ISP viewfinder frame is invalid");
         }
@@ -10430,6 +10933,7 @@ private:
         if (device_ == VK_NULL_HANDLE)
             return;
         vkDeviceWaitIdle(device_);
+        destroyEditorReadback();
         spektraRenderer_.reset();
         destroyRawImageProbe();
         destroyIspResources();
@@ -10833,6 +11337,7 @@ private:
     VkInstance instance_ = VK_NULL_HANDLE;
     GpuPerformanceSession gpuPerformance_;
     std::atomic<bool> gpuPerformanceAllowed_{false};
+    std::atomic<int64_t> frameBudgetNs_{0};
     std::shared_ptr<RawUploadPool> rawUploads_ = std::make_shared<RawUploadPool>();
     std::unique_ptr<VideoOutput> videoOutput_;
     bool videoFailed_ = false;
@@ -10912,6 +11417,9 @@ private:
     double dspMeterLargest_ = 0.0;
     int dspMeterCompared_ = 0;
     int dspFailures_ = 0;
+    static constexpr int kDspSlowFrameLimit = 8;
+    std::array<uint64_t, 12> dspPaceKey_{};
+    int dspSlowFrames_ = 0;
     std::chrono::steady_clock::time_point dspPausedUntil_{};
     int reportedCameraFormat_ = -1;
     std::array<VkPipeline, 24576> previewPipelines_{};
@@ -11057,6 +11565,17 @@ private:
     bool captureInitialized_ = false;
     bool captureSpektraLayoutInitialized_ = false;
     bool captureReadbackInitialized_ = false;
+    bool editorDeveloped_ = false;
+    bool editorGraded_ = false;
+    VkImage editorDevelopedImage_ = VK_NULL_HANDLE;
+    std::array<std::byte, kSpektraFilmParametersSize> editorGradedFilm_{};
+    double editorGradedTime_ = 0.0;
+    bool editorGradedPreview_ = false;
+    std::vector<EditorImage> editorSteps_;
+    VkBuffer editorStaging_ = VK_NULL_HANDLE;
+    VkDeviceMemory editorStagingMemory_ = VK_NULL_HANDLE;
+    void* editorStagingMapped_ = nullptr;
+    VkDeviceSize editorStagingSize_ = 0;
     VkSwapchainKHR swapchain_ = VK_NULL_HANDLE;
     VkFormat swapchainFormat_ = VK_FORMAT_UNDEFINED;
     bool presentSamplesSupported_ = false;
@@ -11214,6 +11733,14 @@ Java_com_unspektrawesome_vulkan_VulkanRenderer_nativeSetGpuPerformanceAllowed(
 {
     if (VulkanRenderer* instance = renderer(handle))
         instance->setGpuPerformanceAllowed(allowed == JNI_TRUE);
+}
+
+extern "C" void JNICALL
+Java_com_unspektrawesome_vulkan_VulkanRenderer_nativeSetFrameBudgetNs(
+    JNIEnv*, jobject, jlong handle, jlong budgetNs)
+{
+    if (VulkanRenderer* instance = renderer(handle))
+        instance->setFrameBudgetNs(static_cast<int64_t>(budgetNs));
 }
 
 extern "C" void JNICALL
@@ -11458,6 +11985,33 @@ Java_com_unspektrawesome_vulkan_VulkanRenderer_nativeCaptureAmaze(
         bitmapOutput == JNI_TRUE, static_cast<uint32_t>(std::clamp(gpuPauseMillis, 0, 20))) ? JNI_TRUE : JNI_FALSE;
 }
 
+extern "C" jboolean JNICALL
+Java_com_unspektrawesome_vulkan_VulkanRenderer_nativeEditorDevelop(
+    JNIEnv* environment, jobject, jlong handle, jobject packedRawBytes, jobject rawParameters,
+    jobject rawColorParameters, jobject geometryParameters, jobject lensShadingMap)
+{
+    VulkanRenderer* instance = renderer(handle);
+    return instance != nullptr && instance->editorDevelop(environment, packedRawBytes, rawParameters,
+        rawColorParameters, geometryParameters, lensShadingMap) ? JNI_TRUE : JNI_FALSE;
+}
+
+extern "C" jboolean JNICALL
+Java_com_unspektrawesome_vulkan_VulkanRenderer_nativeEditorGrade(
+    JNIEnv* environment, jobject, jlong handle, jobject spektraFilmParameters, jdouble timeSeconds, jobject bitmap,
+    jfloat viewX, jfloat viewY, jfloat viewWidth, jfloat viewHeight, jboolean preview)
+{
+    VulkanRenderer* instance = renderer(handle);
+    return instance != nullptr && instance->editorGrade(environment, spektraFilmParameters, timeSeconds, bitmap,
+        viewX, viewY, viewWidth, viewHeight, preview == JNI_TRUE) ? JNI_TRUE : JNI_FALSE;
+}
+
+extern "C" void JNICALL
+Java_com_unspektrawesome_vulkan_VulkanRenderer_nativeEditorRelease(JNIEnv*, jobject, jlong handle)
+{
+    VulkanRenderer* instance = renderer(handle);
+    if (instance != nullptr) instance->editorRelease();
+}
+
 extern "C" jstring JNICALL
 Java_com_unspektrawesome_vulkan_VulkanRenderer_nativeGetDiagnosticString(
     JNIEnv* environment,
@@ -11490,6 +12044,7 @@ bool registerVulkanRenderer(JNIEnv* environment) {
         {"nativeSetSurface", "(JLandroid/view/Surface;)Z", reinterpret_cast<void*>(Java_com_unspektrawesome_vulkan_VulkanRenderer_nativeSetSurface)},
         {"nativeSetGpuPerformanceActive", "(JZ)V", reinterpret_cast<void*>(Java_com_unspektrawesome_vulkan_VulkanRenderer_nativeSetGpuPerformanceActive)},
         {"nativeSetGpuPerformanceAllowed", "(JZ)V", reinterpret_cast<void*>(Java_com_unspektrawesome_vulkan_VulkanRenderer_nativeSetGpuPerformanceAllowed)},
+        {"nativeSetFrameBudgetNs", "(JJ)V", reinterpret_cast<void*>(Java_com_unspektrawesome_vulkan_VulkanRenderer_nativeSetFrameBudgetNs)},
         {"nativeSetVideoSurface", "(JLandroid/view/Surface;IIZ)Z", reinterpret_cast<void*>(Java_com_unspektrawesome_vulkan_VulkanRenderer_nativeSetVideoSurface)},
         {"nativeSetVideoColorSpace", "(Landroid/view/Surface;Z)Z", reinterpret_cast<void*>(Java_com_unspektrawesome_vulkan_VulkanRenderer_nativeSetVideoColorSpace)},
         {"nativeVideoFrames", "(J)J", reinterpret_cast<void*>(Java_com_unspektrawesome_vulkan_VulkanRenderer_nativeVideoFrames)},
@@ -11504,6 +12059,9 @@ bool registerVulkanRenderer(JNIEnv* environment) {
         {"nativeRender", "(JLandroid/hardware/HardwareBuffer;Ljava/nio/ByteBuffer;Ljava/nio/ByteBuffer;Ljava/nio/ByteBuffer;Ljava/nio/ByteBuffer;Ljava/nio/ByteBuffer;Ljava/nio/ByteBuffer;IILjava/nio/ByteBuffer;Ljava/nio/ByteBuffer;JJJIIJJLandroid/hardware/HardwareBuffer;Ljava/nio/ByteBuffer;Ljava/nio/ByteBuffer;)Z", reinterpret_cast<void*>(Java_com_unspektrawesome_vulkan_VulkanRenderer_nativeRender)},
         {"nativeGetDiagnosticString", "(J)Ljava/lang/String;", reinterpret_cast<void*>(Java_com_unspektrawesome_vulkan_VulkanRenderer_nativeGetDiagnosticString)},
         {"nativeCaptureAmaze", "(JLandroid/hardware/HardwareBuffer;Ljava/nio/ByteBuffer;Ljava/nio/ByteBuffer;Ljava/nio/ByteBuffer;Ljava/nio/ByteBuffer;Ljava/nio/ByteBuffer;Ljava/nio/ByteBuffer;Ljava/lang/Object;DZZZI)Z", reinterpret_cast<void*>(Java_com_unspektrawesome_vulkan_VulkanRenderer_nativeCaptureAmaze)},
+        {"nativeEditorDevelop", "(JLjava/nio/ByteBuffer;Ljava/nio/ByteBuffer;Ljava/nio/ByteBuffer;Ljava/nio/ByteBuffer;Ljava/nio/ByteBuffer;)Z", reinterpret_cast<void*>(Java_com_unspektrawesome_vulkan_VulkanRenderer_nativeEditorDevelop)},
+        {"nativeEditorGrade", "(JLjava/nio/ByteBuffer;DLandroid/graphics/Bitmap;FFFFZ)Z", reinterpret_cast<void*>(Java_com_unspektrawesome_vulkan_VulkanRenderer_nativeEditorGrade)},
+        {"nativeEditorRelease", "(J)V", reinterpret_cast<void*>(Java_com_unspektrawesome_vulkan_VulkanRenderer_nativeEditorRelease)},
         {"nativeRelease", "(J)V", reinterpret_cast<void*>(Java_com_unspektrawesome_vulkan_VulkanRenderer_nativeRelease)},
         {"nativeWarmupPartCount", "(ZI)I", reinterpret_cast<void*>(Java_com_unspektrawesome_vulkan_VulkanRenderer_nativeWarmupPartCount)},
         {"nativeWarmupStepCount", "(Z)I", reinterpret_cast<void*>(Java_com_unspektrawesome_vulkan_VulkanRenderer_nativeWarmupStepCount)},

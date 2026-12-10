@@ -1,5 +1,18 @@
 package com.unspektrawesome.ui.camera
 
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.togetherWith
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.AnimatedContent
+import androidx.activity.compose.BackHandler
 import com.unspektrawesome.language.languageSemantics
 import com.unspektrawesome.language.AppLanguage
 import androidx.compose.foundation.Canvas
@@ -10,48 +23,87 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.*
 import com.unspektrawesome.language.LanguageText as Text
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.boundsInRoot
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
+import com.unspektrawesome.R
 import com.unspektrawesome.spektra.SpektraFilmParams
 import com.unspektrawesome.spektra.SpektraState
 import com.unspektrawesome.spektra.SpektraStateRepository
 import java.util.Locale
 import kotlin.math.roundToInt
 
-private val TrayAccent = CameraColors.Accent
-private val TrayMuted = CameraColors.Muted
+private val TrayAccent: Color get() = CameraColors.Accent
+private val TrayMuted: Color get() = CameraColors.Muted
 
-private enum class SpektraPage(val label: String) {
-    FILM("Film"), PRINT("Print"), CHROMA_DENOISE("Chroma Denoise"), GRAIN("Grain"), HALATION("Halation"),
-    DIFFUSION("Diffusion"), SCANNER("Scanner"), OPTICS("Optics"), OUTPUT("Output"), ADVANCED("Couplers"),
+/** Roboto ships with the app so the editor looks the same on phones whose system font is different. */
+private fun robotoWeight(weight: Int) = Font(R.font.roboto_variable, FontWeight(weight),
+    variationSettings = FontVariation.Settings(FontVariation.weight(weight)))
+internal val EditorSans = FontFamily(robotoWeight(400), robotoWeight(500), robotoWeight(600))
+
+private enum class SpektraPage(val label: String, val spokenLabel: String, val icon: Int) {
+    FILM("Film", "Film", R.drawable.ic_lucide_film),
+    PRINT("Print", "Print", R.drawable.ic_lucide_printer),
+    CHROMA_DENOISE("Chroma DN", "Chroma Denoise", R.drawable.ic_lucide_palette),
+    GRAIN("Grain", "Grain", R.drawable.ic_lucide_sparkles),
+    HALATION("Halation", "Halation", R.drawable.ic_lucide_sun),
+    DIFFUSION("Diffusion", "Diffusion", R.drawable.ic_lucide_cloud_fog),
+    SCANNER("Scanner", "Scanner", R.drawable.ic_lucide_scan_line),
+    OPTICS("Optics", "Optics", R.drawable.ic_lucide_aperture),
+    OUTPUT("Output", "Output", R.drawable.ic_lucide_image_down),
+    ADVANCED("Couplers", "Couplers", R.drawable.ic_lucide_link_2),
+}
+
+/** Whether a stage of the pipeline currently changes the picture, shown by the dot on its box. */
+private fun SpektraPage.switchedOn(p: SpektraFilmParams): Boolean = when (this) {
+    SpektraPage.FILM, SpektraPage.PRINT, SpektraPage.OUTPUT -> true
+    SpektraPage.CHROMA_DENOISE -> p.exportChromaDenoise
+    SpektraPage.GRAIN -> p.grainEnabled
+    SpektraPage.HALATION -> p.halationEnabled
+    SpektraPage.DIFFUSION -> p.cameraDiffusionEnabled || !p.isMonochromeFilm && p.printDiffusionEnabled
+    SpektraPage.SCANNER -> p.scannerEnabled
+    SpektraPage.OPTICS -> p.cameraUvFilterEnabled || p.cameraIrFilterEnabled
+    SpektraPage.ADVANCED -> p.dirCouplersAmount > 0f
 }
 
 private val processLabels = listOf("Print simulation", "Scan negative", "Process negative")
@@ -59,7 +111,7 @@ private val renderOutputLabels = listOf(
     "Final preview", "Film density CMY", "Film density CMY + grain",
     "Film log raw", "Print log raw", "Print density CMY",
 )
-private val rgbToRawLabels = listOf("Hanatos 2025", "Mallett 2019", "Hanatos 2026")
+private val rgbToRawLabels = listOf("Hanatos 2025", "Mallett 2019", "Hanatos 2026", "Arctic 2026")
 private val autoExposureLabels = listOf("Center weighted", "Median")
 private val pushPullLabels = listOf("Standard", "Experimental")
 private val printTimingLabels = listOf("Filtered enlarger", "APD printer density")
@@ -105,6 +157,13 @@ private val SPEKTRA_HDR_PRESET_LABELS = listOf("PQ 1000", "PQ 4000", "HLG 1000",
 private val SPEKTRA_HDR_TRANSFER_LABELS = listOf("Rec.2100 ST2084 (PQ)", "Rec.2100 HLG")
 private val SPEKTRA_HDR_TONE_MAPPING_LABELS = listOf("Soft Rolloff", "Hard Clip")
 
+/** Height the editor asks for when it opens in a large-screen panel. */
+internal fun spektraEditorPreferredHeight(fontScale: Float): Dp = 460.dp * fontScale.coerceIn(1f, 1.3f)
+
+/**
+ * The profile editor. On phones it is a bottom sheet ([sheet]) that draws its own paper, handle and the room for the
+ * navigation bar ([bottomInset]); on large screens it fills the panel it is placed in.
+ */
 @Composable
 internal fun SpektraAdjustmentTray(
     state: SpektraState,
@@ -119,6 +178,8 @@ internal fun SpektraAdjustmentTray(
     onContentHeightChanged: (Dp) -> Unit = {},
     videoMode: Boolean = false,
     manualExposureOnly: Boolean = false,
+    sheet: Boolean = false,
+    bottomInset: Dp = 0.dp,
 ) {
     var savedPage by rememberSaveable { mutableStateOf(SpektraPage.FILM) }
     val pages = SpektraPage.entries.filterNot {
@@ -126,12 +187,8 @@ internal fun SpektraAdjustmentTray(
         (it in setOf(SpektraPage.CHROMA_DENOISE, SpektraPage.GRAIN) ||
             state.params.isMonochromeFilm && it == SpektraPage.SCANNER) }
     val selectedPage = savedPage.takeIf { it in pages } ?: SpektraPage.FILM
-    val categoryScroll = rememberScrollState()
-    LaunchedEffect(selectedPage, pages) {
-        if (savedPage != selectedPage) categoryScroll.scrollTo(0)
-    }
-    var selectedKey by rememberSaveable(selectedPage) { mutableStateOf("") }
     var saving by rememberSaveable { mutableStateOf(false) }
+    var confirmReset by rememberSaveable { mutableStateOf(false) }
     val editorPreferences = LocalContext.current.getSharedPreferences("editor-controls", android.content.Context.MODE_PRIVATE)
     var sensitivity by rememberSaveable {
         mutableStateOf(runCatching {
@@ -161,122 +218,274 @@ internal fun SpektraAdjustmentTray(
             else -> true
         }
     }
-    val active = controls.firstOrNull { it.key == selectedKey } ?: controls.first()
     val density = LocalDensity.current
-    val preferredHeight = 268.dp * density.fontScale.coerceIn(1f, 1.4f)
+    val preferredHeight = spektraEditorPreferredHeight(density.fontScale)
     LaunchedEffect(preferredHeight) { onContentHeightChanged(preferredHeight) }
+    // The stage dots are ringed in the colour behind them, so they read as cut out of the paper.
+    val ringColor = if (sheet) CameraColors.Sheet else CameraColors.Background
     CompositionLocalProvider(LocalEditorSliderSensitivity provides sensitivity,
         LocalCycleEditorSliderSensitivity provides {
             sensitivity = sensitivity.next()
             editorPreferences.edit().putString("slider_sensitivity", sensitivity.name).apply()
         }) {
-        Surface(modifier.testTag("Advanced editor"), color = Color.Transparent, tonalElevation = 0.dp) {
-            Column(Modifier.fillMaxSize()) {
-                Column(Modifier.fillMaxSize().padding(start = 12.dp, top = 8.dp, end = 12.dp)) {
-                    val heading: @Composable () -> Unit = {
-                        Column {
-                            Text("PROFILE EDITOR", color = TrayMuted, fontSize = 10.sp, lineHeight = 14.sp, letterSpacing = .8.sp)
-                            Text(profile?.let { it.name + if (it.params != state.params) " / " + AppLanguage.text("Edited") else "" } ?: AppLanguage.text("New custom look"), translate = false,
-                                color = CameraColors.Text, fontSize = 14.sp, lineHeight = 18.sp, fontWeight = FontWeight.SemiBold)
-                        }
-                    }
-                    val save: @Composable () -> Unit = {
-                        EditorFooterAction("Save profile", false, modifier = Modifier.onGloballyPositioned { onSaveBounds(it.boundsInRoot()) }) { saving = true }
-                    }
-                    BoxWithConstraints(Modifier.fillMaxWidth()) {
-                        if (maxWidth < 300.dp * LocalDensity.current.fontScale) {
-                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                heading()
-                                FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End),
-                                    verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    save()
-                                    EditorFooterAction("Apply now", true, onClick = onClose)
-                                }
-                            }
-                        } else Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                            Box(Modifier.weight(1f)) { heading() }
-                            Box(Modifier.weight(1f), contentAlignment = Alignment.Center) { save() }
-                            Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
-                                EditorFooterAction("Apply now", true, onClick = onClose)
-                            }
-                        }
-                    }
-                    Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
-                    Row(Modifier.fillMaxWidth().horizontalScroll(categoryScroll).testTag("Advanced categories"),
-                        horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                        pages.forEach { page ->
-                            EditorChip(page.label, selectedPage == page, category = true) { savedPage = page }
-                        }
-                    }
-                    key(selectedPage, videoMode) {
-                        Row(Modifier.fillMaxWidth().padding(top = 6.dp).horizontalScroll(rememberScrollState()).testTag("Advanced settings"),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            controls.forEach { control ->
-                                EditorChip(control.label, active.key == control.key) { selectedKey = control.key }
-                            }
-                        }
-                    }
-                    key(active.key) {
-                        Column(Modifier.fillMaxWidth().padding(top = 2.dp)) {
-                            if (active.section == "RECIPE COLOR SETTINGS") {
-                                Text(active.section, color = TrayAccent, fontSize = 10.sp)
-                                Text("These color and HDR settings travel with exported recipes. Camera input stays linear Rec.709; the viewfinder and JPEG stay sRGB SDR.", color = TrayMuted, fontSize = 11.sp)
-                            }
-                            active.content()
-                        }
-                    }
-                    HorizontalDivider(color = CameraColors.MenuBorder, modifier = Modifier.padding(top = 8.dp))
-                    FlowRow(Modifier.fillMaxWidth().padding(top = 8.dp).testTag("Editor actions"),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        EditorFooterAction(AppLanguage.text("spektrafilm") + " " + AppLanguage.text(if (state.params.enabled) "ON" else "OFF"), state.params.enabled,
-                            icon = com.unspektrawesome.R.drawable.ic_sleek_power) { repository.updateParams { it.copy(enabled = !it.enabled) } }
-                        EditorFooterAction("Undo", false, enabled = repository.canUndo(), icon = com.unspektrawesome.R.drawable.ic_sleek_undo_2) { repository.undo() }
-                        EditorFooterAction("Reset all", false, icon = com.unspektrawesome.R.drawable.ic_sleek_rotate_ccw) { repository.reset() }
-
-                    }
-                    }
-                }
+        Column(modifier.testTag("Advanced editor")
+            .then(if (sheet) Modifier.clip(RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
+                .background(CameraColors.Sheet)
+                .drawBehind { drawRect(CameraColors.Text.copy(alpha = .06f), size = Size(size.width, 1.dp.toPx())) }
+                .clickable(interactionSource = null, indication = null) {}
+                else Modifier)) {
+            if (sheet) Box(Modifier.padding(top = 8.dp).align(Alignment.CenterHorizontally).size(36.dp, 4.dp)
+                .clip(RoundedCornerShape(2.dp)).background(CameraColors.EditorLine))
+            EditorHeader(
+                spektraOn = state.params.enabled,
+                canUndo = repository.canUndo(),
+                onSpektra = { repository.updateParams { it.copy(enabled = !it.enabled) } },
+                onUndo = { repository.undo() },
+                onResetAll = { confirmReset = true },
+                onSave = { saving = true },
+                onApply = onClose,
+                saveModifier = Modifier.onGloballyPositioned { onSaveBounds(it.boundsInRoot()) })
+            PipelineStrip(pages, selectedPage, state.params, ringColor) { savedPage = it }
+            Box(Modifier.weight(1f).fillMaxWidth()
+                .padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 12.dp + bottomInset)) {
+                key(selectedPage, videoMode) { StageCard(controls) }
             }
         }
     }
+    if (confirmReset) ResetLookDialog(menuRotationDegrees, onDismiss = { confirmReset = false }, onConfirm = {
+        repository.reset()
+        confirmReset = false
+    })
     if (saving) SpektraProfileDialog(repository, profile, onDismiss = { saving = false }, onSaved = {
         saving = false
         onSaved()
     })
 }
 
+/** The spektrafilm switch, Undo and Reset all on the left; Save and Apply now on the right. */
 @Composable
-private fun EditorChip(label: String, selected: Boolean, category: Boolean = false, onClick: () -> Unit) {
-    val shape = CameraStyle.ActionShape
-    Box(Modifier.heightIn(min = if (category) 36.dp else 28.dp)
-        .drawWithContent {
-            drawContent()
-            if (category && selected) drawRect(TrayAccent, Offset(0f, size.height - 2.dp.toPx()), Size(size.width, 2.dp.toPx()))
+private fun EditorHeader(spektraOn: Boolean, canUndo: Boolean, onSpektra: () -> Unit, onUndo: () -> Unit,
+    onResetAll: () -> Unit, onSave: () -> Unit, onApply: () -> Unit, saveModifier: Modifier) {
+    val tools: @Composable () -> Unit = {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            EditorIconButton(R.drawable.ic_lucide_power, if (spektraOn) TrayAccent else CameraColors.Muted,
+                Modifier.toggleable(spektraOn, role = Role.Switch, onValueChange = { onSpektra() })
+                    .languageSemantics { language -> contentDescription = "spektrafilm" })
+            EditorIconButton(R.drawable.ic_lucide_undo_2, CameraColors.Text.copy(alpha = if (canUndo) 1f else .38f),
+                Modifier.clickable(enabled = canUndo, role = Role.Button, onClick = onUndo)
+                    .languageSemantics { language -> contentDescription = language.text("Undo") })
+            EditorIconButton(R.drawable.ic_lucide_rotate_ccw, CameraColors.Text,
+                Modifier.clickable(role = Role.Button, onClick = onResetAll)
+                    .languageSemantics { language -> contentDescription = language.text("Reset all") })
         }
-        .then(if (category) Modifier else Modifier.border(1.dp, if (selected) TrayAccent else CameraColors.MenuBorder, shape))
-        .selectable(selected, role = Role.Tab, onClick = onClick)
-        .padding(horizontal = if (category) 0.dp else 10.dp, vertical = if (category) 8.dp else 4.dp),
-        contentAlignment = Alignment.Center) {
-        Text(if (category) AppLanguage.text(label).uppercase(Locale.ROOT) else AppLanguage.text(label), translate = false,
-            color = if (selected) TrayAccent else TrayMuted, fontSize = 12.sp, lineHeight = 16.sp,
-            letterSpacing = if (category) .6.sp else 0.sp)
+    }
+    val buttons: @Composable () -> Unit = {
+        EditorButton("Save", R.drawable.ic_lucide_bookmark_plus, filled = false, modifier = saveModifier, onClick = onSave)
+        EditorButton("Apply now", null, filled = true, onClick = onApply)
+    }
+    BoxWithConstraints(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 10.dp)) {
+        if (maxWidth < 340.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)) Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            tools()
+            FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                verticalArrangement = Arrangement.spacedBy(8.dp)) { buttons() }
+        } else Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            tools()
+            Spacer(Modifier.weight(1f))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { buttons() }
+        }
+    }
+}
+
+/** A square raised button with one icon, the same height as Save. */
+@Composable
+private fun EditorIconButton(icon: Int, tint: Color, modifier: Modifier) {
+    Box(Modifier.size(EditorButtonHeight).clip(RoundedCornerShape(10.dp)).background(CameraColors.MenuSelectedCard)
+        .then(modifier), contentAlignment = Alignment.Center) {
+        CameraIcon(icon, Modifier.size(17.dp), tint)
+    }
+}
+
+private val EditorButtonHeight = 34.dp
+
+/** Save, Apply now and Reset all: an outlined or a lime button with an optional icon. */
+@Composable
+private fun EditorButton(label: String, icon: Int?, filled: Boolean, modifier: Modifier = Modifier, height: Dp = 34.dp,
+    radius: Dp = 10.dp, onClick: () -> Unit) {
+    val shape = RoundedCornerShape(radius)
+    Row(modifier.height(height).clip(shape)
+        .then(if (filled) Modifier.background(TrayAccent) else Modifier.border(1.dp, CameraColors.EditorButtonBorder, shape))
+        .clickable(role = Role.Button, onClick = onClick).padding(horizontal = 14.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        val ink = if (filled) CameraColors.OnAccent else CameraColors.Text
+        icon?.let { CameraIcon(it, Modifier.size(15.dp), ink) }
+        Text(label, color = ink, fontFamily = EditorSans, fontSize = 13.5.sp, lineHeight = 16.sp,
+            fontWeight = FontWeight.Medium, maxLines = 1)
+    }
+}
+
+private val StageWidth = 58.dp
+private val StageConnector = 10.dp
+
+/** The stages of the look in processing order. The selected stage's settings open in the card below. */
+@Composable
+private fun PipelineStrip(pages: List<SpektraPage>, selected: SpektraPage, params: SpektraFilmParams, ringColor: Color,
+    onSelect: (SpektraPage) -> Unit) {
+    val scroll = rememberScrollState()
+    val density = LocalDensity.current
+    BoxWithConstraints(Modifier.fillMaxWidth().testTag("Advanced categories")) {
+        val viewport = with(density) { maxWidth.toPx() }
+        // Brings the selected stage to the middle of the row, as far as the row can scroll.
+        LaunchedEffect(selected, pages, viewport) {
+            val index = pages.indexOf(selected).coerceAtLeast(0)
+            val center = with(density) { (16.dp + (StageWidth + StageConnector) * index + StageWidth / 2).toPx() }
+            scroll.animateScrollTo((center - viewport / 2).roundToInt().coerceIn(0, scroll.maxValue))
+        }
+        // The right edge fade eases out over the last stretch of scrolling, so the last stage ends fully lit.
+        Row(Modifier.fillMaxWidth().fadeEdge(.16f, horizontal = true) {
+                ((scroll.maxValue - scroll.value) / StageFadeDistance.toPx()).coerceIn(0f, 1f)
+            }
+            .horizontalScroll(scroll)
+            .padding(start = 16.dp, end = 10.dp, top = 14.dp)) {
+            pages.forEachIndexed { index, page ->
+                if (index > 0) Box(Modifier.padding(top = 21.dp).size(StageConnector, 2.dp).background(CameraColors.EditorLine))
+                PipelineStage(page, page == selected, page.switchedOn(params), ringColor) { onSelect(page) }
+            }
+        }
     }
 }
 
 @Composable
-private fun EditorFooterAction(label: String, accent: Boolean, modifier: Modifier = Modifier, enabled: Boolean = true,
-    icon: Int? = null, onClick: () -> Unit) {
-    Row(modifier.heightIn(min = 32.dp).clip(CameraStyle.ActionShape)
-        .border(1.dp, if (accent) TrayAccent else CameraColors.MenuBorder, CameraStyle.ActionShape)
-        .clickable(enabled = enabled, role = Role.Button, onClick = onClick).padding(horizontal = 12.dp, vertical = 6.dp),
-        horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-        val color = if (!enabled) TrayMuted.copy(alpha = .4f) else if (accent) TrayAccent else CameraColors.Text
-        icon?.let { CameraIcon(it, Modifier.size(12.dp), color) }
-        Text(label, color = color, fontSize = 12.sp, lineHeight = 16.sp)
+private fun PipelineStage(page: SpektraPage, selected: Boolean, on: Boolean, ringColor: Color, onClick: () -> Unit) {
+    val shape = RoundedCornerShape(13.dp)
+    Column(Modifier.width(StageWidth).selectable(selected, role = Role.Tab, onClick = onClick)
+        .languageSemantics { language ->
+            contentDescription = language.text(page.spokenLabel)
+            stateDescription = language.text(if (on) "On" else "Off")
+        },
+        horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(Modifier.size(44.dp).drawWithContent {
+            drawContent()
+            // The on/off dot sits on the top right corner, 2 dp outside the box.
+            val dot = Offset(size.width + 2.dp.toPx() - 4.5.dp.toPx(), -2.dp.toPx() + 4.5.dp.toPx())
+            drawCircle(ringColor, 6.5.dp.toPx(), dot)
+            drawCircle(if (on) TrayAccent else CameraColors.StageDotOff, 4.5.dp.toPx(), dot)
+        }) {
+            Box(Modifier.matchParentSize().clip(shape)
+                .background(if (selected) CameraColors.MenuSelectedCard else CameraColors.MenuCard)
+                .then(if (selected) Modifier.border(1.5.dp, TrayAccent, shape) else Modifier),
+                contentAlignment = Alignment.Center) {
+                val ink = when {
+                    selected -> TrayAccent
+                    !on -> CameraColors.Faint
+                    else -> CameraColors.Text
+                }
+                CameraIcon(page.icon, Modifier.size(19.dp), ink)
+            }
+        }
+        Text(page.label, Modifier.padding(top = 6.dp), color = if (selected) CameraColors.Text else TrayMuted,
+            fontFamily = EditorSans, fontSize = 10.sp, lineHeight = 11.sp,
+            fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal, textAlign = TextAlign.Center, maxLines = 2)
     }
 }
 
-private data class Adjustment(val section: String, val label: String, val content: @Composable () -> Unit) {
+/**
+ * Every setting of the open stage, stacked. The card scrolls inside itself and fades out while more is below.
+ * A setting with a long list of choices turns the whole card into that list, so the viewfinder stays in view.
+ */
+@Composable
+private fun StageCard(controls: List<Adjustment>) {
+    val scroll = rememberScrollState()
+    var openKey by rememberSaveable { mutableStateOf<String?>(null) }
+    val open = controls.firstOrNull { it.key == openKey && it.picker != null }
+    BackHandler(open != null) { openKey = null }
+    Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(CameraColors.MenuCard)) {
+        AnimatedContent(open, Modifier.fillMaxWidth(), contentKey = { it?.key },
+            transitionSpec = {
+                val forward = targetState != null
+                (slideInHorizontally(tween(220)) { if (forward) it / 4 else -it / 4 } + fadeIn(tween(220))) togetherWith
+                    (slideOutHorizontally(tween(220)) { if (forward) -it / 4 else it / 4 } + fadeOut(tween(160)))
+            }) { shown ->
+            if (shown != null) PickerList(shown.label, shown.picker!!) { openKey = null }
+            else CompositionLocalProvider(LocalOpenPicker provides { openKey = it }) {
+                Column(Modifier.fillMaxWidth()
+                    .then(if (scroll.canScrollForward) Modifier.fadeEdge(.14f, horizontal = false) else Modifier)
+                    .verticalScroll(scroll).padding(14.dp).testTag("Advanced settings")) {
+                    controls.forEachIndexed { index, control ->
+                        if (index > 0) Box(Modifier.fillMaxWidth().height(1.dp).background(CameraColors.EditorDivider))
+                        control.content(index == 0)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** The choices of one setting filling the card. Each tap applies at once; the back row returns to the settings. */
+@Composable
+private fun PickerList(label: String, picker: Picker, onBack: () -> Unit) {
+    val scroll = rememberScrollState()
+    val density = LocalDensity.current
+    LaunchedEffect(Unit) {
+        // Opens with the current choice in view, a couple of rows from the top.
+        scroll.scrollTo(with(density) { (PickerRowHeight * (picker.value - 2).coerceAtLeast(0)).roundToPx() })
+    }
+    Column(Modifier.fillMaxWidth().testTag("Editor option list")) {
+        Row(Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onBack)
+            .languageSemantics { language -> contentDescription = language.text("Back") + ", " + language.text(label) }
+            .padding(start = 10.dp, end = 14.dp, top = 12.dp, bottom = 12.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            CameraIcon(R.drawable.ic_lucide_chevron_right, Modifier.size(18.dp).graphicsLayer { rotationZ = 180f }, TrayAccent)
+            Text(label, Modifier.weight(1f).padding(start = 6.dp), color = CameraColors.Text, fontFamily = EditorSans,
+                fontSize = 14.sp, lineHeight = 17.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        Box(Modifier.fillMaxWidth().height(1.dp).background(CameraColors.EditorDivider))
+        Column(Modifier.fillMaxWidth()
+            .then(if (scroll.canScrollForward) Modifier.fadeEdge(.14f, horizontal = false) else Modifier)
+            .verticalScroll(scroll).padding(horizontal = 14.dp, vertical = 4.dp).selectableGroup()) {
+            picker.options.forEachIndexed { index, option ->
+                val on = index == picker.value
+                Row(Modifier.fillMaxWidth().heightIn(min = PickerRowHeight)
+                    .selectable(on, role = Role.RadioButton) { picker.onChange(index) }
+                    .padding(start = 2.dp, end = 2.dp, top = 8.dp, bottom = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Text(option, Modifier.weight(1f).padding(end = 12.dp), color = if (on) TrayAccent else CameraColors.Text,
+                        fontFamily = EditorSans, fontSize = 14.sp, lineHeight = 17.sp,
+                        fontWeight = if (on) FontWeight.Medium else FontWeight.Normal)
+                    RadioMark(on)
+                }
+            }
+        }
+    }
+}
+
+private val PickerRowHeight = 40.dp
+
+/** Lets a picker row ask its card to show the picker's list. */
+private val LocalOpenPicker = staticCompositionLocalOf<(String) -> Unit> { {} }
+
+/** Fades the content out over the last [fraction] of its width or height; [strength] scales how far it fades. */
+internal fun Modifier.fadeEdge(fraction: Float, horizontal: Boolean, strength: Density.() -> Float = { 1f }) = graphicsLayer {
+    compositingStrategy = CompositingStrategy.Offscreen
+}.drawWithContent {
+    drawContent()
+    val stops = arrayOf(1f - fraction to Color.Black, 1f to Color.Black.copy(alpha = 1f - strength()))
+    drawRect(if (horizontal) Brush.horizontalGradient(*stops) else Brush.verticalGradient(*stops), blendMode = BlendMode.DstIn)
+}
+
+@Composable
+private fun EditorSwitch(checked: Boolean) {
+    Box(Modifier.size(36.dp, 20.dp).clip(RoundedCornerShape(10.dp))
+        .background(if (checked) TrayAccent else CameraColors.SwitchTrackOff)) {
+        Box(Modifier.padding(start = if (checked) 19.dp else 3.dp, top = 3.dp).size(14.dp).clip(CircleShape)
+            .background(if (checked) CameraColors.OnAccent else CameraColors.SwitchKnobOff))
+    }
+}
+
+/** A setting chosen from a long list, kept as data so its card can show the list with the current value. */
+private class Picker(val value: Int, val options: List<String>, val onChange: (Int) -> Unit)
+
+private data class Adjustment(val section: String, val label: String, val picker: Picker? = null,
+    val content: @Composable (first: Boolean) -> Unit) {
     val key get() = "$section/$label"
 }
 
@@ -286,43 +495,37 @@ private class AdjustmentBuilder {
     fun Section(title: String) { section = title }
     fun Hint(text: String) {
         val previous = controls.removeAt(controls.lastIndex)
-        controls += previous.copy(content = {
-            previous.content()
-            Text(text, color = TrayMuted, fontSize = 11.sp)
+        controls += previous.copy(content = { first ->
+            previous.content(first)
+            Text(text, Modifier.padding(start = 2.dp, end = 2.dp, bottom = 10.dp), color = TrayMuted,
+                fontFamily = EditorSans, fontSize = 11.sp, lineHeight = 14.sp)
         })
     }
     fun SwitchRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
-        controls += Adjustment(section, label) {
-            Row(Modifier.fillMaxWidth().heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(label, color = CameraColors.Text, fontSize = 13.sp, modifier = Modifier.weight(1f))
-                CameraOverlayToggle(checked, label, onChange)
+        controls += Adjustment(section, label) { first ->
+            Row(Modifier.fillMaxWidth().toggleable(checked, role = Role.Switch, onValueChange = onChange)
+                .padding(start = 2.dp, end = 2.dp, top = if (first) 2.dp else 11.dp, bottom = 11.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Text(label, Modifier.weight(1f).padding(end = 12.dp), color = TrayMuted, fontFamily = EditorSans,
+                    fontSize = 13.sp, lineHeight = 16.sp)
+                EditorSwitch(checked)
             }
         }
     }
     fun OptionRow(label: String, value: Int, labels: List<String>, selectableLabels: List<String> = labels, onChange: (Int) -> Unit) {
-        controls += Adjustment(section, label) {
-            Text("{label} : {value2}", arguments = mapOf("label" to (label), "value2" to (labels.getOrNull(value).orEmpty())), color = CameraColors.Text, fontSize = 12.sp)
-            BoxWithConstraints(Modifier.fillMaxWidth().testTag("Advanced options")) {
-                val density = LocalDensity.current
-                val columns = if (maxWidth < 280.dp * density.fontScale) 1 else 2
-                val availableWidth = maxWidth
-                val width = with(density) { ((availableWidth.roundToPx() - kotlin.math.ceil(6.dp.toPx()).toInt() * (columns - 1)) / columns).toDp() }
-                FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    selectableLabels.forEachIndexed { index, option ->
-                        Box(Modifier.width(if (index == selectableLabels.lastIndex && selectableLabels.size % columns == 1) availableWidth else width)
-                            .heightIn(min = 36.dp).clip(CameraStyle.ControlShape)
-                            .border(1.dp, if (index == value) TrayAccent else CameraColors.MenuBorder, CameraStyle.ControlShape)
-                            .selectable(index == value, role = Role.RadioButton) { onChange(index) }.padding(8.dp), contentAlignment = Alignment.Center) {
-                            Text(option, color = if (index == value) TrayAccent else CameraColors.Text, fontSize = 12.sp, lineHeight = 16.sp)
-                        }
-                    }
-                }
+        if (selectableLabels.size <= 4) controls += Adjustment(section, label) { first ->
+            RadioOptions(label, value, selectableLabels, first, onChange)
+        } else {
+            val key = "$section/$label"
+            controls += Adjustment(section, label, Picker(value, selectableLabels, onChange)) { first ->
+                val openPicker = LocalOpenPicker.current
+                PickerOption(label, labels.getOrNull(value).orEmpty(), first) { openPicker(key) }
             }
         }
     }
     fun FloatRow(label: String, value: Float, range: ClosedFloatingPointRange<Float>, default: Float = 0f,
         formatter: (Float) -> String = ::formatThree, enabled: Boolean = true, integer: Boolean = false, onChange: (Float) -> Unit) {
-        controls += Adjustment(section, label) { FloatControl(label, value, range, default, formatter, enabled, integer, onChange) }
+        controls += Adjustment(section, label) { first -> FloatControl(label, value, range, default, formatter, enabled, integer, first, onChange) }
     }
     fun IntRow(label: String, value: Int, range: IntRange, default: Int, onChange: (Int) -> Unit) {
         FloatRow(label, value.toFloat(), range.first.toFloat()..range.last.toFloat(), default.toFloat(), ::formatZero, integer = true) {
@@ -331,73 +534,122 @@ private class AdjustmentBuilder {
     }
 }
 
+/** Up to four options: a caption and a grid of radio buttons in two columns. */
+@Composable
+private fun RadioOptions(label: String, value: Int, options: List<String>, first: Boolean, onChange: (Int) -> Unit) {
+    Column(Modifier.fillMaxWidth().padding(top = if (first) 0.dp else 11.dp)) {
+        Text(label, color = TrayMuted, fontFamily = EditorSans, fontSize = 12.sp, lineHeight = 14.sp)
+        BoxWithConstraints(Modifier.fillMaxWidth().padding(start = 2.dp, end = 2.dp, top = 6.dp, bottom = 10.dp)
+            .testTag("Advanced options")) {
+            val columns = if (maxWidth < 260.dp * LocalDensity.current.fontScale) 1 else 2
+            Column {
+                options.chunked(columns).forEachIndexed { rowIndex, row ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                        row.forEachIndexed { column, option ->
+                            val index = rowIndex * columns + column
+                            val on = index == value
+                            Row(Modifier.weight(1f).selectable(on, role = Role.RadioButton) { onChange(index) }
+                                .padding(vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                RadioMark(on)
+                                Text(option, color = if (on) CameraColors.Text else TrayMuted, fontFamily = EditorSans,
+                                    fontSize = 14.sp, lineHeight = 17.sp)
+                            }
+                        }
+                        repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RadioMark(on: Boolean) {
+    Canvas(Modifier.size(16.dp)) {
+        val ring = (if (on) 5.dp else 1.5.dp).toPx()
+        drawCircle(if (on) TrayAccent else CameraColors.RadioRing, size.minDimension / 2 - ring / 2, style = Stroke(ring))
+    }
+}
+
+/** Five or more options: the current value on one row; tapping it turns the card into the full list. */
+@Composable
+private fun PickerOption(label: String, current: String, first: Boolean, onOpen: () -> Unit) {
+    Row(Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onOpen)
+        .padding(start = 2.dp, end = 2.dp, top = if (first) 2.dp else 11.dp, bottom = 11.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        Text(label, Modifier.weight(1f).padding(end = 12.dp), color = TrayMuted, fontFamily = EditorSans,
+            fontSize = 13.sp, lineHeight = 16.sp)
+        Text(current, Modifier.widthIn(max = 220.dp), color = CameraColors.Text,
+            fontFamily = EditorSans, fontSize = 14.sp, lineHeight = 17.sp, textAlign = TextAlign.End,
+            maxLines = 2, overflow = TextOverflow.Ellipsis)
+        CameraIcon(R.drawable.ic_lucide_chevron_right, Modifier.padding(start = 6.dp).size(15.dp))
+    }
+}
+
+/** A number setting: label, slider sensitivity, the value (tap to type one) and Reset, with the slider below. */
 @Composable
 private fun FloatControl(label: String, value: Float, range: ClosedFloatingPointRange<Float>, default: Float,
-    formatter: (Float) -> String, enabled: Boolean, integer: Boolean, onChange: (Float) -> Unit) {
+    formatter: (Float) -> String, enabled: Boolean, integer: Boolean, first: Boolean, onChange: (Float) -> Unit) {
     var enteringValue by rememberSaveable { mutableStateOf(false) }
-    Column {
-        val entry: @Composable () -> Unit = {
+    Column(Modifier.fillMaxWidth().alpha(if (enabled) 1f else .38f)
+        .padding(start = 2.dp, end = 2.dp, top = if (first) 2.dp else 10.dp, bottom = 2.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(label, Modifier.weight(1f).padding(end = 10.dp), color = TrayMuted, fontFamily = EditorSans,
+                fontSize = 13.sp, lineHeight = 16.sp)
             EditorSensitivityButton(enabled)
-            OutlinedButton(onClick = { enteringValue = true }, enabled = enabled,
-                shape = RoundedCornerShape(8.dp), border = androidx.compose.foundation.BorderStroke(1.dp, CameraColors.MenuBorder),
-                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                modifier = Modifier.languageSemantics { language -> contentDescription = language.format("Enter {label}", mapOf("label" to label)) }) {
-                Text(formatter(value), translate = false, color = if (enabled) TrayAccent else TrayMuted, fontSize = 13.sp)
+            val boxShape = RoundedCornerShape(9.dp)
+            Box(Modifier.padding(start = 10.dp).defaultMinSize(64.dp, 32.dp).clip(boxShape)
+                .border(1.dp, CameraColors.EditorLine, boxShape)
+                .clickable(enabled = enabled, role = Role.Button) { enteringValue = true }
+                .languageSemantics { language -> contentDescription = language.format("Enter {label}", mapOf("label" to label)) }
+                .padding(horizontal = 10.dp), contentAlignment = Alignment.Center) {
+                Text(formatter(value), translate = false, color = TrayAccent, fontFamily = CameraTypography.Readout,
+                    fontSize = 14.sp, lineHeight = 17.sp, fontWeight = FontWeight.Medium, maxLines = 1)
             }
-            TextButton(onClick = { onChange(default.coerceIn(range)) }, enabled = enabled,
-                modifier = Modifier.languageSemantics { language -> contentDescription = language.format("Reset {label}", mapOf("label" to (label))) }) {
-                Text("Reset", color = if (enabled) TrayMuted else TrayMuted.copy(alpha = .4f), fontSize = 11.sp)
-            }
+            Text("Reset", Modifier.padding(start = 10.dp).clickable(enabled = enabled, role = Role.Button) {
+                onChange(default.coerceIn(range))
+            }.languageSemantics { language -> contentDescription = language.format("Reset {label}", mapOf("label" to label)) },
+                color = TrayMuted, fontFamily = EditorSans, fontSize = 12.5.sp, lineHeight = 15.sp)
         }
-        BoxWithConstraints(Modifier.fillMaxWidth()) {
-            if (maxWidth < 320.dp * LocalDensity.current.fontScale) {
-                Column {
-                    Text(label, color = CameraColors.Text, fontSize = 12.sp)
-                    FlowRow(verticalArrangement = Arrangement.Center) { entry() }
-                }
-            } else Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text(label, color = CameraColors.Text, fontSize = 12.sp, modifier = Modifier.weight(1f))
-                entry()
-            }
-        }
+        // The track sits 10 dp under the values; the taller touch area is centred on it.
         CameraCompactSlider(value = value.coerceIn(range), onValueChange = onChange, valueRange = range, enabled = enabled,
-            minimumHeight = 32.dp, thumbSize = 16.dp, valueStep = if (integer) 1f else null,
-            modifier = Modifier.fillMaxWidth().languageSemantics { language -> contentDescription = language.text(label) },
+            minimumHeight = 24.dp, thumbSize = 18.dp, valueStep = if (integer) 1f else null,
+            modifier = Modifier.fillMaxWidth().height(24.dp).languageSemantics { language -> contentDescription = language.text(label) },
             sensitivity = LocalEditorSliderSensitivity.current.scale, requireThumb = false,
-            onReset = { onChange(default.coerceIn(range)) })
+            onReset = { onChange(default.coerceIn(range)) }, editorDefault = default.coerceIn(range))
     }
     if (enteringValue && enabled) EditorValueDialog(label, value, range, integer,
         onDismiss = { enteringValue = false }, onApply = onChange, displayedValue = formatter(value))
 }
 
+/** A gauge whose needle shows the slider sensitivity; a tap switches to the next one. */
 @Composable
 private fun EditorSensitivityButton(enabled: Boolean) {
     val sensitivity = LocalEditorSliderSensitivity.current
     val cycle = LocalCycleEditorSliderSensitivity.current
-    val ink = if (enabled) TrayAccent else TrayMuted
-    Box(Modifier.size(40.dp).testTag("Slider sensitivity")
+    Canvas(Modifier.size(20.dp).testTag("Slider sensitivity")
         .languageSemantics { language ->
             contentDescription = language.format("Slider sensitivity: {value}", mapOf("value" to sensitivity.label))
             stateDescription = language.text(sensitivity.label)
         }.clickable(enabled = enabled, role = Role.Button,
-            onClickLabel = AppLanguage.format("Switch to {label}", mapOf("label" to sensitivity.next().label)), onClick = cycle),
-        contentAlignment = Alignment.Center) {
-        Canvas(Modifier.size(26.dp)) {
-            val radius = size.width * .42f
-            val pivot = Offset(center.x, size.height * .74f)
-            val stroke = 1.8.dp.toPx()
-            drawArc(ink, 180f, 180f, false, Offset(pivot.x - radius, pivot.y - radius),
-                Size(radius * 2, radius * 2), style = Stroke(stroke, cap = StrokeCap.Round))
-            listOf(180.0, 225.0, 270.0, 315.0, 360.0).forEach { degrees ->
-                val angle = Math.toRadians(degrees)
-                val direction = Offset(kotlin.math.cos(angle).toFloat(), kotlin.math.sin(angle).toFloat())
-                drawLine(ink, pivot + direction * (radius * .8f), pivot + direction * radius, stroke, StrokeCap.Round)
-            }
-            val angle = Math.toRadians(210.0 + sensitivity.ordinal * 60.0)
-            val tip = pivot + Offset(kotlin.math.cos(angle).toFloat(), kotlin.math.sin(angle).toFloat()) * (radius * .76f)
-            drawLine(ink, pivot, tip, stroke * 1.3f, StrokeCap.Round)
-            drawCircle(ink, stroke, pivot)
-        }
+            onClickLabel = AppLanguage.format("Switch to {label}", mapOf("label" to sensitivity.next().label)), onClick = cycle)) {
+        // Drawn on the gauge icon's 24 unit grid: a 10 unit dial open at the bottom and a needle from its centre.
+        val unit = size.width / 24f
+        val stroke = 1.6f * unit
+        val radius = 10f * unit
+        drawArc(TrayAccent, 140.97f, 258.06f, false, Offset(2f * unit, 2f * unit), Size(radius * 2, radius * 2),
+            style = Stroke(stroke, cap = StrokeCap.Round))
+        // Low leans left, Mid points straight up and High leans right, evenly spaced over the dial.
+        val angle = Math.toRadians(when (sensitivity) {
+            EditorSliderSensitivity.LOW -> 220.0
+            EditorSliderSensitivity.MEDIUM -> 270.0
+            EditorSliderSensitivity.HIGH -> 320.0
+        })
+        val pivot = Offset(12f * unit, 14f * unit)
+        val length = 5.657f * unit
+        drawLine(TrayAccent, pivot, pivot + Offset(kotlin.math.cos(angle).toFloat(), kotlin.math.sin(angle).toFloat()) * length,
+            stroke, StrokeCap.Round)
     }
 }
 
@@ -584,9 +836,9 @@ private fun AdjustmentBuilder.LookPage(p: SpektraFilmParams, update: (SpektraFil
 private fun AdjustmentBuilder.OpticsPage(p: SpektraFilmParams, update: (SpektraFilmParams) -> Unit) {
     Section("FILTERING")
     SwitchRow("Filter UV", p.cameraUvFilterEnabled) { update(p.copy(cameraUvFilterEnabled = it)) }
-    FloatRow("UV Cut nm", p.cameraUvCutNm, 380f..450f, 410f, ::formatZero) { update(p.copy(cameraUvCutNm = it)) }
+    FloatRow("UV Cut nm", p.cameraUvCutNm, 380f..450f, 410f, ::formatZero, enabled = p.cameraUvFilterEnabled) { update(p.copy(cameraUvCutNm = it)) }
     SwitchRow("Filter IR", p.cameraIrFilterEnabled) { update(p.copy(cameraIrFilterEnabled = it)) }
-    FloatRow("IR Cut nm", p.cameraIrCutNm, 600f..780f, 675f, ::formatZero) { update(p.copy(cameraIrCutNm = it)) }
+    FloatRow("IR Cut nm", p.cameraIrCutNm, 600f..780f, 675f, ::formatZero, enabled = p.cameraIrFilterEnabled) { update(p.copy(cameraIrCutNm = it)) }
     Section("FILM PLANE")
     FloatRow("Scale", p.enlargerScale, 1f..32f, 1f) { update(p.copy(enlargerScale = it)) }
     FloatRow("Offset X %", p.enlargerOffsetXPercent, -100f..100f, formatter = ::formatOne) { update(p.copy(enlargerOffsetXPercent = it)) }
@@ -600,6 +852,7 @@ private fun AdjustmentBuilder.OutputPage(p: SpektraFilmParams, update: (SpektraF
     OptionRow("Render Output", p.renderOutput, renderOutputLabels) { update(p.copy(renderOutput = it)) }
     Section("RECIPE COLOR SETTINGS")
     OptionRow("Input Color Space", p.inputColorSpace, SPEKTRA_COLOR_SPACE_LABELS) { update(p.copy(inputColorSpace = it)) }
+    Hint("These color and HDR settings travel with exported recipes. Camera input stays linear Rec.709; the viewfinder and JPEG stay sRGB SDR.")
     OptionRow("Output Color Space", p.outputColorSpace, SPEKTRA_COLOR_SPACE_LABELS) { update(p.copy(outputColorSpace = it)) }
     OptionRow("Output Role", p.outputRole, SPEKTRA_OUTPUT_ROLE_LABELS) { update(p.copy(outputRole = it)) }
     OptionRow("HDR Preset", p.hdrPreset, SPEKTRA_HDR_PRESET_LABELS) { update(p.copy(hdrPreset = it)) }
@@ -620,7 +873,7 @@ private fun AdjustmentBuilder.OutputPage(p: SpektraFilmParams, update: (SpektraF
 
 private fun AdjustmentBuilder.AdvancedPage(p: SpektraFilmParams, update: (SpektraFilmParams) -> Unit, videoMode: Boolean) {
     Section("DIR COUPLERS")
-    FloatRow("Amount", p.dirCouplersAmount, 0f..2f) { update(p.copy(dirCouplersAmount = it)) }
+    FloatRow("Amount", p.dirCouplersAmount, 0f..2f, SpektraFilmParams.DEFAULT_DIR_COUPLERS_AMOUNT) { update(p.copy(dirCouplersAmount = it)) }
     if (!videoMode) {
         FloatRow("Diffusion um", p.dirCouplersDiffusionUm, 0f..100f, 20f, ::formatOne) { update(p.copy(dirCouplersDiffusionUm = it)) }
         FloatRow("Tail um", p.dirCouplersDiffusionTailUm, 0f..1000f, 200f, ::formatOne) { update(p.copy(dirCouplersDiffusionTailUm = it)) }
@@ -647,3 +900,5 @@ private fun formatTwo(value: Float) = String.format(Locale.ROOT, "%.2f", value)
 private fun formatThree(value: Float) = String.format(Locale.ROOT, "%.3f", value)
 private fun formatFour(value: Float) = String.format(Locale.ROOT, "%.4f", value)
 private fun formatSix(value: Float) = String.format(Locale.ROOT, "%.6f", value)
+
+private val StageFadeDistance = 56.dp

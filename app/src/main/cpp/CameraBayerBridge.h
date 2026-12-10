@@ -111,6 +111,10 @@ public:
             if (texture) glBindTexture(GL_TEXTURE_2D, texture);
             glBindFramebuffer(GL_FRAMEBUFFER, framebuffer_);
             glViewport(0, 0, width_, height_);
+            // Only the cells that touch the RAW bounds are read later, so the rest are not built.
+            const auto cells = cellRange(bounds, step);
+            glEnable(GL_SCISSOR_TEST);
+            glScissor(cells[0], cells[1], cells[2] - cells[0] + 1, cells[3] - cells[1] + 1);
             glUseProgram(program);
             glUniform2i(glGetUniformLocation(program, "rawSize"), width, height);
             glUniform1i(glGetUniformLocation(program, "cellStep"), step);
@@ -125,6 +129,7 @@ public:
             if (beginQuery_) beginQuery_(GL_TIME_ELAPSED_EXT, query_);
             glDrawArrays(GL_TRIANGLES, 0, 3);
             if (endQuery_) endQuery_(GL_TIME_ELAPSED_EXT);
+            glDisable(GL_SCISSOR_TEST);
             glFinish();
             check(glGetError() == GL_NO_ERROR, "EGL camera sampling");
             if (std::find(validatedBuffers_.begin(), validatedBuffers_.end(), source) == validatedBuffers_.end()) {
@@ -227,6 +232,13 @@ private:
         return imported && intact;
     }
 
+    // First and last cell, inclusive, of the blocks that touch the RAW bounds.
+    static std::array<int, 4> cellRange(const int32_t* bounds, int step)
+    {
+        return {bounds[0] / step, bounds[1] / step,
+            (bounds[0] + bounds[2] - 1) / step, (bounds[1] + bounds[3] - 1) / step};
+    }
+
     bool validateSamples(const uint8_t* plane, size_t bytes, int width, int height, int step,
                          int format, int stride, int cfa, const float* black, const float* white,
                          const int32_t* bounds, bool hotPixels, float noiseS, float noiseO)
@@ -242,59 +254,70 @@ private:
         std::array<float, 4> low{INFINITY, INFINITY, INFINITY, INFINITY};
         std::array<float, 4> high{};
         std::vector<float> row(size_t(width_) * 4);
+        const auto cells = cellRange(bounds, step);
         for (int iy = 0; iy < 5; ++iy) {
-            const int y = (height_ - 1) * iy / 4;
+            const int y = cells[1] + (cells[3] - cells[1]) * iy / 4;
             glReadPixels(0, y, width_, 1, GL_RGBA, GL_FLOAT, row.data());
             check(glGetError() == GL_NO_ERROR, "Camera import validation readback");
             for (int ix = 0; ix < 9; ++ix) {
-                const int x = (width_ - 1) * ix / 8;
+                const int x = cells[0] + (cells[2] - cells[0]) * ix / 8;
                 for (int channel = 0; channel < 4; ++channel) {
-                    int px = std::min(x * step, (width - 2) & ~1) + dx[channel];
-                    int py = std::min(y * step, (height - 2) & ~1) + dy[channel];
-                    const auto bounded = [](int p, int start, int length) {
-                        const int parity = p & 1;
-                        const int low = start + ((start & 1) ^ parity);
-                        const int end = start + length - 1;
-                        return std::clamp(p, low, end - ((end & 1) ^ parity));
-                    };
-                    px = bounded(px, bounds[0], bounds[2]);
-                    py = bounded(py, bounds[1], bounds[3]);
-                    const auto read = [&](int x, int y) -> float {
-                        const uint8_t* raw = plane + size_t(y) * stride;
-                        if (format == 1) {
-                            const int group = x / 4 * 5;
-                            return uint32_t(raw[group + x % 4]) * 4 + ((raw[group + 4] >> (x % 4 * 2)) & 3);
-                        }
-                        if (format == 2) {
-                            const int group = x / 2 * 3;
-                            return uint32_t(raw[group + x % 2]) * 16 + ((raw[group + 2] >> (x % 2 * 4)) & 15);
-                        }
-                        return uint32_t(raw[x * 2]) | (uint32_t(raw[x * 2 + 1]) << 8);
-                    };
-                    float value = read(px, py);
                     const float range = std::max(white[channel] - black[channel], 1.0f);
-                    if (hotPixels) {
-                        const auto mirror = [](int p, int offset, int start, int length) {
-                            const int low = start + ((start & 1) ^ (p & 1));
+                    // The cell averages every Bayer quad of its block.
+                    const auto site = [&](int qx, int qy) -> float {
+                        int px = std::min(qx, (width - 2) & ~1) + dx[channel];
+                        int py = std::min(qy, (height - 2) & ~1) + dy[channel];
+                        const auto bounded = [](int p, int start, int length) {
+                            const int parity = p & 1;
+                            const int low = start + ((start & 1) ^ parity);
                             const int end = start + length - 1;
-                            const int high = end - ((end & 1) ^ (p & 1));
-                            return std::clamp(high - std::abs(high - (low + std::abs(p + offset * 2 - low))), low, std::max(low, high));
+                            return std::clamp(p, low, end - ((end & 1) ^ parity));
                         };
-                        float maximum = 0, minimum = 65535, sum = 0;
-                        for (int y = -1; y <= 1; ++y) for (int x = -1; x <= 1; ++x) {
-                            if (x == 0 && y == 0) continue;
-                            const float neighbor = read(mirror(px, x, bounds[0], bounds[2]), mirror(py, y, bounds[1], bounds[3]));
-                            maximum = std::max(maximum, neighbor);
-                            minimum = std::min(minimum, neighbor);
-                            sum += neighbor;
+                        px = bounded(px, bounds[0], bounds[2]);
+                        py = bounded(py, bounds[1], bounds[3]);
+                        const auto read = [&](int x, int y) -> float {
+                            const uint8_t* raw = plane + size_t(y) * stride;
+                            if (format == 1) {
+                                const int group = x / 4 * 5;
+                                return uint32_t(raw[group + x % 4]) * 4 + ((raw[group + 4] >> (x % 4 * 2)) & 3);
+                            }
+                            if (format == 2) {
+                                const int group = x / 2 * 3;
+                                return uint32_t(raw[group + x % 2]) * 16 + ((raw[group + 2] >> (x % 2 * 4)) & 15);
+                            }
+                            return uint32_t(raw[x * 2]) | (uint32_t(raw[x * 2 + 1]) << 8);
+                        };
+                        float value = read(px, py);
+                        if (hotPixels) {
+                            const auto mirror = [](int p, int offset, int start, int length) {
+                                const int low = start + ((start & 1) ^ (p & 1));
+                                const int end = start + length - 1;
+                                const int high = end - ((end & 1) ^ (p & 1));
+                                return std::clamp(high - std::abs(high - (low + std::abs(p + offset * 2 - low))), low, std::max(low, high));
+                            };
+                            float maximum = 0, minimum = 65535, sum = 0;
+                            for (int y = -1; y <= 1; ++y) for (int x = -1; x <= 1; ++x) {
+                                if (x == 0 && y == 0) continue;
+                                const float neighbor = read(mirror(px, x, bounds[0], bounds[2]), mirror(py, y, bounds[1], bounds[3]));
+                                maximum = std::max(maximum, neighbor);
+                                minimum = std::min(minimum, neighbor);
+                                sum += neighbor;
+                            }
+                            const float replacement = (sum - maximum - minimum) / 6.0f;
+                            const float signal = std::max(replacement - black[channel], 0.0f) / range;
+                            const float margin = std::max(range * 0.002f, 6.0f * std::sqrt(std::max(noiseS * signal + noiseO, 0.0f)) * range);
+                            if (value > maximum + margin && value - black[channel] > 2.0f * std::max(maximum - black[channel], 0.0f) + margin)
+                                value = std::round(replacement);
                         }
-                        const float replacement = (sum - maximum - minimum) / 6.0f;
-                        const float signal = std::max(replacement - black[channel], 0.0f) / range;
-                        const float margin = std::max(range * 0.002f, 6.0f * std::sqrt(std::max(noiseS * signal + noiseO, 0.0f)) * range);
-                        if (value > maximum + margin && value - black[channel] > 2.0f * std::max(maximum - black[channel], 0.0f) + margin)
-                            value = std::round(replacement);
-                    }
-                    const float expected = std::max(value - black[channel], 0.0f) / range;
+                        return std::max(value - black[channel], 0.0f);
+                    };
+                    const int quads = step / 2;
+                    float sum = 0.0f;
+                    for (int qy = 0; qy < quads; ++qy)
+                        for (int qx = 0; qx < quads; ++qx) sum += site(x * step + qx * 2, y * step + qy * 2);
+                    const float expected = sum / (float(quads * quads) * range);
+                    const int px = std::min(x * step, (width - 2) & ~1) + dx[channel];
+                    const int py = std::min(y * step, (height - 2) & ~1) + dy[channel];
                     const float actual = row[size_t(x) * 4 + channel];
                     low[channel] = std::min(low[channel], expected);
                     high[channel] = std::max(high[channel], expected);
@@ -458,12 +481,22 @@ float sampleRaw(ivec2 p, int channel) {
 float sampleRaw(ivec2 p, int channel) { return sensorRaw(boundedSite(p)); }
 #endif
 void main() {
-    ivec2 cell = min(ivec2(gl_FragCoord.xy) * cellStep, (rawSize - 2) & ~ivec2(1));
+    ivec2 origin = ivec2(gl_FragCoord.xy) * cellStep;
+    ivec2 last = (rawSize - 2) & ~ivec2(1);
     ivec2 red = ivec2(cfa & 1, cfa >> 1);
     ivec2 green = ivec2(red.y == 0 ? 1 - red.x : red.x, 0);
-    vec4 sensor = vec4(sampleRaw(cell + red, 0), sampleRaw(cell + green, 1),
-        sampleRaw(cell + (green ^ ivec2(1)), 2), sampleRaw(cell + (red ^ ivec2(1)), 3));
-    cells = max(sensor - blackLevel, vec4(0.0)) / max(whiteLevel - blackLevel, vec4(1.0));
+    // A cell averages every Bayer quad of its block, so larger steps keep all sensor data.
+    int quads = cellStep / 2;
+    vec4 sum = vec4(0.0);
+    for (int j = 0; j < quads; ++j) {
+        for (int i = 0; i < quads; ++i) {
+            ivec2 cell = min(origin + ivec2(i, j) * 2, last);
+            vec4 sensor = vec4(sampleRaw(cell + red, 0), sampleRaw(cell + green, 1),
+                sampleRaw(cell + (green ^ ivec2(1)), 2), sampleRaw(cell + (red ^ ivec2(1)), 3));
+            sum += max(sensor - blackLevel, vec4(0.0));
+        }
+    }
+    cells = sum / (float(quads * quads) * max(whiteLevel - blackLevel, vec4(1.0)));
 })";
         GLuint vs = shader(GL_VERTEX_SHADER, vertex.c_str());
         GLuint fs = 0;

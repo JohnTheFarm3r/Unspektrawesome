@@ -7,6 +7,8 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -18,6 +20,26 @@ import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+
+@Composable
+internal fun ShutterRetryRing(remaining: Float, modifier: Modifier = Modifier) {
+    // A negative value means the camera is being set up again: the arc turns instead of counting down.
+    val spinning = remaining < 0f
+    val shown by androidx.compose.animation.core.animateFloatAsState(if (spinning) .26f else remaining,
+        tween(if (spinning) 0 else 1000, easing = LinearEasing), label = "Shutter retry countdown")
+    val turn = if (spinning) {
+        val transition = androidx.compose.animation.core.rememberInfiniteTransition(label = "Shutter retry spin")
+        transition.animateFloat(0f, 360f, androidx.compose.animation.core.infiniteRepeatable(tween(1000, easing = LinearEasing)),
+            label = "Shutter retry angle").value
+    } else 0f
+    Canvas(modifier.testTag("Shutter retry progress")) {
+        val strokeWidth = 3.dp.toPx()
+        drawArc(CameraColors.Accent, turn - 90f, shown * 360f, false,
+            topLeft = Offset(strokeWidth / 2, strokeWidth / 2),
+            size = Size(size.width - strokeWidth, size.height - strokeWidth),
+            style = Stroke(strokeWidth, cap = StrokeCap.Round))
+    }
+}
 
 @Composable
 internal fun ShutterExposureRing(startedAtMs: Long, exposureTimeNs: Long, modifier: Modifier = Modifier) {

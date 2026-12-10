@@ -80,7 +80,8 @@
         <activity
             android:name=".MainActivity"
             android:exported="true"
-            android:screenOrientation="portrait">
+            android:screenOrientation="portrait"
+            android:theme="@style/Theme.Unspektrawesome.Camera">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
 
@@ -96,17 +97,28 @@
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
         </activity>
+        <!-- Lets Android keep USB access for a camera grip across reconnections without opening the camera. -->
+        <activity android:name=".controls.UsbGripAttachActivity" android:exported="true"
+            android:taskAffinity="" android:excludeFromRecents="true" android:noHistory="true"
+            android:theme="@android:style/Theme.NoDisplay">
+            <intent-filter>
+                <action android:name="android.hardware.usb.action.USB_DEVICE_ATTACHED" />
+            </intent-filter>
+            <meta-data android:name="android.hardware.usb.action.USB_DEVICE_ATTACHED"
+                android:resource="@xml/usb_control_devices" />
+        </activity>
         <activity android:name=".SecureCameraActivity" android:exported="true"
             android:taskAffinity="${applicationId}.secure_camera" android:excludeFromRecents="true"
             android:showWhenLocked="true" android:turnScreenOn="true"
-            android:screenOrientation="portrait">
+            android:screenOrientation="portrait"
+            android:theme="@style/Theme.Unspektrawesome.Camera">
             <intent-filter>
                 <action android:name="android.media.action.STILL_IMAGE_CAMERA_SECURE" />
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
         </activity>
         <activity android:name=".gallery.GalleryActivity" android:exported="true"
-            android:label="@string/gallery_name" android:icon="@mipmap/ic_gallery_launcher"
+            android:label="@string/gallery_name" android:icon="@mipmap/ic_gallery" android:roundIcon="@mipmap/ic_gallery_round"
             android:taskAffinity="${applicationId}.gallery" android:launchMode="singleTask">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />

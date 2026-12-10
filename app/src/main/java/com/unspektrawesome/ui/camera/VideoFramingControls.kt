@@ -207,13 +207,13 @@ private fun EmbeddedVideoFraming(preferences: CameraPreferences, state: VideoRec
                         AppLanguage.format("{width} × {height}", mapOf("width" to preset.width, "height" to preset.height))))) {
                     choose(preset.aspect(), preset)
                 }
-            }, tag = "Video crop presets", perRow = 4)
+            }, tag = "Video crop presets")
             else PhoneToolsFrameChoices(presets.map { preset ->
                 val raw = state.rawSize.takeIf { preset.ratio == CropRatio.NATIVE } ?: Size2d(4, 3)
                 val aspect = preset.sourceAspect(Size2d(maxOf(raw.width, raw.height), minOf(raw.width, raw.height))).toFloat()
-                FrameChoice("video_aspect_${preset.label()}", AppLanguage.text(preset.label()).uppercase(), aspect,
+                FrameChoice("video_aspect_${preset.label()}", AppLanguage.text(preset.label()), aspect,
                     pixel == null && crop == preset && !custom, !state.busy) { onCustom(false); choose(preset, null) }
-            } + FrameChoice("video_custom_crop", AppLanguage.text("Custom").uppercase(), 1f, custom, !state.busy, custom = true,
+            } + FrameChoice("video_custom_crop", AppLanguage.text("Custom"), 1f, custom, !state.busy, custom = true,
                 description = "Custom") {
                 val ratio = crop.ratio
                 onWidth(PhotoCrop.number(if (ratio == CropRatio.CUSTOM) crop.customWidth else ratio.width.takeIf { it > 0 } ?: 16.0))

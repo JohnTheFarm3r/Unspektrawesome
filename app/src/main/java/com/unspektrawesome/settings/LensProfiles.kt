@@ -70,29 +70,36 @@ object LensProfiles {
         require(entries.isNotEmpty()) { "Select at least one lens profile." }
         fun matches(existing: LensProfile, incoming: LensProfile) = existing.id == incoming.id ||
             existing.name.trim().equals(incoming.name.trim(), ignoreCase = true)
-        val (existing, others) = preferences.lensProfiles.partition { it.mode == target }
-        val kept = if (mode == LensProfileImportMode.KEEP_EXISTING) existing else emptyList()
-        val names = kept.map { it.name.lowercase(java.util.Locale.ROOT) }.toMutableSet()
-        val imported = entries.map { entry ->
-            val original = entry.profile
-            var name = original.name
-            var suffix = 2
-            while (!names.add(name.lowercase(java.util.Locale.ROOT))) name = "${original.name} (${suffix++})"
-            original.copy(id = UUID.randomUUID().toString(), name = name, mode = target)
-        }
-        val startup = entries.indexOfFirst { it.startup }.takeIf { it >= 0 }?.let(imported::get)
-        fun retained(id: String?): LensProfile? = kept.firstOrNull { it.id == id } ?:
-            existing.firstOrNull { it.id == id }?.let { previous ->
-                entries.indexOfFirst { matches(previous, it.profile) }.takeIf { it >= 0 }?.let(imported::get)
+        // Each profile returns to the mode it was exported from. Backups without a recorded mode use [target].
+        var result = preferences
+        val merged = LensProfileMode.entries.associateWith { profileMode ->
+            val existing = preferences.lensProfiles(profileMode)
+            val incoming = entries.filter { it.modeOr(target) == profileMode }
+            if (incoming.isEmpty()) return@associateWith existing
+            val kept = if (mode == LensProfileImportMode.KEEP_EXISTING) existing else emptyList()
+            val names = kept.map { it.name.lowercase(java.util.Locale.ROOT) }.toMutableSet()
+            val imported = incoming.map { entry ->
+                val original = entry.profile
+                var name = original.name
+                var suffix = 2
+                while (!names.add(name.lowercase(java.util.Locale.ROOT))) name = "${original.name} (${suffix++})"
+                original.copy(id = UUID.randomUUID().toString(), name = name, mode = profileMode)
             }
-        val default = startup ?: retained(preferences.defaultLensProfileId(target))
-        val active = if (target != preferences.lensProfileMode) preferences.activeLensProfileId else
-            (retained(preferences.activeLensProfileId) ?: startup ?: imported.firstOrNull { it.enabled } ?: kept.firstOrNull { it.enabled })?.id
-        val merged = kept + imported
-        return preferences.copy(lensProfiles = if (target == LensProfileMode.PHOTO) merged + others else others + merged,
-            autoLensDiscoveryConfigured = preferences.autoLensDiscoveryConfigured || mode == LensProfileImportMode.REPLACE_ALL,
-            activeLensProfileId = active).withDefault(target, default,
+            val startup = incoming.indexOfFirst { it.startup }.takeIf { it >= 0 }?.let(imported::get)
+            fun retained(id: String?): LensProfile? = kept.firstOrNull { it.id == id } ?:
+                existing.firstOrNull { it.id == id }?.let { previous ->
+                    incoming.indexOfFirst { matches(previous, it.profile) }.takeIf { it >= 0 }?.let(imported::get)
+                }
+            val default = startup ?: retained(preferences.defaultLensProfileId(profileMode))
+            if (profileMode == preferences.lensProfileMode) result = result.copy(activeLensProfileId =
+                (retained(preferences.activeLensProfileId) ?: startup ?: imported.firstOrNull { it.enabled }
+                    ?: kept.firstOrNull { it.enabled })?.id)
+            result = result.withDefault(profileMode, default,
                 preferences.defaultLensId.takeIf { mode == LensProfileImportMode.KEEP_EXISTING })
+            kept + imported
+        }
+        return result.copy(lensProfiles = merged.getValue(LensProfileMode.PHOTO) + merged.getValue(LensProfileMode.VIDEO),
+            autoLensDiscoveryConfigured = preferences.autoLensDiscoveryConfigured || mode == LensProfileImportMode.REPLACE_ALL)
     }
 
     fun initialize(cameras: List<CameraDescriptor>, preferences: CameraPreferences): CameraPreferences {
@@ -187,16 +194,31 @@ object LensProfiles {
         return preferences.withDefault(profile.mode, profile)
     }
 
+    /** Makes [id] the profile its lens button returns to in its capture mode, replacing that lens's previous one. */
+    fun setLensDefault(preferences: CameraPreferences, id: String): CameraPreferences {
+        val profile = preferences.lensProfiles.firstOrNull { it.id == id } ?: return preferences
+        val sameLens = preferences.lensProfiles.filter { it.mode == profile.mode && it.focalGroup == profile.focalGroup }
+            .map { it.id }.toSet()
+        val known = preferences.lensProfiles.map { it.id }.toSet()
+        return preferences.copy(lensDefaultProfileIds =
+            preferences.lensDefaultProfileIds.filter { it in known && it !in sameLens }.toSet() + id)
+    }
+
+    /** The profile among [choices] that their lens button returns to, if one was chosen. */
+    fun lensDefault(preferences: CameraPreferences, choices: List<LensProfile>): LensProfile? =
+        choices.firstOrNull { it.id in preferences.lensDefaultProfileIds }
+
     /**
      * Shows the profiles of [mode] and stays on the lens in use. The profile last used in that mode is preferred,
-     * then the mode's startup profile. A lens without a profile in that mode falls back to the startup profile.
+     * then the lens's default, then the mode's startup profile. A lens without a profile in that mode falls back to the startup profile.
      */
     fun switchMode(preferences: CameraPreferences, mode: LensProfileMode, cameras: List<CameraDescriptor>): CameraPreferences {
         if (preferences.lensProfileMode == mode) return preferences
         val current = preferences.lensProfiles.firstOrNull { it.id == preferences.activeLensProfileId }
         val available = visible(preferences, cameras, mode)
-        val preferred = listOfNotNull(available.firstOrNull { it.id == preferences.idleLensProfileId },
-            available.firstOrNull { it.id == preferences.defaultLensProfileId(mode) }) + available
+        val preferred = listOfNotNull(available.firstOrNull { it.id == preferences.idleLensProfileId }) +
+            available.filter { it.id in preferences.lensDefaultProfileIds } +
+            listOfNotNull(available.firstOrNull { it.id == preferences.defaultLensProfileId(mode) }) + available
         val next = sameLens(preferred, current) ?: available.firstOrNull { it.id == preferences.defaultLensProfileId(mode) }
         return normalize(preferences.copy(lensProfileMode = mode, activeLensProfileId = next?.id,
             idleLensProfileId = current?.id), cameras)

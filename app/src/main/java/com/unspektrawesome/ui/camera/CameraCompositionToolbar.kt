@@ -99,6 +99,8 @@ internal fun BoxScope.CameraCompositionToolbar(
     textCellsMaxWidth: Dp = 420.dp,
     // How far the bar moves up into the free space beside the front camera.
     topLift: Dp = 0.dp,
+    // Phones place the buttons around the front camera hole, with the menu arrow just under it.
+    cameraHole: Boolean = false,
     // The auto exposure switch: true for Unspektra AE, false for the Android engine, null to hide it.
     aeCustom: Boolean? = null,
     aeEnabled: Boolean = true,
@@ -256,50 +258,72 @@ internal fun BoxScope.CameraCompositionToolbar(
     }
     var flashRail by remember { mutableStateOf<FlashMode?>(null) }
     var flashRailBounds by remember { mutableStateOf<Rect?>(null) }
-    if (textCells) Row(Modifier.align(Alignment.TopCenter).offset(y = -topLift).padding(top = 8.dp, start = 4.dp, end = 4.dp)
-        .onGloballyPositioned { onToolsBounds(it.boundsInRoot()) }
-        .widthIn(max = textCellsMaxWidth).fillMaxWidth().height(48.dp).testTag("Camera top tools"),
-        verticalAlignment = Alignment.CenterVertically) {
-        if (aeCustom != null) TopTextCell("AE", if (aeCustom) "UNSPEKTRA" else "ANDROID", aeCustom, "Auto exposure",
-            if (aeCustom) "Unspektra AE" else "Android", enabled = aeEnabled, sizeFor = "UNSPEKTRA",
-            onLongClick = { tooltip = "Auto exposure" }) { onAeToggle() }
-        TopTextCell("ZEBRA", if (preferences.exposureZebraEnabled) "ON" else "OFF", preferences.exposureZebraEnabled,
-            "Exposure zebra", if (preferences.exposureZebraEnabled) "On" else "Off",
-            onLongClick = { tooltip = "Zebra follows VF-S: blue shadows, red highlights" }) {
-            onChange(preferences.copy(exposureZebraEnabled = !preferences.exposureZebraEnabled))
+    val menuKey = Modifier.clip(RoundedCornerShape(12.dp))
+        .clickable(role = Role.Button) { haptics.performHapticFeedback(HapticFeedbackType.SegmentTick); close(); onMore() }
+        .testTag("Top tools menu")
+        .languageSemantics { language -> contentDescription = language.text("More look controls"); stateDescription = language.text(if (moreOpen) "Expanded" else "Collapsed") }
+    val cells = mutableListOf<@Composable RowScope.() -> Unit>()
+    if (textCells) {
+        // The engine in use is always lit; its badge names it.
+        if (aeCustom != null) cells += {
+            TopTextCell("AE", null, if (aeCustom) "UNSP" else "AND", true, "Auto exposure",
+                if (aeCustom) "Unspektra AE" else "Android", enabled = aeEnabled,
+                onLongClick = { tooltip = "Auto exposure" }) { onAeToggle() }
         }
-        TopTextCell("HIST", if (preferences.histogramEnabled) "ON" else "OFF", preferences.histogramEnabled,
-            "Histogram overlay", if (preferences.histogramEnabled) "On" else "Off",
-            onLongClick = { tooltip = "RGB histogram" }) {
-            onChange(preferences.copy(histogramEnabled = !preferences.histogramEnabled))
-        }
-        Box(Modifier.weight(1f).fillMaxHeight().onGloballyPositioned { onMenuBounds(it.boundsInRoot()) }
-            .clip(RoundedCornerShape(12.dp))
-            .clickable(role = Role.Button) { haptics.performHapticFeedback(HapticFeedbackType.SegmentTick); close(); onMore() }
-            .testTag("Top tools menu")
-            .languageSemantics { language -> contentDescription = language.text("More look controls"); stateDescription = language.text(if (moreOpen) "Expanded" else "Collapsed") },
-            contentAlignment = Alignment.Center) {
-            TopBarArrow(if (moreOpen) com.unspektrawesome.R.drawable.ic_sleek_chevron_up else com.unspektrawesome.R.drawable.ic_sleek_chevron_down,
-                if (moreOpen) CameraColors.Accent else CameraColors.Text)
-        }
-        val flash = if (flashAvailable) preferences.flashMode else FlashMode.OFF
-        TopFlashCell(flash, flashAvailable && !captureBusy, onMode = { onChange(preferences.copy(flashMode = it)) },
-            onRail = { flashRail = it }, railBounds = { flashRailBounds })
-        if (preferences.focusAssist == com.unspektrawesome.settings.FocusAssist.LOUPE)
-            TopTextCell("LOUPE", if (preferences.loupeOnTap) "ON" else "OFF", preferences.loupeOnTap,
-                "Loupe on tap to focus", if (preferences.loupeOnTap) "On" else "Off",
-                onLongClick = { tooltip = "Loupe on tap to focus" }) {
-                onChange(preferences.copy(loupeOnTap = !preferences.loupeOnTap))
+        cells += {
+            TopTextCell("ZEBRA", com.unspektrawesome.R.drawable.ic_sleek_zebra, null, preferences.exposureZebraEnabled,
+                "Exposure zebra", if (preferences.exposureZebraEnabled) "On" else "Off",
+                onLongClick = { tooltip = "Zebra follows VF-S: blue shadows, red highlights" }) {
+                onChange(preferences.copy(exposureZebraEnabled = !preferences.exposureZebraEnabled))
             }
-        else TopTextCell("PEAK", if (preferences.autofocusPeakingEnabled) "ON" else "OFF", preferences.autofocusPeakingEnabled,
-            "Autofocus peaking", if (preferences.autofocusPeakingEnabled) "On" else "Off",
-            onLongClick = { tooltip = "Focus peaking during autofocus" }) {
-            onChange(preferences.copy(autofocusPeakingEnabled = !preferences.autofocusPeakingEnabled))
         }
-        TopTextCell("LIGHT", if (preferences.maxBrightness) "MAX" else "AUTO", preferences.maxBrightness,
-            "Maximum screen brightness", if (preferences.maxBrightness) "Maximum" else "Follow device",
-            onLongClick = { tooltip = "Maximum screen brightness" }) {
-            onChange(preferences.copy(maxBrightness = !preferences.maxBrightness))
+        cells += {
+            TopTextCell("HIST", com.unspektrawesome.R.drawable.ic_sleek_histogram, null, preferences.histogramEnabled,
+                "Histogram overlay", if (preferences.histogramEnabled) "On" else "Off",
+                onLongClick = { tooltip = "RGB histogram" }) {
+                onChange(preferences.copy(histogramEnabled = !preferences.histogramEnabled))
+            }
+        }
+        val menuIndex = cells.size
+        cells += {
+            val flash = if (flashAvailable) preferences.flashMode else FlashMode.OFF
+            TopFlashCell(flash, flashAvailable && !captureBusy, onMode = { onChange(preferences.copy(flashMode = it)) },
+                onRail = { flashRail = it }, railBounds = { flashRailBounds })
+        }
+        cells += {
+            if (preferences.focusAssist == com.unspektrawesome.settings.FocusAssist.LOUPE)
+                TopTextCell("LOUPE", com.unspektrawesome.R.drawable.ic_sleek_zoom_in, null, preferences.loupeOnTap,
+                    "Loupe on tap to focus", if (preferences.loupeOnTap) "On" else "Off",
+                    onLongClick = { tooltip = "Loupe on tap to focus" }) {
+                    onChange(preferences.copy(loupeOnTap = !preferences.loupeOnTap))
+                }
+            else TopTextCell("PEAK", com.unspektrawesome.R.drawable.ic_sleek_focus, null, preferences.autofocusPeakingEnabled,
+                "Autofocus peaking", if (preferences.autofocusPeakingEnabled) "On" else "Off",
+                onLongClick = { tooltip = "Focus peaking during autofocus" }) {
+                onChange(preferences.copy(autofocusPeakingEnabled = !preferences.autofocusPeakingEnabled))
+            }
+        }
+        cells += {
+            // Lit in both states: A follows the phone's brightness, MAX holds it at full.
+            TopTextCell("LIGHT", com.unspektrawesome.R.drawable.ic_sleek_lightbulb, if (preferences.maxBrightness) "MAX" else "A", true,
+                "Maximum screen brightness", if (preferences.maxBrightness) "Maximum" else "Follow device", badgeOnLeft = true,
+                onLongClick = { tooltip = "Maximum screen brightness" }) {
+                onChange(preferences.copy(maxBrightness = !preferences.maxBrightness))
+            }
+        }
+        val hole = if (cameraHole) rememberCameraHole() else null
+        if (hole != null) CameraHoleTopBar(hole, cells, moreOpen, menuKey, textCellsMaxWidth,
+            Modifier.align(Alignment.TopStart).fillMaxWidth().onGloballyPositioned { onToolsBounds(it.boundsInRoot()) }
+                .testTag("Camera top tools"), onMenuBounds)
+        else Row(Modifier.align(Alignment.TopCenter).offset(y = -topLift).padding(top = 8.dp, start = 4.dp, end = 4.dp)
+            .onGloballyPositioned { onToolsBounds(it.boundsInRoot()) }
+            .widthIn(max = textCellsMaxWidth).fillMaxWidth().height(48.dp).testTag("Camera top tools"),
+            verticalAlignment = Alignment.CenterVertically) {
+            cells.forEachIndexed { index, cell ->
+                if (index == menuIndex) Box(Modifier.weight(1f).fillMaxHeight().onGloballyPositioned { onMenuBounds(it.boundsInRoot()) }
+                    .then(menuKey), contentAlignment = Alignment.Center) { TopMenuPill(moreOpen) }
+                cell()
+            }
         }
     }
     if (textCells) flashRail?.let { highlighted ->

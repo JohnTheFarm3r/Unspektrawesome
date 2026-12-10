@@ -48,6 +48,7 @@ import androidx.compose.ui.graphics.nativePaint
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.nativePaint
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.takeOrElse
 import androidx.compose.ui.graphics.nativePaint
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.nativePaint
@@ -91,7 +92,7 @@ import kotlin.math.sin
 
 internal const val AMBIENT_MAX_DIMENSION = 320
 internal const val AMBIENT_FRAME_DELAY_MS = 67L
-internal val LocalPageCardColor = staticCompositionLocalOf { CameraColors.MenuCard }
+internal val LocalPageCardColor = staticCompositionLocalOf { Color.Unspecified }
 internal val LocalAmbientBackdrop = staticCompositionLocalOf<AmbientBackdrop?> { null }
 private val LocalAmbientView = staticCompositionLocalOf<View?> { null }
 
@@ -116,25 +117,8 @@ private val ambientDitherBitmap by lazy {
 internal fun Modifier.pageCardBackground(shape: Shape = RectangleShape): Modifier {
     val ambientView = LocalAmbientView.current
     val sameWindow = ambientView == null || ambientView === LocalView.current
-    val color = if (sameWindow) LocalPageCardColor.current else CameraColors.MenuCard
-    val backdrop = if (sameWindow) LocalAmbientBackdrop.current else null
-    if (backdrop == null || color.alpha <= 0f || color.alpha >= 1f) return background(color, shape)
-    val painter = remember(color) { AmbientFramePainter(color) }
-    val position = remember { mutableStateOf<Offset?>(null) }
-    return drawWithCache {
-        val outline = shape.createOutline(size, layoutDirection, this)
-        onDrawBehind {
-            val frame = backdrop.frame.value
-            val offset = position.value
-            if (frame != null && offset != null) {
-                drawIntoCanvas { it.drawOutline(outline, painter.prepare(frame, backdrop.size, offset, backdrop.seconds.floatValue)) }
-            } else {
-                drawOutline(outline, color)
-            }
-        }
-    }.onGloballyPositioned { card ->
-        position.value = backdrop.coordinates?.takeIf { it.isAttached }?.localPositionOf(card, Offset.Zero)
-    }
+    val color = if (sameWindow) LocalPageCardColor.current.takeOrElse { CameraColors.MenuCard } else CameraColors.MenuCard
+    return background(color, shape)
 }
 
 private fun ambientAnimationsEnabled(context: Context) = ValueAnimator.areAnimatorsEnabled() &&
@@ -151,7 +135,8 @@ internal fun AmbientScreen(
     val inherited = LocalAmbientBackdrop.current
     val backdrop = if (nested) inherited else remember { AmbientBackdrop() }
     Box(modifier.then(if (nested) Modifier else Modifier.background(CameraColors.Background))) {
-        CompositionLocalProvider(LocalAmbientView provides view, LocalPageCardColor provides CameraColors.AmbientCard,
+        CompositionLocalProvider(LocalAmbientView provides view,
+            LocalPageCardColor provides CameraColors.AmbientCard,
             LocalAmbientBackdrop provides backdrop, com.unspektrawesome.language.LocalOwnTextWidth provides true) {
             if (!nested) AmbientBackground(Modifier.matchParentSize(), active)
             content()

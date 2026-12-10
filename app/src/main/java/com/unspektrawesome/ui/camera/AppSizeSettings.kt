@@ -81,7 +81,7 @@ internal fun AppSizeSettings(scroll: ScrollState) {
         pending = percent
     }
 
-    SetupSection("App size")
+    SetupSection("App UI size")
     SetupAppSizeStage(size.auto, pending, systemPercent)
     SetupChoice("Interface size", listOf("Standard", "Auto"), if (size.auto) 1 else 0, Modifier.keepInPlace("choice"),
         number = 1) { index ->
@@ -93,7 +93,7 @@ internal fun AppSizeSettings(scroll: ScrollState) {
             { select(steps[it.roundToInt().coerceIn(0, steps.lastIndex)]) },
             Modifier.then(settingsSearchTarget("Size")).keepInPlace("slider").testTag("App size slider"),
             range = 0f..steps.lastIndex.toFloat(), step = 1f, number = 2,
-            description = "App size", valueArguments = mapOf("value" to pending),
+            description = "App UI size", valueArguments = mapOf("value" to pending),
             onReset = { select(100) }, stepLabels = steps.map { it.toString() })
         DiagramHint("Standard size is 100%. It looks the same on every phone and ignores the phone's display size setting.")
     } else DiagramHint("The app follows the phone's display size setting.")

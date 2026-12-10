@@ -95,8 +95,8 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-private val SoftInk = Color(0xFFCFCFCF)
-private val RowDetail = Color(0xFF8C8C8C)
+private val SoftInk: Color get() = Diagram.tone(Color(0xFFCFCFCF))
+private val RowDetail: Color get() = Diagram.tone(Color(0xFF8C8C8C))
 
 @Composable
 internal fun GalleryScreen(showProcessing: Boolean = false) {
@@ -293,7 +293,7 @@ private fun GalleryHeader(title: String, divider: Boolean, onCamera: () -> Unit)
 
 @Composable
 private fun GalleryNavigation(tab: Int, pending: Int, onSelect: (Int) -> Unit, onGuideTarget: (String, Rect) -> Unit) {
-    Row(Modifier.fillMaxWidth().background(Color(0x99000000))
+    Row(Modifier.fillMaxWidth().background(Diagram.tone(Color(0x99000000)))
         .drawBehind { drawLine(Diagram.StageBorder, Offset.Zero, Offset(size.width, 0f), 1.dp.toPx()) }.selectableGroup()) {
         listOf("Gallery", "Processing", "Settings").forEachIndexed { index, label ->
             val on = tab == index
@@ -314,7 +314,7 @@ private fun GalleryNavigation(tab: Int, pending: Int, onSelect: (Int) -> Unit, o
                 if (index == 1 && pending > 0) Box(Modifier.align(Alignment.TopCenter).offset(x = 16.dp, y = 6.dp)
                     .heightIn(min = 15.dp).widthIn(min = 16.dp).background(CameraColors.Accent, RoundedCornerShape(8.dp))
                     .padding(horizontal = 4.dp), contentAlignment = Alignment.Center) {
-                    Text(pending.toString(), translate = false, color = Color.Black, fontSize = 9.sp, lineHeight = 12.sp,
+                    Text(pending.toString(), translate = false, color = CameraColors.OnAccent, fontSize = 9.sp, lineHeight = 12.sp,
                         fontWeight = FontWeight.Bold)
                 }
             }
@@ -449,7 +449,7 @@ private fun ProcessingPage(jobs: List<GalleryShot>, status: ProcessingStatus, th
                 Column(Modifier.padding(start = 62.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     QueueStatusLine(shot, active, status.stage)
                     if (active) LinearProgressIndicator(modifier = Modifier.fillMaxWidth().height(2.dp), color = CameraColors.Accent,
-                        trackColor = Color(0xFF1F1F1F))
+                        trackColor = Diagram.tone(Color(0xFF1F1F1F)))
                     if (shot.detail.isNotBlank()) Text(shot.detail, color = Diagram.Hint, fontSize = 10.5.sp, lineHeight = 14.sp)
                     if (actions.size > 1) FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) { actions.forEach { it() } }
                 }
@@ -615,7 +615,7 @@ private fun QueueThumbnail(shot: GalleryShot, current: Boolean, onClick: () -> U
         Text(if (shot.grid) "3×3" else if (shot.panorama) "PANORAMA" else if (shot.jpegUri == null) "RAW PREVIEW" else "JPEG",
             color = CameraColors.Text, fontSize = 6.5.sp, lineHeight = 8.sp, letterSpacing = .4.sp, fontWeight = FontWeight.SemiBold,
             textAlign = TextAlign.Center, maxLines = 1, modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth()
-                .background(Color(0xAD000000)).padding(vertical = 2.dp))
+                .background(Diagram.tone(Color(0xAD000000))).padding(vertical = 2.dp))
     }
 }
 
@@ -753,9 +753,9 @@ private fun GallerySettings(jobs: List<GalleryShot>, revision: Int, thermal: Gal
                 Text("Give your phone a breather", color = CameraColors.Accent, fontSize = 12.sp, lineHeight = 16.sp,
                     fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 4.dp))
                 Text("Exports run one at a time. Returning to the camera pauses after the current photo. You can continue with the screen off.",
-                    color = Color(0xFFB0B0B0), fontSize = 11.5.sp, lineHeight = 16.sp, modifier = Modifier.padding(horizontal = 4.dp))
+                    color = Diagram.tone(Color(0xFFB0B0B0)), fontSize = 11.5.sp, lineHeight = 16.sp, modifier = Modifier.padding(horizontal = 4.dp))
                 Text("Exports use the camera's full processing pipeline and each shot's saved settings. Photo dates come from capture time, so your timeline stays in order.",
-                    color = Color(0xFFB0B0B0), fontSize = 11.5.sp, lineHeight = 16.sp, modifier = Modifier.padding(horizontal = 4.dp))
+                    color = Diagram.tone(Color(0xFFB0B0B0)), fontSize = 11.5.sp, lineHeight = 16.sp, modifier = Modifier.padding(horizontal = 4.dp))
                 Text("Unspektrawesome {VERSION_NAME}", arguments = mapOf("VERSION_NAME" to (BuildConfig.VERSION_NAME)), color = Diagram.Hint,
                     fontSize = 10.sp, lineHeight = 14.sp, fontFamily = Diagram.Mono,
                     modifier = Modifier.fillMaxWidth().diagramHairline().padding(horizontal = 4.dp, vertical = 8.dp))

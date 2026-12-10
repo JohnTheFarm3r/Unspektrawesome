@@ -118,7 +118,6 @@ data class CameraPreferences(
     val histogramEnabled: Boolean = false,
     val histogramSize: HistogramSize = HistogramSize.SMALL,
     val exposureZebraEnabled: Boolean = false,
-    val previewHighlightRecovery: Boolean = false,
     val focusPeakingStrength: FocusPeakingStrength = FocusPeakingStrength.MEDIUM,
     val focusPeakingEnabled: Boolean = true,
     val autofocusPeakingEnabled: Boolean = false,
@@ -134,6 +133,12 @@ data class CameraPreferences(
     val faceTracking: Boolean = true,
     val faceFocus: Boolean = true,
     val faceExposure: Boolean = true,
+    /**
+     * One multi-frame merge frame count for every photo lens profile. The profiles keep their own values,
+     * which apply again when this is switched off.
+     */
+    val globalMergeEnabled: Boolean = false,
+    val globalMergeFrames: Int = LensCaptureSettings.MERGE_FRAMES_DEFAULT,
     val processPhotosLater: Boolean = false,
     val saveOriginalDng: Boolean = true,
     val volumeButtonsEnabled: Boolean = true,
@@ -154,6 +159,8 @@ data class CameraPreferences(
     val defaultVideoLensProfileId: String? = null,
     /** Profile last used in the capture mode that is not in use. */
     val idleLensProfileId: String? = null,
+    /** Profiles a lens button returns to when its lens is selected again, at most one per lens and capture mode. */
+    val lensDefaultProfileIds: Set<String> = emptySet(),
     /** Highest ISO the lens scan measured for each camera ID, kept apart from profiles so editing one cannot lose it. */
     val measuredIsoMax: Map<String, Int> = emptyMap(),
 ) {
@@ -301,7 +308,6 @@ class CameraPreferencesStore(context: Context) {
             presetInFileNames = presetInFileNames(),
             histogramEnabled = preferences.getBoolean("histogram_enabled", false),
             exposureZebraEnabled = preferences.getBoolean("exposure_zebra_enabled", false),
-            previewHighlightRecovery = preferences.getBoolean("preview_highlight_recovery", false),
             histogramSize = runCatching {
                 HistogramSize.valueOf(preferences.getString("histogram_size", "SMALL")!!)
             }.getOrDefault(HistogramSize.SMALL),
@@ -322,6 +328,9 @@ class CameraPreferencesStore(context: Context) {
             faceTracking = preferences.getBoolean("face_tracking", true),
             faceFocus = preferences.getBoolean("face_focus", true),
             faceExposure = preferences.getBoolean("face_exposure", true),
+            globalMergeEnabled = preferences.getBoolean("global_merge_enabled", false),
+            globalMergeFrames = preferences.getInt("global_merge_frames", LensCaptureSettings.MERGE_FRAMES_DEFAULT)
+                .coerceIn(LensCaptureSettings.MERGE_FRAMES_MIN, LensCaptureSettings.MERGE_FRAMES_MAX),
             loupePeaking = preferences.getBoolean("loupe_peaking", true),
             loupePlacement = if (preferences.contains("loupe_x") && preferences.contains("loupe_y"))
                 LoupePlacement(preferences.getFloat("loupe_x", .5f), preferences.getFloat("loupe_y", .5f)).takeIf { it.valid }
@@ -335,6 +344,7 @@ class CameraPreferencesStore(context: Context) {
             } ?: LensProfileMode.PHOTO,
             defaultVideoLensProfileId = preferences.getString("default_video_lens_profile", null),
             idleLensProfileId = preferences.getString("idle_lens_profile", null),
+            lensDefaultProfileIds = preferences.getStringSet("lens_default_profiles", emptySet()).orEmpty().toSet(),
             enabledLensIds = preferences.getStringSet(KEY_ENABLED_LENSES, emptySet()).orEmpty().toSet(),
             lensSelectionConfigured = preferences.getBoolean(KEY_LENS_SELECTION_CONFIGURED, false),
             defaultLensId = preferences.getString(KEY_DEFAULT_LENS, null),
@@ -405,7 +415,6 @@ class CameraPreferencesStore(context: Context) {
             .putBoolean(KEY_PRESET_IN_FILE_NAMES, value.presetInFileNames)
             .putBoolean("histogram_enabled", value.histogramEnabled)
             .putBoolean("exposure_zebra_enabled", value.exposureZebraEnabled)
-            .putBoolean("preview_highlight_recovery", value.previewHighlightRecovery)
             .putString("histogram_size", value.histogramSize.name)
             .putString("focus_peaking_strength", value.focusPeakingStrength.name)
             .putBoolean("focus_peaking_enabled", value.focusPeakingEnabled)
@@ -418,6 +427,8 @@ class CameraPreferencesStore(context: Context) {
             .putBoolean("face_tracking", value.faceTracking)
             .putBoolean("face_focus", value.faceFocus)
             .putBoolean("face_exposure", value.faceExposure)
+            .putBoolean("global_merge_enabled", value.globalMergeEnabled)
+            .putInt("global_merge_frames", value.globalMergeFrames)
             .putBoolean("loupe_peaking", value.loupePeaking)
             .also { editor ->
                 val placement = value.loupePlacement?.takeIf { it.valid }
@@ -435,6 +446,7 @@ class CameraPreferencesStore(context: Context) {
             .putString("lens_profile_mode", value.lensProfileMode.name)
             .putString("default_video_lens_profile", value.defaultVideoLensProfileId)
             .putString("idle_lens_profile", value.idleLensProfileId)
+            .putStringSet("lens_default_profiles", value.lensDefaultProfileIds)
             .putStringSet(KEY_ENABLED_LENSES, value.enabledLensIds)
             .putBoolean(KEY_LENS_SELECTION_CONFIGURED, value.lensSelectionConfigured)
             .putString(KEY_DEFAULT_LENS, value.defaultLensId)

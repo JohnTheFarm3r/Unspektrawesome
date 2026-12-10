@@ -1,5 +1,6 @@
 package com.unspektrawesome.ui.camera
 
+import androidx.compose.ui.graphics.Color
 import android.hardware.camera2.CameraManager
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -167,7 +168,7 @@ private fun VendorStage(value: VendorOverrides, errors: List<String?>) {
     }
 }
 
-private val Color3A = androidx.compose.ui.graphics.Color(0xFF3A3A3A)
+private val Color3A: Color get() = Diagram.tone(androidx.compose.ui.graphics.Color(0xFF3A3A3A))
 
 private fun String.short(length: Int) = trim().let { if (it.length > length) it.take(length - 1) + "…" else it }
 

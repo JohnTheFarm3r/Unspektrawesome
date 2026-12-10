@@ -21,6 +21,10 @@ ST2065_2_DIR = DATA_DIR / "standards" / "smpte_st_2065_2"
 ST2065_2_APD_RESPONSIVITIES_CSV = "st2065-2a-2020.csv"
 ST2065_2_INFLUX_SPECTRUM_CSV = "st2065-2b-2020.csv"
 HANATOS_LUT_PATH = DATA_DIR / "luts" / "spectral_upsampling" / "irradiance_xy_tc.npy"
+# arctic2026beta04 reflectance recovery LUT by Andrea Volpato, from the experimental branch of
+# https://github.com/andreavolpato/spektrafilm (GPL-3.0, see assets/licenses/SPEKTRAFILM_LICENSE.txt).
+ARCTIC_LUT_PATH = DATA_DIR / "luts" / "spectral_upsampling" / "arctic2026beta04_reflectance_xy_tc.npy"
+ARCTIC_SCENE_ILLUMINANT = "D65"
 TOOLS_DIR = Path(__file__).resolve().parent
 if str(TOOLS_DIR) not in sys.path:
     sys.path.insert(0, str(TOOLS_DIR))
@@ -675,6 +679,25 @@ def _input_to_reference_xyz_matrices(reference_illuminant: str) -> list[list[flo
     return matrices
 
 
+def _input_to_arctic_scene_xyz_matrices() -> list[list[float]]:
+    # Arctic projects input chromaticity under its scene illuminant with CAT16.
+    scene_xy = _illuminant_to_xy(ARCTIC_SCENE_ILLUMINANT)
+    matrices: list[list[float]] = []
+    for space in COLOR_SPACES:
+        columns = [
+            colour.RGB_to_XYZ(
+                rgb,
+                colourspace=space["matrix_space"],
+                apply_cctf_decoding=False,
+                illuminant=scene_xy,
+                chromatic_adaptation_transform="CAT16",
+            )
+            for rgb in np.eye(3)
+        ]
+        matrices.extend(_matrix_to_rows(np.stack(columns, axis=1)))
+    return matrices
+
+
 def _input_to_meter_xyz_matrices() -> list[list[float]]:
     matrices: list[list[float]] = []
     for space in COLOR_SPACES:
@@ -741,6 +764,8 @@ def _emit_color_transforms() -> str:
             _array("color_decode_luts", decode_luts),
             _array("color_encode_luts", encode_luts),
             _array("input_meter_xyz", _input_to_meter_xyz_matrices()),
+            _array("arctic_input_to_scene_xyz", _input_to_arctic_scene_xyz_matrices()),
+            _array("arctic_scene_white_xy", [float(value) for value in _illuminant_to_xy(ARCTIC_SCENE_ILLUMINANT)]),
             "alignas(16) constexpr uint32_t color_transfer_kinds[] = {"
             + ", ".join(f"{value}u" for value in transfer_kinds)
             + "};",
@@ -1196,8 +1221,20 @@ def generate() -> str:
             "  return hanatos_lut_info;",
             "}",
             "",
+            "const HanatosSpectraLutInfo &arcticSpectraLutInfo() {",
+            "  return hanatos_lut_info;",
+            "}",
+            "",
             "const float *inputMeterXyzMatrices() {",
             "  return input_meter_xyz;",
+            "}",
+            "",
+            "const float *arcticInputToSceneXyzMatrices() {",
+            "  return arctic_input_to_scene_xyz;",
+            "}",
+            "",
+            "const float *arcticSceneWhiteXy() {",
+            "  return arctic_scene_white_xy;",
             "}",
             "",
             "const uint32_t *colorTransferKinds() {",
@@ -1312,6 +1349,17 @@ def write_hanatos_lut(output: Path) -> None:
     output.write_bytes(lut.tobytes(order="C"))
 
 
+def write_arctic_lut(output: Path) -> None:
+    # The source table is half precision; keep it that way to avoid doubling its size.
+    lut = np.load(ARCTIC_LUT_PATH)
+    if lut.shape != (192, 192, 81) or lut.dtype != np.float16:
+        raise ValueError(f"Unexpected arctic LUT {lut.shape} {lut.dtype}; expected (192, 192, 81) float16.")
+    if not np.all(np.isfinite(lut)):
+        raise ValueError("Arctic LUT contains non-finite values.")
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.write_bytes(lut.astype("<f2", copy=False).tobytes(order="C"))
+
+
 def write_output_gamut_compression_data(output: Path) -> None:
     data = np.asarray(_output_gamut_compression_data(), dtype="<f4")
     expected_count = len(COLOR_SPACES) * 18
@@ -1326,6 +1374,7 @@ def main() -> int:
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--counts-output", type=Path)
     parser.add_argument("--hanatos-output", type=Path)
+    parser.add_argument("--arctic-output", type=Path)
     parser.add_argument("--output-gamut-compression-output", type=Path)
     args = parser.parse_args()
     print_missing_st2065_2_disclaimer()
@@ -1339,6 +1388,9 @@ def main() -> int:
     if args.hanatos_output:
         write_hanatos_lut(args.hanatos_output)
         print(f"Wrote {args.hanatos_output}")
+    if args.arctic_output:
+        write_arctic_lut(args.arctic_output)
+        print(f"Wrote {args.arctic_output}")
     if args.output_gamut_compression_output:
         write_output_gamut_compression_data(args.output_gamut_compression_output)
         print(f"Wrote {args.output_gamut_compression_output}")

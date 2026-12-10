@@ -201,7 +201,9 @@ internal class BurstRecorder(context: Context, private val onWindowClosed: () ->
             if (allocated.get() + buffers.inUseBytes + size > memory.limitBytes) null else buffers.acquire(size.toInt())
         } ?: return null
         try {
-            if (!HexagonDsp.copyRows(frame.hardwareBuffer, frame.packedRawBytes, input.pixels, rowBytes, height, frame.rowStrideBytes))
+            val copied = HexagonDsp.copyRows(frame.hardwareBuffer, frame.packedRawBytes, input.pixels, rowBytes, height, frame.rowStrideBytes)
+            if (copied == HexagonDsp.ROWS_MEMORY_REFUSED) input.refusedByDsp()
+            if (copied != HexagonDsp.ROWS_COPIED)
                 RawFrameCompression.copy(frame.packedRawBytes, input.pixels, width, height, frame.rowStrideBytes, format)
             copiedFrames.incrementAndGet()
             return BurstFrame(input, recipe, rowBytes, onEncoded = {

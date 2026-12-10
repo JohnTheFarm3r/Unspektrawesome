@@ -159,7 +159,7 @@ private fun BackupImportDialog(backup: SettingsBackupContents, onDismiss: () -> 
 private fun BackupPartRow(title: String, detail: String, part: BackupPart, checked: Boolean, enabled: Boolean,
     translateDetail: Boolean = true, onChange: (Boolean) -> Unit) {
     Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).clip(Diagram.ControlShape)
-        .background(if (checked) Color(0x99202020) else Diagram.Glass)
+        .background(if (checked) Diagram.tone(Color(0x99202020)) else Diagram.Glass)
         .border(1.dp, if (checked) CameraColors.Accent else Diagram.Border, Diagram.ControlShape)
         .toggleable(checked, enabled = enabled, role = Role.Checkbox, onValueChange = onChange)
         .testTag("Backup part ${part.name}").padding(horizontal = 10.dp, vertical = 9.dp).alpha(if (enabled) 1f else .5f),

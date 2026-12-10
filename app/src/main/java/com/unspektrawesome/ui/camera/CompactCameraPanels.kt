@@ -18,6 +18,7 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.input.pointer.pointerInput
@@ -37,6 +38,7 @@ internal object CameraStyle {
     val ControlShape = RoundedCornerShape(18.dp)
     val ActionShape = RoundedCornerShape(50)
     val PopupShape = RoundedCornerShape(14.dp)
+    val DialogButtonShape = RoundedCornerShape(50)
     val PanelPadding = 12.dp
     val QuickMenuWidth = 272.dp
     val QuickMenuLabelWidth = 56.dp
@@ -93,6 +95,85 @@ internal fun CameraDialogWindow(
     }}
 }
 
+/**
+ * Dialog with centered content. With [card] the content sits on a dark card; without it, it stands
+ * directly on a deeper dim over the camera.
+ */
+@Composable
+internal fun CameraCenteredDialog(
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+    properties: DialogProperties = DialogProperties(),
+    rotation: Float = LocalCameraWindowRotation.current,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    Dialog(onDismiss, properties = DialogProperties(
+        dismissOnBackPress = properties.dismissOnBackPress,
+        dismissOnClickOutside = properties.dismissOnClickOutside,
+        securePolicy = properties.securePolicy,
+        usePlatformDefaultWidth = false,
+        decorFitsSystemWindows = false,
+    )) { AppSizedWindow {
+        CameraWindowBackdrop()
+        Box(Modifier.fillMaxSize().safeDrawingPadding().imePadding().padding(16.dp), contentAlignment = Alignment.Center) {
+            if (properties.dismissOnClickOutside) Box(Modifier.matchParentSize()
+                .clickable(interactionSource = null, indication = null, onClick = onDismiss))
+            RotatingCameraPanel(rotation, maxWidth = 364.dp) {
+                Column(modifier.widthIn(max = 364.dp).fillMaxWidth()
+                    // A paper card over the dimmed camera.
+                    .paperRaised(DialogCardShape, CameraColors.Sheet, 16.dp, OverPicture.SOLID)
+                    .pointerInput(Unit) { detectTapGestures(onTap = {}) }
+                    .verticalScroll(rememberScrollState())
+                    .padding(start = 18.dp, end = 18.dp, top = 24.dp, bottom = 18.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp), content = content)
+            }
+        }
+    }}
+}
+
+private val DialogCardShape = RoundedCornerShape(26.dp)
+
+/**
+ * Pill dialog button: filled orange for the confirming action, cream for a way onward that is not a confirmation
+ * ([filled]), and outlined for the others. Long labels wrap.
+ */
+@Composable
+internal fun CameraDialogButton(label: String, primary: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier,
+    filled: Boolean = false, icon: Int? = null) {
+    val fill = when {
+        primary -> CameraColors.Accent
+        filled -> CameraColors.Text
+        else -> Color.Transparent
+    }
+    val ink = when {
+        primary -> CameraColors.OnAccent
+        filled -> CameraColors.Background
+        else -> CameraColors.Text
+    }
+    Row(modifier.heightIn(min = 46.dp).clip(CameraStyle.DialogButtonShape).background(fill)
+        .then(if (primary || filled) Modifier else Modifier
+            .border(1.5.dp, CameraColors.Text.copy(alpha = .16f), CameraStyle.DialogButtonShape))
+        .clickable(role = androidx.compose.ui.semantics.Role.Button, onClick = onClick)
+        .padding(horizontal = 14.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(7.dp, Alignment.CenterHorizontally),
+        verticalAlignment = Alignment.CenterVertically) {
+        if (icon != null) CameraIcon(icon, Modifier.size(15.dp), color = ink)
+        com.unspektrawesome.language.LanguageText(label, color = ink,
+            fontSize = 13.5.sp, lineHeight = 18.sp, fontWeight = FontWeight.Bold,
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+    }
+}
+
+/** Buttons side by side at equal width, moving onto their own rows when a label would not fit. */
+@Composable
+internal fun CameraDialogButtonRow(content: @Composable FlowRowScope.() -> Unit) {
+    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp), maxItemsInEachRow = 2) {
+        content()
+    }
+}
+
 @Composable
 internal fun CameraDialogSurface(
     modifier: Modifier = Modifier,
@@ -122,7 +203,7 @@ internal fun CameraAlertDialog(
     title: (@Composable () -> Unit)? = null,
     text: (@Composable () -> Unit)? = null,
     shape: Shape = CameraStyle.PanelShape,
-    containerColor: Color = CameraColors.Background,
+    containerColor: Color = CameraColors.Sheet,
     titleContentColor: Color = CameraColors.Text,
     textContentColor: Color = CameraColors.Muted,
     properties: DialogProperties = DialogProperties(),

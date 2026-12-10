@@ -74,6 +74,8 @@ class RawColorShaderParameters private constructor(
         const val EXPORT_CHROMA_DENOISE_OFFSET = TEXTURE_CONTROLS_OFFSET
         const val NOISE_PROFILE_S_OFFSET = TEXTURE_CONTROLS_OFFSET + 4
         const val NOISE_PROFILE_O_OFFSET = TEXTURE_CONTROLS_OFFSET + 8
+        const val SHADOW_NOISE_S_OFFSET = 28
+        const val SHADOW_NOISE_O_OFFSET = 44
         const val HIGHLIGHT_THRESHOLD_OFFSET = TEXTURE_CONTROLS_OFFSET + 12
         const val GEOMETRY_CONTROLS_OFFSET = 128
         const val PREVIEW_HIGHLIGHT_RECOVERY_OFFSET = GEOMETRY_CONTROLS_OFFSET
@@ -189,15 +191,20 @@ class RawColorShaderParameters private constructor(
             val denoise = capture && state.params.exportChromaDenoise
             val hotPixels = if (capture) state.params.exportHotPixelRemoval else videoHotPixelRemoval
             val photoPeaking = focusPeakingStrength > 0f && !videoMode
-            val noise = if (denoise || videoChromaDenoise || hotPixels || focusPeakingStrength > 0f) ChromaNoiseProfile.resolveNoiseProfilePair(
+            val noise = if (capture || videoChromaDenoise || hotPixels || focusPeakingStrength > 0f) ChromaNoiseProfile.resolveNoiseProfilePair(
                 captureMetadata?.noiseProfile(), captureMetadata?.sensitivityIso ?: 100,
             ) else floatArrayOf(0f, 0f)
+            // Some phones report less noise than their photos carry. The demosaic's shadow
+            // smoothing never assumes less than the level expected from the photo's ISO.
+            val isoNoise = ChromaNoiseProfile.resolveNoiseProfilePair(0f, 0f, captureMetadata?.sensitivityIso ?: 100)
+            val shadowNoise = if (capture) floatArrayOf(maxOf(noise[0], isoNoise[0]), maxOf(noise[1], isoNoise[1]))
+                else floatArrayOf(0f, 0f)
             return RawColorShaderParameters(
                 revisionId = state.revisionId,
                 values = floatArrayOf(
                     whiteBalance.red, whiteBalance.green, whiteBalance.blue, if (hotPixels) 1f else 0f,
-                    matrix[0], matrix[3], matrix[6], 0f,
-                    matrix[1], matrix[4], matrix[7], 0f,
+                    matrix[0], matrix[3], matrix[6], shadowNoise[0],
+                    matrix[1], matrix[4], matrix[7], shadowNoise[1],
                     matrix[2], matrix[5], matrix[8], 0f,
                     if (state.params.enabled || photoPeaking) 0f else 1f, if (capture) 0f else focusPeakingStrength, state.params.inputHighlights,
                     if (capture && state.params.exportHighlightRecovery) 1f else 0f,

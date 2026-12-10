@@ -34,6 +34,30 @@ layout(set = 0, binding = 1, std140) uniform RawParameters {
     ivec4 remosaic;   // Block size, source CFA, source phase X and Y.
 } rawParams;
 
+#if defined(UNSPEKTRA_RAW_IMAGE_INPUT) && defined(UNSPEKTRA_RAW_CELL_INPUT)
+// Sensor sites per side of one cell. Step 2 holds every Bayer quad; a larger step averages the
+// quads of its block. The cell image is the sensor size divided by the step, rounded up.
+int rawCellStep()
+{
+    int step = int(round(float(rawParams.dimensions.x) / float(textureSize(rawCellImage, 0).x)));
+    return max(2, step & ~1);
+}
+
+// Cells are built only for the blocks that touch the RAW bounds, so readers stay inside them.
+// Blocks further out would repeat the edge sites anyway.
+ivec4 rawCellRange(int step)
+{
+    return ivec4(frameGeometry.rawBounds.xy / step,
+        (frameGeometry.rawBounds.xy + frameGeometry.rawBounds.zw - 1) / step);
+}
+
+ivec2 rawCellClamp(ivec2 cell, int step)
+{
+    ivec4 range = rawCellRange(step);
+    return clamp(cell, range.xy, range.zw);
+}
+#endif
+
 #ifdef UNSPEKTRA_PREVIEW_SCALAR_SHADING
 #ifdef UNSPEKTRA_PREVIEW_RAW_FORMAT
 const int previewRawFormat = UNSPEKTRA_PREVIEW_RAW_FORMAT;
@@ -84,13 +108,13 @@ uint rawSensorIntegerAt(ivec2 position)
 #ifdef UNSPEKTRA_RAW_IMAGE_INPUT
 #ifdef UNSPEKTRA_RAW_CELL_INPUT
 #ifdef UNSPEKTRA_RAW_CELL_FULL
-    const int cellStep = 2;
+    int cellStep = rawCellStep();
 #else
     ivec2 outputSize = (frameGeometry.transform.x & 1) != 0 ? rawParams.dimensions.wz : rawParams.dimensions.zw;
     vec2 footprint = frameGeometry.sourceCrop.zw * vec2(rawParams.dimensions.xy) / vec2(outputSize);
     int cellStep = max(2, int(ceil(max(footprint.x, footprint.y) * 0.5)) * 2);
 #endif
-    ivec2 cell = position / cellStep;
+    ivec2 cell = rawCellClamp(position / cellStep, cellStep);
     vec4 values = textureLod(rawCellImage, (vec2(cell) + 0.5) / vec2(textureSize(rawCellImage, 0)), 0.0);
     int site = (position.y & 1) * 2 + (position.x & 1);
     int channel = site == UNSPEKTRA_INPUT_CFA ? 0 : site == (UNSPEKTRA_INPUT_CFA ^ 3) ? 3 : (position.y & 1) + 1;

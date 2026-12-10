@@ -44,12 +44,12 @@ import com.unspektrawesome.settings.UiOrientation
 
 // Drawings and row helpers for the camera settings pages. Coordinates are artboard dp.
 
-private val Lime = CameraColors.Accent
-private val Soft = Color(0xFFCFCFCF)
-private val Dim = Color(0xFF8C8C8C)
-private val Faint = Color(0xFF3A3A3A)
-private val Rule = Color(0xFF2A2A2A)
-private val Mid = Color(0xFF6A6A6A)
+private val Lime: Color get() = CameraColors.Accent
+private val Soft: Color get() = Diagram.tone(Color(0xFFCFCFCF))
+private val Dim: Color get() = Diagram.tone(Color(0xFF8C8C8C))
+private val Faint: Color get() = Diagram.tone(Color(0xFF3A3A3A))
+private val Rule: Color get() = Diagram.tone(Color(0xFF2A2A2A))
+private val Mid: Color get() = Diagram.tone(Color(0xFF6A6A6A))
 
 private fun Number.u(): Dp = toFloat().dp
 
@@ -59,7 +59,7 @@ internal fun pts(vararg values: Number): List<Pair<Dp, Dp>> =
 private fun DrawScope.p(value: Number) = value.toFloat().dp.toPx()
 
 private fun DiagramPen.rbox(x: Number, y: Number, w: Number, h: Number, r: Number = 6, color: Color = Diagram.Ink,
-    stroke: Number = 1.5, dashed: Boolean = false, fill: Color? = Color.Black) =
+    stroke: Number = 1.5, dashed: Boolean = false, fill: Color? = Diagram.tone(Color.Black)) =
     box(x.u(), y.u(), w.u(), h.u(), r.u(), color, stroke.u(), dashed, fill)
 
 private fun DiagramPen.fill(x: Number, y: Number, w: Number, h: Number, color: Color, r: Number = 0) = with(scope) {
@@ -101,7 +101,7 @@ private fun DiagramPen.arc(cx: Number, cy: Number, r: Number, start: Float, swee
 private fun DiagramPen.pin(cx: Float, top: Float, active: Boolean) {
     val color = if (active) Lime else Diagram.Line
     poly(pts(cx - 4.4f, top + 7.5f, cx, top + 14f, cx + 4.4f, top + 7.5f), color, 1.2)
-    ring(cx, top + 5f, 5, color, 1.2, dashed = !active, fill = Color.Black)
+    ring(cx, top + 5f, 5, color, 1.2, dashed = !active, fill = Diagram.tone(Color.Black))
     if (active) spot(cx, top + 5f, 1.6)
 }
 
@@ -309,7 +309,7 @@ internal fun SetupGuideRow(title: String, steps: Int, onClick: () -> Unit) {
                 val x = if (count == 1) inset else inset + (size.width - inset * 2) * index / (count - 1)
                 if (index == 0) drawCircle(Lime, 3.dp.toPx(), Offset(x, y))
                 else {
-                    drawCircle(Color.Black, 2.2.dp.toPx(), Offset(x, y))
+                    drawCircle(Diagram.tone(Color.Black), 2.2.dp.toPx(), Offset(x, y))
                     drawCircle(Dim, 2.2.dp.toPx(), Offset(x, y), style = Stroke(1.dp.toPx()))
                 }
             }
@@ -393,16 +393,16 @@ internal fun SetupExposureStage(spektra: Boolean, median: Boolean) {
             route(pts(156, 136, 156, 146, 192, 146, 192, 156), whole, arrow = false)
             route(pts(156, 146, 108, 146, 108, 156), center, arrow = false)
             rbox(76, 158, 64, 64, 4, if (center) Lime else Diagram.Line, if (center) 1.5 else 1)
-            ring(108, 190, 26, Color(0xFF2E2E2E), 1, fill = Color.White.copy(alpha = .04f))
-            ring(108, 190, 17, Faint, 1, fill = Color.White.copy(alpha = .07f))
-            ring(108, 190, 8, Diagram.Line, 1, fill = Color.White.copy(alpha = .22f))
+            ring(108, 190, 26, Diagram.tone(Color(0xFF2E2E2E)), 1, fill = Diagram.tone(Color.White.copy(alpha = .04f)))
+            ring(108, 190, 17, Faint, 1, fill = Diagram.tone(Color.White.copy(alpha = .07f)))
+            ring(108, 190, 8, Diagram.Line, 1, fill = Diagram.tone(Color.White.copy(alpha = .22f)))
             rbox(160, 158, 64, 64, 4, if (whole) Lime else Diagram.Line, if (whole) 1.5 else 1)
-            for (i in 1..3) { ln(160 + i * 16, 158, 160 + i * 16, 222, Color(0xFF262626), 1); ln(160, 158 + i * 16, 224, 158 + i * 16, Color(0xFF262626), 1) }
+            for (i in 1..3) { ln(160 + i * 16, 158, 160 + i * 16, 222, Diagram.tone(Color(0xFF262626)), 1); ln(160, 158 + i * 16, 224, 158 + i * 16, Diagram.tone(Color(0xFF262626)), 1) }
             for (row in 0..3) for (col in 0..3) spot(168 + col * 16, 166 + row * 16, 2, if (whole) Lime.copy(alpha = .6f) else Diagram.Line)
             rbox(252, 122, 70, 146, 12)
             rbox(258, 134, 58, 84, 3, Faint, 1, dashed = true, fill = null)
             mountains(pts(258, 190, 274, 180, 288, 188, 302, 176, 316, 186))
-            fill(258, 224, 58, 38, Color.White.copy(alpha = .05f), 3)
+            fill(258, 224, 58, 38, Diagram.tone(Color.White.copy(alpha = .05f)), 3)
             ring(287, 243, 9, Diagram.Ink, 1)
             rbox(264, 238, 10, 10, 2, Diagram.Line, 1, fill = null)
             ring(306, 243, 4, Diagram.Line, 1)
@@ -429,7 +429,7 @@ internal fun SetupPhotoSavingStage(later: Boolean, location: Boolean) {
         DiagramDrawing {
             pin(28f, 40f, location)
             ln(28, 60, 28, 76, Dim, 1, dashed = true)
-            ring(28, 90, 13, fill = Color.Black)
+            ring(28, 90, 13, fill = Diagram.tone(Color.Black))
             ring(28, 90, 6, Lime, 1)
             ln(41, 90, 56, 90, Lime)
             poly(pts(64, 82, 72, 90, 64, 98, 56, 90, 64, 82), Lime)
@@ -470,10 +470,10 @@ internal fun SetupThumbnailStage(later: Boolean) {
     SetupStage(300) {
         DiagramDrawing {
             rbox(14, 14, 96, 192, 14, fill = null)
-            rbox(21, 21, 82, 126, 6, Color(0xFF4A4A4A), 1, dashed = true, fill = null)
+            rbox(21, 21, 82, 126, 6, Diagram.tone(Color(0xFF4A4A4A)), 1, dashed = true, fill = null)
             mountains(pts(27, 112, 50, 92, 64, 104, 80, 86, 97, 108), Diagram.Line)
             ring(80, 44, 7, Diagram.Line, 1.2)
-            fill(21, 150, 82, 49, Color.White.copy(alpha = .07f), 6)
+            fill(21, 150, 82, 49, Diagram.tone(Color.White.copy(alpha = .07f)), 6)
             ring(62, 174, 12)
             ring(62, 174, 8, Color.Transparent, 0, fill = Diagram.Ink.copy(alpha = .15f))
             rbox(28, 165, 18, 18, 3, nowInk, 1.5, fill = nowInk.copy(alpha = .15f))
@@ -482,7 +482,7 @@ internal fun SetupThumbnailStage(later: Boolean) {
             curve(46, 178, 90, 178, 110, 136, 140, 136, nowInk, dashed = later)
             route(pts(140, 136, 192, 136), now, color = if (now) null else Mid)
             spot(46, 174, 3, nowInk)
-            ring(164, 136, 8, Faint, 2, fill = Color.Black)
+            ring(164, 136, 8, Faint, 2, fill = Diagram.tone(Color.Black))
             arc(164, 136, 8, -90f, 270f, nowInk, 2)
             rbox(196, 24, 54, 64, 6, if (now) Diagram.Ink else Mid, dashed = later)
             rbox(201, 34, 44, 34, 2, Dim, 1, fill = null)
@@ -516,7 +516,7 @@ internal fun SetupFileNameStage(preset: Boolean) {
     val renderer = LocalAppLanguage.current.renderer
     SetupStage(96) {
         DiagramDrawing {
-            rbox(14, 20, 34, 44, 4, Diagram.Ink, fill = Color.Black)
+            rbox(14, 20, 34, 44, 4, Diagram.Ink, fill = Diagram.tone(Color.Black))
             ln(22, 34, 40, 34, Dim, 1)
             ln(22, 42, 40, 42, Dim, 1)
             ln(22, 50, 34, 50, Dim, 1)
@@ -540,7 +540,7 @@ internal fun SetupJpegQualityStage(quality: Int) {
     val fraction = (q - 50) / 50f
     SetupStage(132) {
         DiagramDrawing {
-            rbox(14, 22, 128, 92, 6, Diagram.Ink, fill = Color.Black)
+            rbox(14, 22, 128, 92, 6, Diagram.Ink, fill = Diagram.tone(Color.Black))
             mountains(pts(20, 100, 50, 68, 70, 86, 96, 58, 136, 100), if (q == 100) Soft else Diagram.Line)
             ring(110, 44, 8, if (q == 100) Soft else Diagram.Line, 1.2)
             if (q < 100) {
@@ -571,7 +571,7 @@ internal fun SetupFaceTrackingStage(enabled: Boolean, focus: Boolean, exposure: 
     SetupStage(194) {
         DiagramDrawing {
             rbox(16, 14, 132, 150, 8)
-            ln(16, 140, 148, 140, Color(0xFF2E2E2E), 1)
+            ln(16, 140, 148, 140, Diagram.tone(Color(0xFF2E2E2E)), 1)
             mountains(pts(16, 134, 40, 120, 58, 130, 72, 124))
             mountains(pts(98, 126, 118, 116, 148, 132))
             ring(82, 76, 17, Diagram.Ink, 1.3)
@@ -599,7 +599,7 @@ internal fun SetupPassiveFocusStage(seconds: Int) {
     SetupStage(200) {
         DiagramDrawing {
             rbox(16, 36, 92, 124, 8)
-            ln(16, 132, 108, 132, Color(0xFF2E2E2E), 1)
+            ln(16, 132, 108, 132, Diagram.tone(Color(0xFF2E2E2E)), 1)
             mountains(pts(16, 126, 34, 114, 50, 122, 70, 106, 108, 128))
             ring(92, 104, 7, Faint, 1)
             ln(92, 111, 92, 125, Faint, 1)
@@ -642,8 +642,8 @@ internal fun SetupModeSwipeStage(enabled: Boolean) {
     SetupStage(326) {
         DiagramDrawing {
             rbox(22, 34, 140, 236, 18)
-            rbox(30, 46, 124, 160, 4, Faint, 1, fill = Color.White.copy(alpha = .02f))
-            ln(30, 186, 154, 186, Color(0xFF2E2E2E), 1)
+            rbox(30, 46, 124, 160, 4, Faint, 1, fill = Diagram.tone(Color.White.copy(alpha = .02f)))
+            ln(30, 186, 154, 186, Diagram.tone(Color(0xFF2E2E2E)), 1)
             mountains(pts(30, 172, 58, 152, 80, 164, 106, 144, 154, 170))
             ring(134, 150, 8, Faint, 1)
             ln(134, 158, 134, 172, Faint, 1)
@@ -658,7 +658,7 @@ internal fun SetupModeSwipeStage(enabled: Boolean) {
             ring(92, 248, 8.5, Diagram.Ink, 0, fill = Diagram.Ink)
             ring(140, 248, 6, Diagram.Line, 1)
             ln(149, 128, 176, 128, if (enabled) Lime.copy(alpha = .7f) else Faint, 1)
-            ln(134, 70, 176, 70, Color.White.copy(alpha = .3f), 1)
+            ln(134, 70, 176, 70, Diagram.tone(Color.White.copy(alpha = .3f)), 1)
             ln(131, 219, 176, 219, Lime.copy(alpha = .5f), 1)
             spot(176, 128, 2.5, if (enabled) Lime else Diagram.Line)
             rbox(12, 288, 308, 30, 6, Rule, 1)
@@ -693,12 +693,12 @@ internal fun SetupBottomButtonStage(selfie: Boolean) {
     SetupStage(262) {
         DiagramDrawing {
             rbox(22, 24, 140, 226, 18)
-            rbox(30, 34, 124, 18, 4, Faint, 1, fill = Color.White.copy(alpha = .02f))
+            rbox(30, 34, 124, 18, 4, Faint, 1, fill = Diagram.tone(Color.White.copy(alpha = .02f)))
             listOf(42, 54, 66, 118, 130, 142).forEach { ring(it, 43, 2.5, Diagram.Line, 1) }
             route(pts(87, 40, 92, 46, 97, 40), false, color = Diagram.Line)
-            rbox(30, 56, 124, 132, 4, Faint, 1, fill = Color.White.copy(alpha = .02f))
+            rbox(30, 56, 124, 132, 4, Faint, 1, fill = Diagram.tone(Color.White.copy(alpha = .02f)))
             mountains(pts(30, 170, 58, 132, 80, 150, 106, 118, 154, 160))
-            ln(44, 200, 140, 200, Color(0xFF2E2E2E), 2)
+            ln(44, 200, 140, 200, Diagram.tone(Color(0xFF2E2E2E)), 2)
             rbox(32, 220, 18, 18, 4, Diagram.Line, 1, fill = null)
             ring(66, 229, 6, Diagram.Line, 1)
             ring(92, 229, 11)
@@ -739,7 +739,7 @@ internal fun SetupOrientationStage(orientation: UiOrientation) {
             for (left in listOf(20, 180)) {
                 rbox(left, 48, 132, 76, 12)
                 rbox(left + 8, 56, 92, 60, 3, Faint, 1, dashed = true, fill = null)
-                fill(left + 104, 56, 20, 60, Color.White.copy(alpha = .06f), 3)
+                fill(left + 104, 56, 20, 60, Diagram.tone(Color.White.copy(alpha = .06f)), 3)
                 ring(left + 114, 86, 6, Diagram.Ink, 1)
             }
             lock(295f, 25f, true, Diagram.Hint)
@@ -786,7 +786,7 @@ internal fun SetupLanguageStage(languageName: String?, englishSelected: Boolean,
             poly(pts(96, 46, 118, 46, 134, 21), callout, 1); spot(96, 46)
             poly(pts(101, 86, 118, 86, 134, 73), callout, 1); spot(101, 86)
             if (guides > 0) { poly(pts(103, 162, 118, 162, 134, 177), callout, 1); spot(103, 162) }
-            if (userName != null) { poly(pts(82, 114, 118, 114, 154, 120), Color.White.copy(alpha = .35f), 1); spot(82, 114, 3, Diagram.Hint) }
+            if (userName != null) { poly(pts(82, 114, 118, 114, 154, 120), Diagram.tone(Color.White.copy(alpha = .35f)), 1); spot(82, 114, 3, Diagram.Hint) }
         }
         if (userName != null) TxtC(userName, 59, 109.5, 44, Soft, 6.5f, translate = false, mono = true, maxLines = 1)
         Num(1, 134, 12)
@@ -819,7 +819,7 @@ internal fun SetupCustomLanguageStage(customName: String, customEnabled: Boolean
             poly(pts(300, 22, 300, 30, 308, 30), Diagram.Ink, 1)
             route(pts(295, 58, 295, 100, 80, 100), true)
             rbox(12, 84, 64, 34, 5, if (customEnabled) Lime else Diagram.Line, dashed = !customEnabled,
-                fill = if (customEnabled) Lime.copy(alpha = .06f) else Color.Black)
+                fill = if (customEnabled) Lime.copy(alpha = .06f) else Diagram.tone(Color.Black))
             route(pts(44, 118, 44, 140, 209, 140, 209, 60), true)
             fill(38, 202, 284, 6, Rule, 3)
             hatch(38.dp, 202.dp, 284.dp, 6.dp, Faint, 4.dp)
@@ -922,7 +922,7 @@ internal fun SetupResolutionStage(streamWidth: Int, streamHeight: Int, sizes: Li
     val decimal = java.text.DecimalFormat("0.#")
     SetupStage(222) {
         DiagramDrawing {
-            rbox(14, bottom - fullH, fullW, fullH, 0, fill = Color.White.copy(alpha = .02f))
+            rbox(14, bottom - fullH, fullW, fullH, 0, fill = Diagram.tone(Color.White.copy(alpha = .02f)))
             sizes.filter { it != selected && it != (streamWidth to streamHeight) }.forEach { (w, h) ->
                 rbox(14, bottom - h * scale, w * scale, h * scale, 0, Diagram.Line, 1, fill = null)
             }
@@ -931,7 +931,7 @@ internal fun SetupResolutionStage(streamWidth: Int, streamHeight: Int, sizes: Li
             ln(14, 188, 14, 196, Diagram.Line, 1); ln(14 + fullW, 188, 14 + fullW, 196, Diagram.Line, 1)
             ln(14, 200, 14 + selectedW, 200, Lime, 1)
             ln(14, 197, 14, 203, Lime, 1); ln(14 + selectedW, 197, 14 + selectedW, 203, Lime, 1)
-            ln(14 + fullW, bottom - fullH + 18, 226, bottom - fullH + 18, Color.White.copy(alpha = .35f), 1)
+            ln(14 + fullW, bottom - fullH + 18, 226, bottom - fullH + 18, Diagram.tone(Color.White.copy(alpha = .35f)), 1)
             callout((14 + selectedW).dp, (bottom - selectedH / 2).dp, 226.dp, 128.dp)
         }
         Cap("Sensor frame · RAW stream", 14, 10)
@@ -970,27 +970,27 @@ internal fun SetupFramingStage(behindControls: Boolean, opacity: Float, isDefaul
             ring(132, 84, 10, Diagram.Line, 1)
             poly(pts(26, 190, 26, 150, 50, 150, 50, 128, 72, 128, 72, 160, 86, 160, 86, 190), Mid, 1)
             poly(pts(120, 190, 120, 140, 150, 140, 150, 112, 164, 112), Mid, 1)
-            ln(26, 190, 164, 190, Color(0xFF8A8A8A), 1)
-            ln(44, 314, 88, 190, Color(0xFF4A4A4A), 1); ln(146, 314, 108, 190, Color(0xFF4A4A4A), 1); ln(96, 314, 96, 190, Color(0xFF4A4A4A), 1)
+            ln(26, 190, 164, 190, Diagram.tone(Color(0xFF8A8A8A)), 1)
+            ln(44, 314, 88, 190, Diagram.tone(Color(0xFF4A4A4A)), 1); ln(146, 314, 108, 190, Diagram.tone(Color(0xFF4A4A4A)), 1); ln(96, 314, 96, 190, Diagram.tone(Color(0xFF4A4A4A)), 1)
             ring(70, 206, 8, Soft, 1)
             curve(56, 266, 57, 232, 83, 232, 84, 266, Soft, 1)
             with(scope) { drawContext.canvas.restore() }
-            fill(26, 22, 138, 22, Color.White.copy(alpha = .07f))
+            fill(26, 22, 138, 22, Diagram.tone(Color.White.copy(alpha = .07f)))
             for (x in listOf(42, 62, 82, 148)) ring(x, 33, 3.5, Diagram.Hint, 1)
-            fill(26, 236, 138, 78, Color(0xFF080808).copy(alpha = if (behindControls) opacity.coerceIn(0f, 1f) else 1f))
+            fill(26, 236, 138, 78, Diagram.tone(Color(0xFF080808)).copy(alpha = if (behindControls) opacity.coerceIn(0f, 1f) else 1f))
             ln(26, 236, 164, 236, Lime.copy(alpha = .45f), 1)
             for (x in listOf(50, 72, 102, 124)) fill(x, 250, 16, 3, Mid, 1.5)
             fill(86, 249, 18, 5, Lime, 2.5)
             rbox(40, 276, 18, 18, 3, Diagram.Hint, 1, fill = null)
             ring(95, 285, 13)
-            ring(95, 285, 9, Color.Transparent, 0, fill = Color.White.copy(alpha = .1f))
+            ring(95, 285, 9, Color.Transparent, 0, fill = Diagram.tone(Color.White.copy(alpha = .1f)))
             ring(146, 285, 7, Diagram.Hint, 1)
             rbox(27.5, 45, 135, if (behindControls) 267 else 190, 3, Lime.copy(alpha = .75f), 1, dashed = true, fill = null)
             rbox(20, 16, 150, 304, 20, fill = null)
             rbox(222, 24, 64, 124, 10, Mid, 1, dashed = true, fill = null)
             ln(226, 92, 282, 92, Diagram.Line, 1)
-            poly(pts(226, 92, 226, 76, 238, 76, 238, 68, 248, 68, 248, 92), Color(0xFF4A4A4A), 1)
-            fill(226, 112, 56, 30, if (behindControls) Color(0xFF1A1A1A) else Color(0x991A1A1A))
+            poly(pts(226, 92, 226, 76, 238, 76, 238, 68, 248, 68, 248, 92), Diagram.tone(Color(0xFF4A4A4A)), 1)
+            fill(226, 112, 56, 30, if (behindControls) Diagram.tone(Color(0xFF1A1A1A)) else Diagram.tone(Color(0x991A1A1A)))
             ln(226, 112, 282, 112, Diagram.Hint, 1, dashed = true)
             ring(254, 127, 6, Mid, 1)
             levels.forEachIndexed { index, level ->
@@ -999,7 +999,7 @@ internal fun SetupFramingStage(behindControls: Boolean, opacity: Float, isDefaul
                 fill(x, 383, 56, 13, Color(0xFF2C3328))
                 fill(x + 7, 371, 10, 12, Color(0xFF3A3F4A)); fill(x + 35, 374, 10, 9, Color(0xFF454B57))
                 spot(x + 41, 376, 4, Color(0xFFC9B98F))
-                fill(x, 366, 56, 30, Color(0xFF080808).copy(alpha = if (index == nearest) opacity.coerceIn(0f, 1f) else level), 4)
+                fill(x, 366, 56, 30, Diagram.tone(Color(0xFF080808)).copy(alpha = if (index == nearest) opacity.coerceIn(0f, 1f) else level), 4)
                 rbox(x, 366, 56, 30, 4, if (index == nearest) Lime else Rule, 1, fill = null)
             }
         }
@@ -1030,7 +1030,7 @@ internal fun SetupPeakingStage(enabled: Boolean, strength: Int) {
     SetupStage(268) {
         DiagramDrawing {
             with(scope) { drawContext.canvas.save(); drawContext.canvas.clipRect(p(14), p(26), p(164), p(226)) }
-            ln(14, 168, 164, 168, Color(0xFF4A4A4A), 1)
+            ln(14, 168, 164, 168, Diagram.tone(Color(0xFF4A4A4A)), 1)
             poly(pts(118, 168, 118, 72, 164, 72), Diagram.Line, 1)
             for (row in 0..2) for (col in 0..1) rbox(126 + col * 20, 84 + row * 24, 10, 12, 0, Faint, 1, fill = null)
             ring(38, 110, 18, Diagram.Line, 1)
@@ -1048,7 +1048,7 @@ internal fun SetupPeakingStage(enabled: Boolean, strength: Int) {
             for (index in 0..2) {
                 val y = 150 + index * 38
                 val on = index == strength
-                rbox(182, y, 144, 30, 4, if (on) Lime else Rule, 1, fill = if (on) Lime.copy(alpha = .05f) else Color(0xFF0A0A0A))
+                rbox(182, y, 144, 30, 4, if (on) Lime else Rule, 1, fill = if (on) Lime.copy(alpha = .05f) else Diagram.tone(Color(0xFF0A0A0A)))
                 curve(246, y + 26, 258, y + 8, 286, y + 20, 318, y + 4, Mid, 1)
                 curve(246, y + 26, 258, y + 8, 286, y + 20, 318, y + 4, Lime.copy(alpha = if (enabled) .4f + .25f * index else .15f),
                     1 + index * .9)
@@ -1079,21 +1079,21 @@ internal fun SetupLoupeStage(manual: Boolean, onTap: Boolean, zoom: Int, zoomLab
     SetupStage(244) {
         DiagramDrawing {
             with(scope) { drawContext.canvas.save(); drawContext.canvas.clipRect(p(12), p(28), p(172), p(148)) }
-            ln(12, 112, 172, 112, Color(0xFF4A4A4A), 1)
-            rbox(24, 52, 34, 60, 0, Color(0xFF4A4A4A), 1, fill = null)
+            ln(12, 112, 172, 112, Diagram.tone(Color(0xFF4A4A4A)), 1)
+            rbox(24, 52, 34, 60, 0, Diagram.tone(Color(0xFF4A4A4A)), 1, fill = null)
             ring(108, 82, 7, Diagram.Hint, 1)
             ln(108, 89, 108, 148, Mid, 1)
             with(scope) { drawContext.canvas.restore() }
             rbox(12, 28, 160, 120, 2, fill = null)
             squares.forEachIndexed { index, (x, y, size) ->
                 val on = index == zoom
-                rbox(x, y, size, size, 0, if (on) Lime else if (index == 0) Mid else Color(0xFF8A8A8A), if (on) 1.5 else 1,
+                rbox(x, y, size, size, 0, if (on) Lime else if (index == 0) Mid else Diagram.tone(Color(0xFF8A8A8A)), if (on) 1.5 else 1,
                     dashed = !on, fill = if (on) Lime.copy(alpha = .06f) else null)
             }
             ln(chosen.first + chosen.third, chosen.second, 196, 18, Lime.copy(alpha = .35f), 1)
             ln(chosen.first + chosen.third, chosen.second + chosen.third, 196, 164, Lime.copy(alpha = .35f), 1)
-            rbox(196, 18, 130, 146, 4, fill = Color(0xFF070707))
-            ln(197, 40, 325, 40, Color(0xFF1F1F1F), 1)
+            rbox(196, 18, 130, 146, 4, fill = Diagram.tone(Color(0xFF070707)))
+            ln(197, 40, 325, 40, Diagram.tone(Color(0xFF1F1F1F)), 1)
             ln(309, 25, 317, 33, Diagram.Hint, 1.3); ln(317, 25, 309, 33, Diagram.Hint, 1.3)
             ring(261, 88, 30, Diagram.Hint)
             ring(261, 88, 10, Mid, 1)
@@ -1103,8 +1103,8 @@ internal fun SetupLoupeStage(manual: Boolean, onTap: Boolean, zoom: Int, zoomLab
             rbox(302, 120, 18, 13, 0, Mid, 1, fill = null)
             if (peaking) fill(309, 124.5, 4, 4, Lime)
             for (i in 0..9) fill(236 + i * 8.5, 147, 6, 9, if (i < 7) Diagram.Ink else Rule)
-            rbox(12, 194, 152, 42, 8, if (manual) Lime else Diagram.Line, 1, dashed = !manual, fill = Color.Black.copy(alpha = .6f))
-            rbox(172, 194, 152, 42, 8, if (onTap) Lime else Diagram.Line, 1, dashed = !onTap, fill = Color.Black.copy(alpha = .6f))
+            rbox(12, 194, 152, 42, 8, if (manual) Lime else Diagram.Line, 1, dashed = !manual, fill = Diagram.tone(Color.Black.copy(alpha = .6f)))
+            rbox(172, 194, 152, 42, 8, if (onTap) Lime else Diagram.Line, 1, dashed = !onTap, fill = Diagram.tone(Color.Black.copy(alpha = .6f)))
             ring(31, 215, 7, if (manual) Lime else Diagram.Hint, 1.4)
             ring(31, 215, 1.8, if (manual) Lime else Diagram.Hint, 1.4)
             ring(191, 215, 3, if (onTap) Lime else Diagram.Hint, 1.4)
@@ -1135,32 +1135,32 @@ internal fun SetupOverlaysStage(horizon: Boolean, performance: Boolean, viewfind
     val renderer = LocalAppLanguage.current.renderer
     SetupStage(490) {
         DiagramDrawing {
-            fill(26, 22, 158, 26, Color.White.copy(alpha = .07f))
+            fill(26, 22, 158, 26, Diagram.tone(Color.White.copy(alpha = .07f)))
             for (x in listOf(44, 64, 84, 104, 124, 166)) ring(x, 35, 3.5, Diagram.Hint, 1)
-            ln(26, 206, 184, 206, Color(0xFF4A4A4A), 1)
-            poly(pts(26, 206, 26, 160, 54, 160, 54, 136, 76, 136, 76, 206), Color(0xFF4A4A4A), 1)
-            poly(pts(140, 206, 140, 128, 168, 128, 168, 158, 184, 158), Color(0xFF4A4A4A), 1)
-            ring(110, 182, 14, Color(0xFF4A4A4A), 1)
-            ln(110, 196, 110, 206, Color(0xFF4A4A4A), 1)
+            ln(26, 206, 184, 206, Diagram.tone(Color(0xFF4A4A4A)), 1)
+            poly(pts(26, 206, 26, 160, 54, 160, 54, 136, 76, 136, 76, 206), Diagram.tone(Color(0xFF4A4A4A)), 1)
+            poly(pts(140, 206, 140, 128, 168, 128, 168, 158, 184, 158), Diagram.tone(Color(0xFF4A4A4A)), 1)
+            ring(110, 182, 14, Diagram.tone(Color(0xFF4A4A4A)), 1)
+            ln(110, 196, 110, 206, Diagram.tone(Color(0xFF4A4A4A)), 1)
             if (horizon) {
                 ln(46, 162, 97, 162, Lime, 1.6); ln(113, 162, 164, 162, Lime, 1.6)
                 ring(105, 162, 4, Lime, 1.3)
             }
-            fill(26, 276, 158, 78, Color.White.copy(alpha = .08f))
+            fill(26, 276, 158, 78, Diagram.tone(Color.White.copy(alpha = .08f)))
             for (x in listOf(54, 76, 118, 140)) fill(x, 288, 16, 3, Mid, 1.5)
             fill(96, 287, 18, 5, Lime, 2.5)
             rbox(42, 313, 18, 18, 3, Diagram.Hint, 1, fill = null)
             ring(105, 322, 14)
-            ring(105, 322, 10, Color.Transparent, 0, fill = Color.White.copy(alpha = .1f))
+            ring(105, 322, 10, Color.Transparent, 0, fill = Diagram.tone(Color.White.copy(alpha = .1f)))
             ring(166, 322, 7, Diagram.Hint, 1)
             rbox(27, 48, 156, 228, 0, Faint, 1, dashed = true, fill = null)
             rbox(20, 16, 170, 344, 22, fill = null)
-            if (performance) rbox(32, 54, 92, 38, 3, Lime.copy(alpha = .55f), 1, fill = Color.Black.copy(alpha = .6f))
+            if (performance) rbox(32, 54, 92, 38, 3, Lime.copy(alpha = .55f), 1, fill = Diagram.tone(Color.Black.copy(alpha = .6f)))
             callout(124.dp, 70.dp, 200.dp, 70.dp, performance)
             callout(166.dp, 162.dp, 200.dp, 162.dp, horizon)
-            rbox(12, 400, 100, 78, 6, Rule, 1, fill = Color.Black.copy(alpha = .4f))
+            rbox(12, 400, 100, 78, 6, Rule, 1, fill = Diagram.tone(Color.Black.copy(alpha = .4f)))
             rbox(118, 400, 100, 78, 6, Lime.copy(alpha = .6f), 1, fill = Lime.copy(alpha = .04f))
-            rbox(224, 400, 100, 78, 6, Rule, 1, fill = Color.Black.copy(alpha = .4f))
+            rbox(224, 400, 100, 78, 6, Rule, 1, fill = Diagram.tone(Color.Black.copy(alpha = .4f)))
             rbox(30, 410, 64, 40, 3, Diagram.Line, 1, fill = null)
             ln(38, 437, 59, 432); ln(65, 430.5, 86, 425.5)
             ring(62, 431, 2.5, Diagram.Ink, 1)
@@ -1223,8 +1223,8 @@ internal fun SetupRecordingStage(aac: Boolean, bufferMb: Int, bufferLabel: Strin
             ln(58, 200, 90, 200, Lime)
             curve(90, 200, 104, 200, 106, 182, 120, 182, if (aac) Lime else Mid, dashed = !aac)
             curve(90, 200, 104, 200, 106, 218, 120, 218, if (!aac) Lime else Mid, dashed = aac)
-            rbox(120, 170, 56, 24, 12, if (aac) Lime else Mid, dashed = !aac, fill = if (aac) Lime.copy(alpha = .08f) else Color.Black)
-            rbox(120, 206, 56, 24, 12, if (!aac) Lime else Mid, dashed = aac, fill = if (!aac) Lime.copy(alpha = .08f) else Color.Black)
+            rbox(120, 170, 56, 24, 12, if (aac) Lime else Mid, dashed = !aac, fill = if (aac) Lime.copy(alpha = .08f) else Diagram.tone(Color.Black))
+            rbox(120, 206, 56, 24, 12, if (!aac) Lime else Mid, dashed = aac, fill = if (!aac) Lime.copy(alpha = .08f) else Diagram.tone(Color.Black))
             route(pts(176, 182, 286, 182, 286, 116), aac)
             route(pts(176, 218, 298, 218, 298, 116), !aac)
         }
@@ -1256,9 +1256,9 @@ internal fun SetupRecordingLockStage(shutter: Boolean, iso: Boolean, focus: Bool
     SetupStage(330) {
         DiagramDrawing {
             ring(62, 92, 36)
-            ring(62, 92, 27, Diagram.Line, 1, fill = Color.White.copy(alpha = .04f))
+            ring(62, 92, 27, Diagram.Line, 1, fill = Diagram.tone(Color.White.copy(alpha = .04f)))
             arc(62, 92, 44, -90f, 300f, Lime, 2)
-            fill(50, 118, 24, 44, Color(0xFF0B0B0B))
+            fill(50, 118, 24, 44, Diagram.tone(Color(0xFF0B0B0B)))
             rbox(50, 106, 24, 56, 12, fill = null)
             ln(104, 152, 104, 174, Diagram.Line, 1); ln(150, 152, 150, 174, Diagram.Line, 1)
             rbox(104, 156, 46, 14, 0, Diagram.Ink, 1, fill = null)
@@ -1317,7 +1317,7 @@ internal fun SetupAppSizeStage(auto: Boolean, percent: Int, systemPercent: Int) 
             rbox(left, y, 32 * s, 12 * s, 3 * s, if (auto) Diagram.Line else Lime, 1, fill = null)
             val callout = Lime.copy(alpha = .7f)
             poly(pts(76, 34, 118, 34, 134, 21), callout, 1); spot(76, 34)
-            poly(pts(96, 120, 118, 120, 134, 101), if (auto) Color.White.copy(alpha = .35f) else callout, 1)
+            poly(pts(96, 120, 118, 120, 134, 101), if (auto) Diagram.tone(Color.White.copy(alpha = .35f)) else callout, 1)
             spot(96, 120, 2.5, if (auto) Diagram.Hint else Lime)
         }
         val value = renderer.format("{value}%", mapOf("value" to applied))
@@ -1469,7 +1469,7 @@ internal fun IntroModesStage() {
 internal fun IntroGalleryStage() {
     SetupStage(196) {
         DiagramDrawing {
-            ring(28, 90, 13, fill = Color.Black)
+            ring(28, 90, 13, fill = Diagram.tone(Color.Black))
             ring(28, 90, 6, Lime, 1)
             ln(41, 90, 56, 90, Lime)
             poly(pts(64, 82, 72, 90, 64, 98, 56, 90, 64, 82), Lime)

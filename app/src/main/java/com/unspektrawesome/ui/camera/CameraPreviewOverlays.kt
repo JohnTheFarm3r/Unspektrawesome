@@ -78,6 +78,8 @@ internal fun CameraPreviewOverlays(
     gridRotation: Float = rotation,
     // Bottom edge of the top bar, for placing the recording status just under it. Null keeps the usual spacing.
     topBarBottom: Dp? = null,
+    // With the top bar around the front camera hole, the status sits right under the bar even above the picture.
+    pinnedUnderTopBar: Boolean = false,
 ) {
     val landscape = abs(rotation) == 90f
     val shutterVisibility = remember { MutableTransitionState(false) }
@@ -117,7 +119,8 @@ internal fun CameraPreviewOverlays(
         }
     }) { measurables, constraints ->
         val width = constraints.maxWidth
-        val bottom = freeHeight.toPx()
+        // Controls over the picture sit inside the viewfinder window when it ends above the controls band.
+        val bottom = minOf(freeHeight.toPx(), (viewport.top + viewport.height).dp.toPx())
         val gap = 8.dp.toPx()
         val obstacles = mutableListOf<CameraArea>()
         banner?.let { obstacles += CameraArea(it.left.dp.toPx(), it.top.dp.toPx(), it.width.dp.toPx(), it.height.dp.toPx()) }
@@ -184,7 +187,9 @@ internal fun CameraPreviewOverlays(
             val top = when (rotation) {
                 180f, -180f -> previewBottom - videoStatus.height
                 -90f, 90f -> videoCenter - videoStatus.height / 2f
-                else -> topBarBottom?.let { maxOf(it.toPx(), viewport.top.dp.toPx()) + 4.dp.toPx() } ?: previewTop
+                else -> topBarBottom?.let {
+                    (if (pinnedUnderTopBar) it.toPx() else maxOf(it.toPx(), viewport.top.dp.toPx())) + 4.dp.toPx()
+                } ?: previewTop
             }
             // Always at the top edge of the screen as the phone is held, also when it is turned sideways.
             CameraArea(left, top, videoStatus.width.toFloat(), videoStatus.height.toFloat()).also {

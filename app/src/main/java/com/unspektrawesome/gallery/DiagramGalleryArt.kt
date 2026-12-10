@@ -54,14 +54,14 @@ import com.unspektrawesome.ui.camera.at
 /** Width of an artboard placed inside a [DiagramPanel], whose content is inset by 14 dp. */
 internal val PanelArtboardWidth = 308.dp
 
-private val Wire = Color(0xFF3A3A3A)
-private val Dash = Color(0xFF6A6A6A)
-private val Soft = Color(0xFFCFCFCF)
+private val Wire: Color get() = Diagram.tone(Color(0xFF3A3A3A))
+private val Dash: Color get() = Diagram.tone(Color(0xFF6A6A6A))
+private val Soft: Color get() = Diagram.tone(Color(0xFFCFCFCF))
 
 /** Dotted panel with the stage look whose content flows normally, for cards with changing text. */
 @Composable
 internal fun DiagramPanel(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
-    Column(modifier.fillMaxWidth().padding(vertical = 6.dp).clip(Diagram.StageShape).background(Color(0x800A0A0A))
+    Column(modifier.fillMaxWidth().padding(vertical = 6.dp).clip(Diagram.StageShape).background(Diagram.tone(Color(0x800A0A0A)))
         .border(1.dp, Diagram.StageBorder, Diagram.StageShape).drawBehind { dotGrid() }
         .padding(horizontal = 14.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp), content = content)
 }
@@ -69,7 +69,7 @@ internal fun DiagramPanel(modifier: Modifier = Modifier, content: @Composable Co
 private fun DrawScope.dotGrid() {
     val step = 12.dp.toPx()
     val radius = 1.dp.toPx()
-    val dot = Color.White.copy(alpha = .08f)
+    val dot = Diagram.tone(Color.White.copy(alpha = .08f))
     var y = step / 2
     while (y < size.height) {
         var x = step / 2
@@ -145,7 +145,7 @@ internal fun GalleryButton(
         androidx.compose.material3.LocalTextStyle.current.copy(fontSize = fontSize, lineHeight = 15.sp, fontWeight = weight),
         if (compact) 9.dp else 12.dp, 5.dp)
     val ink = when (style) {
-        GalleryButtonStyle.Filled -> Color.Black
+        GalleryButtonStyle.Filled -> CameraColors.OnAccent
         GalleryButtonStyle.Accent -> CameraColors.Accent
         GalleryButtonStyle.Outline -> CameraColors.Text
     }
@@ -161,11 +161,11 @@ internal fun GalleryButton(
             .padding(horizontal = if (compact) 9.dp else 12.dp, vertical = 5.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)) {
             number?.takeIf { LocalDiagramNumbers.current }?.let {
-                Box(Modifier.size(15.dp).background(if (style == GalleryButtonStyle.Filled) Color.Black else CameraColors.Accent, CircleShape)
+                Box(Modifier.size(15.dp).background(if (style == GalleryButtonStyle.Filled) CameraColors.OnAccent else CameraColors.Accent, CircleShape)
                     .clearAndSetSemantics { }, contentAlignment = Alignment.Center) {
                     // Like the drawing callouts it matches, the digit keeps its size so it fits its dot.
                     CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, 1f), LocalDecorativeText provides true) {
-                        Text("$it", translate = false, color = if (style == GalleryButtonStyle.Filled) CameraColors.Accent else Color.Black,
+                        Text("$it", translate = false, color = if (style == GalleryButtonStyle.Filled) CameraColors.Accent else CameraColors.OnAccent,
                             fontSize = 9.sp, lineHeight = 10.sp, fontWeight = FontWeight.Bold)
                     }
                 }
@@ -223,7 +223,7 @@ internal fun GalleryFilterChip(label: String, selected: Boolean, modifier: Modif
 @Composable
 internal fun PanelProgress(fraction: Float, modifier: Modifier = Modifier) {
     LinearProgressIndicator(progress = { fraction.coerceIn(0f, 1f) }, modifier = modifier.fillMaxWidth().height(3.dp),
-        color = CameraColors.Accent, trackColor = Color(0xFF1F1F1F), gapSize = 0.dp, drawStopIndicator = {})
+        color = CameraColors.Accent, trackColor = Diagram.tone(Color(0xFF1F1F1F)), gapSize = 0.dp, drawStopIndicator = {})
 }
 
 /** Dashed rounded outline for planned or inactive parts. */
@@ -296,31 +296,31 @@ private fun ink(on: Boolean) = if (on) Diagram.Ink else Diagram.Line
 internal fun GalleryCaptureFlowStage(later: Boolean, pauseWhenHot: Boolean, priority: ProcessingPriority, modifier: Modifier = Modifier) {
     DiagramStage(212.dp, modifier) {
         DiagramDrawing {
-            circle(24.dp, 62.dp, 11.dp, fill = Color.Black)
+            circle(24.dp, 62.dp, 11.dp, fill = Diagram.tone(Color.Black))
             circle(24.dp, 62.dp, 4.5.dp, CameraColors.Accent)
             l(35, 62, 52, 62, CameraColors.Accent)
             diamond(59, 62, 7, CameraColors.Accent)
             val now = branch(!later)
             l(59, 55, 59, 30, now, dashed = later); a(59, 30, 84, 30, now, dashed = later)
-            b(86, 20, 80, 20, ink(!later), dashed = later, fill = Color.Black)
+            b(86, 20, 80, 20, ink(!later), dashed = later, fill = Diagram.tone(Color.Black))
             a(166, 30, 190, 30, now, dashed = later)
-            b(192, 20, 76, 20, ink(!later), dashed = later, fill = Color.Black)
+            b(192, 20, 76, 20, ink(!later), dashed = later, fill = Diagram.tone(Color.Black))
             val deferred = branch(later)
             l(59, 69, 59, 96, deferred, dashed = !later); a(59, 96, 84, 96, deferred, dashed = !later)
-            b(86, 86, 54, 20, ink(later), dashed = !later, fill = Color.Black)
+            b(86, 86, 54, 20, ink(later), dashed = !later, fill = Diagram.tone(Color.Black))
             a(140, 96, 156, 96, deferred, dashed = !later)
-            b(158, 86, 54, 20, ink(later), dashed = !later, fill = Color.Black)
+            b(158, 86, 54, 20, ink(later), dashed = !later, fill = Diagram.tone(Color.Black))
             a(212, 96, 228, 96, deferred, dashed = !later)
             b(230, 86, 52, 20, deferred, stroke = 1.5, dashed = !later,
-                fill = if (later) CameraColors.Accent.copy(alpha = .08f) else Color.Black)
+                fill = if (later) CameraColors.Accent.copy(alpha = .08f) else Diagram.tone(Color.Black))
             a(282, 96, 296, 96, deferred, dashed = !later)
-            b(298, 86, 30, 20, deferred, dashed = !later, fill = Color.Black)
+            b(298, 86, 30, 20, deferred, dashed = !later, fill = Diagram.tone(Color.Black))
             val link = CameraColors.Accent.copy(alpha = .55f)
             dot(256.dp, 108.dp, 2.5.dp)
             // Runs below the two-line captions under the queue nodes.
             p(link, 1, false, 256, 108, 256, 131, 88, 131, 88, 134)
             l(250, 131, 250, 134, link, 1)
-            b(10, 134, 156, 70, Wire, r = 4, fill = Color.Black.copy(alpha = .55f))
+            b(10, 134, 156, 70, Wire, r = 4, fill = Diagram.tone(Color.Black.copy(alpha = .55f)))
             l(18, 158, 158, 158, Diagram.Hint, 1, dashed = true)
             p(Diagram.Ink, 1.25, false, 18, 186, 38, 182, 52, 168, 62, 158, 70, 151, 84, 150, 92, 154, 100, 160, 112, 167, 136, 171, 158, 172)
             if (pauseWhenHot) {
@@ -328,7 +328,7 @@ internal fun GalleryCaptureFlowStage(later: Boolean, pauseWhenHot: Boolean, prio
                 l(18, 190, 72, 190, CameraColors.Accent, 3); l(100, 190, 158, 190, CameraColors.Accent, 3)
                 l(76, 190, 96, 190, Dash, 1.5, dashed = true)
             } else l(18, 190, 158, 190, CameraColors.Accent, 3)
-            b(176, 134, 148, 70, Wire, r = 4, fill = Color.Black.copy(alpha = .55f))
+            b(176, 134, 148, 70, Wire, r = 4, fill = Diagram.tone(Color.Black.copy(alpha = .55f)))
             ProcessingPriority.entries.forEachIndexed { index, choice ->
                 val y = 156 + index * 14
                 b(222, y, 94, 7, Wire, r = 2)
@@ -378,7 +378,7 @@ internal fun GalleryCaptureFlowStage(later: Boolean, pauseWhenHot: Boolean, prio
 internal fun GalleryNotificationStage(detailed: Boolean, status: ProcessingStatus, shot: GalleryShot?, modifier: Modifier = Modifier) {
     DiagramStage(94.dp, modifier) {
         val card = RoundedCornerShape(8.dp)
-        Row(Modifier.at(12.dp, 12.dp).width(216.dp).alpha(if (detailed) 1f else .4f).clip(card).background(Color(0xEB161616))
+        Row(Modifier.at(12.dp, 12.dp).width(216.dp).alpha(if (detailed) 1f else .4f).clip(card).background(Diagram.tone(Color(0xEB161616)))
             .border(1.dp, Wire, card).padding(8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Box(Modifier.size(30.dp).clip(RoundedCornerShape(4.dp)).background(CameraColors.MenuCard)) {
                 shot?.let { PhotoImage(it.jpegUri ?: it.rawUri, it.id.takeIf { _ -> it.jpegUri == null }, Modifier.fillMaxSize()) }
@@ -420,9 +420,9 @@ internal fun GalleryStorageStage(freeBytes: Long, totalBytes: Long, rawCount: In
         val used = ((totalBytes - freeBytes).coerceAtLeast(0L) / total).coerceIn(0f, 1f)
         val raws = (rawBytes / total).coerceIn(0f, used)
         DiagramDrawing {
-            b(12, 52, 310, 6, Diagram.Border, r = 3, fill = Color(0xFF141414))
+            b(12, 52, 310, 6, Diagram.Border, r = 3, fill = Diagram.tone(Color(0xFF141414)))
             val usedWidth = 310 * (used - raws)
-            if (usedWidth > 0f) b(12, 52, usedWidth, 6, Color(0xFF4A4A4A), r = 3, fill = Color(0xFF4A4A4A))
+            if (usedWidth > 0f) b(12, 52, usedWidth, 6, Diagram.tone(Color(0xFF4A4A4A)), r = 3, fill = Diagram.tone(Color(0xFF4A4A4A)))
             if (rawCount > 0) rect((12 + usedWidth).dp, 52.dp, (310 * raws).coerceAtLeast(2f).dp, 6.dp, CameraColors.Accent)
             folder(12, 86, Diagram.Ink)
             p(Diagram.Line, 1, false, 20, 99, 20, 122, 40, 122)
@@ -431,7 +431,7 @@ internal fun GalleryStorageStage(freeBytes: Long, totalBytes: Long, rawCount: In
             folder(72, 148, Diagram.Ink)
             val cleanup = if (deleteRaws) CameraColors.FocusFailed else Dash
             p(cleanup, 1, true, 81, 161, 81, 179, 96, 179)
-            b(258, 88, 64, 24, Diagram.Ink, r = 4, fill = Color.Black)
+            b(258, 88, 64, 24, Diagram.Ink, r = 4, fill = Diagram.tone(Color.Black))
             p(CameraColors.Accent, 1.25, false, 258, 100, 200, 100, 200, 116)
             a(200, 116, 152, 116, CameraColors.Accent, 1.25)
             l(290, 112, 290, 152, CameraColors.Accent, 1.25)
@@ -443,7 +443,7 @@ internal fun GalleryStorageStage(freeBytes: Long, totalBytes: Long, rawCount: In
             arguments = mapOf("value1" to rawCount, "value2" to bytes(rawBytes)))
         DiagramNumber(5, Modifier.at(304.dp, 10.dp))
         FlowRow(Modifier.at(12.dp, 63.dp).widthIn(max = 310.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Legend("used", Color(0xFF4A4A4A), filled = true)
+            Legend("used", Diagram.tone(Color(0xFF4A4A4A)), filled = true)
             Legend("captured RAWs", CameraColors.Accent, filled = true)
             Legend("available", Diagram.Line, filled = false)
         }
@@ -471,7 +471,7 @@ internal fun GalleryStorageStage(freeBytes: Long, totalBytes: Long, rawCount: In
         DiagramNumber(7, Modifier.at(194.dp, 123.dp))
         Box(Modifier.at(214.dp, 111.dp).heightIn(min = 44.dp).widthIn(max = 120.dp).clip(Diagram.ControlShape)
             .clickable(role = Role.Button, onClick = onStorageAccess), contentAlignment = Alignment.Center) {
-            Row(Modifier.heightIn(min = 22.dp).clip(RoundedCornerShape(6.dp)).background(Color(0xE0000000))
+            Row(Modifier.heightIn(min = 22.dp).clip(RoundedCornerShape(6.dp)).background(Diagram.tone(Color(0xE0000000)))
                 .border(1.dp, CameraColors.Accent, RoundedCornerShape(6.dp)).padding(start = 8.dp, end = 6.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text("All files access", color = CameraColors.Accent, fontSize = 10.5.sp, lineHeight = 13.sp,
@@ -497,16 +497,16 @@ internal fun GalleryPreservedStage(captureTimes: List<String>, modifier: Modifie
     val exported = listOf(30, 80, 162, 212)
     DiagramStage(244.dp, modifier) {
         DiagramDrawing {
-            b(12, 12, 78, 22, fill = Color.Black); b(12, 44, 78, 22, fill = Color.Black)
+            b(12, 12, 78, 22, fill = Diagram.tone(Color.Black)); b(12, 44, 78, 22, fill = Diagram.tone(Color.Black))
             p(CameraColors.Accent, 1.5, false, 90, 23, 106, 23, 106, 55, 90, 55)
             a(106, 39, 120, 39, CameraColors.Accent)
             b(122, 25, 110, 30, CameraColors.Accent, r = 4, stroke = 1.5, fill = CameraColors.Accent.copy(alpha = .06f))
             a(177, 70, 177, 58, CameraColors.Accent.copy(alpha = .6f), 1)
             a(232, 40, 252, 40, CameraColors.Accent)
-            b(254, 30, 42, 20, CameraColors.Accent, fill = Color.Black)
-            l(12, 90, 322, 90, Color(0xFF262626), 1, dashed = true)
+            b(254, 30, 42, 20, CameraColors.Accent, fill = Diagram.tone(Color.Black))
+            l(12, 90, 322, 90, Diagram.tone(Color(0xFF262626)), 1, dashed = true)
             l(12, 124, 322, 124, Diagram.Line, 1)
-            captured.forEach { circle(it.u, 124.dp, 3.dp, Diagram.Ink, 1.25.dp, fill = Color.Black) }
+            captured.forEach { circle(it.u, 124.dp, 3.dp, Diagram.Ink, 1.25.dp, fill = Diagram.tone(Color.Black)) }
             exported.forEach { b(it, 150, 46, 12, CameraColors.Accent, r = 2, fill = CameraColors.Accent.copy(alpha = .1f)) }
             rect(139.dp, 151.dp, 3.dp, 10.dp, Diagram.Hint); rect(146.dp, 151.dp, 3.dp, 10.dp, Diagram.Hint)
             l(126, 156, 137, 156, Diagram.Line, 1, dashed = true); l(151, 156, 162, 156, Diagram.Line, 1, dashed = true)
@@ -550,8 +550,8 @@ internal fun GalleryGuideStepsStage(steps: Int, completed: Int, modifier: Modifi
                 val x = (18 + gap * index).dp
                 when {
                     index < completed -> dot(x, 20.dp, 3.5.dp)
-                    index == completed -> circle(x, 20.dp, 5.dp, CameraColors.Accent, fill = Color.Black)
-                    else -> circle(x, 20.dp, 3.dp, Diagram.Hint, 1.dp, fill = Color.Black)
+                    index == completed -> circle(x, 20.dp, 5.dp, CameraColors.Accent, fill = Diagram.tone(Color.Black))
+                    else -> circle(x, 20.dp, 3.dp, Diagram.Hint, 1.dp, fill = Diagram.tone(Color.Black))
                 }
             }
         }
@@ -564,15 +564,15 @@ internal fun GalleryGuideStepsStage(steps: Int, completed: Int, modifier: Modifi
 internal fun RawDeletionDrawing(modifier: Modifier = Modifier) {
     DiagramStage(80.dp, modifier) {
         DiagramDrawing {
-            b(34, 14, 72, 20, fill = Color.Black)
+            b(34, 14, 72, 20, fill = Diagram.tone(Color.Black))
             a(106, 24, 118, 24, Soft, 1)
             b(120, 14, 50, 20, CameraColors.Accent, fill = CameraColors.Accent.copy(alpha = .06f))
             a(170, 24, 200, 24, CameraColors.Accent, 1.25)
-            b(202, 14, 40, 20, CameraColors.FocusFailed, fill = Color.Black)
+            b(202, 14, 40, 20, CameraColors.FocusFailed, fill = Diagram.tone(Color.Black))
             l(206, 16, 238, 32, CameraColors.FocusFailed, 1.25); l(238, 16, 206, 32, CameraColors.FocusFailed, 1.25)
             p(Soft, 1, false, 145, 34, 145, 60)
             a(145, 60, 200, 60, Soft, 1)
-            b(202, 50, 40, 20, fill = Color.Black)
+            b(202, 50, 40, 20, fill = Diagram.tone(Color.Black))
         }
         NodeText("JPEG export", 34, 14, 72, 20)
         NodeText("verify", 120, 14, 50, 20, CameraColors.Accent, weight = FontWeight.SemiBold)
@@ -591,17 +591,17 @@ internal fun StorageAccessDrawing(granted: Boolean, modifier: Modifier = Modifie
     DiagramStage(252.dp, modifier) {
         val access = branch(granted)
         DiagramDrawing {
-            b(14, 14, 90, 136, Diagram.Ink, r = 12, stroke = 1.5, fill = Color.Black)
+            b(14, 14, 90, 136, Diagram.Ink, r = 12, stroke = 1.5, fill = Diagram.tone(Color.Black))
             dot(59.dp, 22.dp, 1.5.dp, Diagram.Line)
             b(22, 34, 74, 42, Diagram.Line)
-            listOf(28, 50, 72).forEach { b(it, 52, 19, 14, Diagram.Line, r = 1, fill = Color(0xFF2F2F2F)) }
+            listOf(28, 50, 72).forEach { b(it, 52, 19, 14, Diagram.Line, r = 1, fill = Diagram.tone(Color(0xFF2F2F2F))) }
             b(22, 84, 74, 40, Diagram.Line)
             listOf(104, 111, 118).forEach { y -> dot(30.dp, y.u, 1.6.dp) }
-            l(35, 104, 88, 104, Color(0xFF4A4A4A), 2.5); l(35, 111, 82, 111, Color(0xFF4A4A4A), 2.5); l(35, 118, 86, 118, Color(0xFF4A4A4A), 2.5)
+            l(35, 104, 88, 104, Diagram.tone(Color(0xFF4A4A4A)), 2.5); l(35, 111, 82, 111, Diagram.tone(Color(0xFF4A4A4A)), 2.5); l(35, 118, 86, 118, Diagram.tone(Color(0xFF4A4A4A)), 2.5)
             b(22, 130, 74, 14, Dash, r = 2, dashed = true)
-            b(172, 14, 150, 172, Wire, r = 6, fill = Color.Black.copy(alpha = .5f))
+            b(172, 14, 150, 172, Wire, r = 6, fill = Diagram.tone(Color.Black.copy(alpha = .5f)))
             folder(180, 22, CameraColors.Accent)
-            listOf(182, 208, 234, 260).forEach { b(it, 44, 22, 16, Diagram.Line, r = 1, fill = Color(0xFF2F2F2F)) }
+            listOf(182, 208, 234, 260).forEach { b(it, 44, 22, 16, Diagram.Line, r = 1, fill = Diagram.tone(Color(0xFF2F2F2F))) }
             p(Diagram.Line, 1, false, 186, 76, 186, 92, 194, 92)
             folder(196, 86, Diagram.Ink)
             listOf(200, 226, 252).forEach { x ->
@@ -610,18 +610,18 @@ internal fun StorageAccessDrawing(granted: Boolean, modifier: Modifier = Modifie
             }
             dot(185.dp, 155.dp, 2.5.dp)
             a(104, 82, 170, 82, access)
-            circle(138.dp, 82.dp, 10.dp, access, fill = Color.Black)
+            circle(138.dp, 82.dp, 10.dp, access, fill = Diagram.tone(Color.Black))
             p(access.copy(alpha = .6f), 1, true, 180, 52, 112, 52, 112, 56)
             a(112, 56, 98, 56, access.copy(alpha = .6f), 1, dashed = true)
             a(198, 120, 98, 120, access.copy(alpha = .6f), 1, dashed = true)
-            l(12, 196, 322, 196, Color(0xFF262626), 1, dashed = true)
-            b(12, 218, 92, 24, fill = Color.Black)
+            l(12, 196, 322, 196, Diagram.tone(Color(0xFF262626)), 1, dashed = true)
+            b(12, 218, 92, 24, fill = Diagram.tone(Color.Black))
             a(104, 230, 118, 230, CameraColors.Accent, 1.25)
             b(120, 218, 116, 24, CameraColors.Accent, fill = CameraColors.Accent.copy(alpha = .06f))
             b(210, 225, 18, 10, CameraColors.Accent, r = 5, fill = CameraColors.Accent.copy(alpha = .12f))
             dot(223.dp, 230.dp, 3.dp)
             a(236, 230, 250, 230, CameraColors.Accent, 1.25)
-            b(252, 218, 70, 24, fill = Color.Black)
+            b(252, 218, 70, 24, fill = Diagram.tone(Color.Black))
         }
         StageText("Gallery", 28, 37, Diagram.Ink, size = 8.5f, w = 66, lines = 1)
         StageText("Processing", 28, 87, Diagram.Ink, size = 8.5f, w = 66, lines = 1)
@@ -650,12 +650,12 @@ internal fun StorageAccessDrawing(granted: Boolean, modifier: Modifier = Modifie
 @Composable
 internal fun ProcessingReadyFlow(waiting: Int, modifier: Modifier = Modifier) {
     val queued = waiting > 0
-    val node = Color(0xFF0A0A0A)
+    val node = Diagram.tone(Color(0xFF0A0A0A))
     DiagramArtboard(110.dp, modifier) {
         DiagramDrawing {
             b(0, 14, 52, 26, Soft, r = 4, fill = node)
             a(54, 27, 68, 27, CameraColors.Accent)
-            b(76, 4, 58, 34, Color(0xFF333333), r = 4); b(73, 7, 58, 34, Color(0xFF555555), r = 4)
+            b(76, 4, 58, 34, Diagram.tone(Color(0xFF333333)), r = 4); b(73, 7, 58, 34, Diagram.tone(Color(0xFF555555)), r = 4)
             b(70, 10, 58, 34, branch(queued), r = 4, dashed = !queued, fill = node)
             a(130, 27, 145, 27, CameraColors.Accent)
             diamond(159, 27, 11, CameraColors.Accent)
@@ -787,13 +787,13 @@ private fun PipelineRow(step: PipelineStep, last: Boolean) {
     }, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
         Box(Modifier.size(26.dp)) {
             val shape = RoundedCornerShape(6.dp)
-            val color = when { active -> CameraColors.Accent; done -> Diagram.Ink; else -> Color(0xFF8C8C8C) }
-            Box(Modifier.size(26.dp).clip(shape).background(if (active) CameraColors.Accent.copy(alpha = .12f) else Color.Black)
+            val color = when { active -> CameraColors.Accent; done -> Diagram.Ink; else -> Diagram.tone(Color(0xFF8C8C8C)) }
+            Box(Modifier.size(26.dp).clip(shape).background(if (active) CameraColors.Accent.copy(alpha = .12f) else Diagram.tone(Color.Black))
                 .then(if (active || done) Modifier.border(1.5.dp, color, shape) else Modifier.dashedOutline(Diagram.Line, 6.dp)),
                 contentAlignment = Alignment.Center) {
                 CameraIcon(step.icon, Modifier.size(13.dp), color)
             }
-            if (done) Box(Modifier.align(Alignment.TopEnd).offset(5.dp, (-5).dp).size(10.dp).border(2.dp, Color.Black, CircleShape)
+            if (done) Box(Modifier.align(Alignment.TopEnd).offset(5.dp, (-5).dp).size(10.dp).border(2.dp, Diagram.tone(Color.Black), CircleShape)
                 .padding(1.dp).background(CameraColors.Accent, CircleShape))
         }
         Column(Modifier.weight(1f).padding(bottom = 8.dp).alpha(if (off) .6f else 1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
@@ -804,7 +804,7 @@ private fun PipelineRow(step: PipelineStep, last: Boolean) {
                     lineHeight = 12.sp, fontFamily = if (step.detailMono) Diagram.Mono else null)
             }
             if (active) LinearProgressIndicator(Modifier.padding(top = 4.dp).width(110.dp).height(2.dp),
-                color = CameraColors.Accent, trackColor = Color(0xFF1F1F1F))
+                color = CameraColors.Accent, trackColor = Diagram.tone(Color(0xFF1F1F1F)))
         }
         if (step.note != null) Row(Modifier.widthIn(max = 132.dp)) {
             val lead = if (step.noteActive) CameraColors.Accent else Diagram.Line
@@ -812,7 +812,7 @@ private fun PipelineRow(step: PipelineStep, last: Boolean) {
                 drawLine(lead.copy(alpha = .7f), Offset(2.dp.toPx(), size.height / 2), Offset(size.width, size.height / 2), 1.dp.toPx())
                 drawCircle(lead, 2.5.dp.toPx(), Offset(2.5.dp.toPx(), size.height / 2))
             })
-            Column(Modifier.clip(RoundedCornerShape(6.dp)).background(Color(0xB8000000)).border(1.dp, Diagram.Border, RoundedCornerShape(6.dp))
+            Column(Modifier.clip(RoundedCornerShape(6.dp)).background(Diagram.tone(Color(0xB8000000))).border(1.dp, Diagram.Border, RoundedCornerShape(6.dp))
                 .padding(horizontal = 7.dp, vertical = 4.dp)) {
                 step.noteCaption?.let {
                     val renderer = LocalAppLanguage.current.renderer
@@ -842,16 +842,16 @@ internal fun HeatPauseChart(completed: Int, total: Int, pauseRequested: Boolean,
     DiagramArtboard(188.dp, modifier) {
         Box(Modifier.offset(x = (-7).dp).requiredSize(318.dp, 188.dp)) {
             DiagramDrawing {
-                hatch(178.dp, 14.dp, 66.dp, 132.dp, Color.White.copy(alpha = .07f), 6.dp)
+                hatch(178.dp, 14.dp, 66.dp, 132.dp, Diagram.tone(Color.White.copy(alpha = .07f)), 6.dp)
                 p(Wire, 1, false, 10, 14, 10, 146, 310, 146)
                 l(10, 48, 310, 48, CameraColors.FocusFailed, 1, dashed = true)
                 p(Dash, 1.5, true, 10, 122, 40, 116, 90, 92, 130, 62, 145, 52, 160, 40, 178, 36, 196, 33, 214, 40, 238, 50,
                     258, 58, 284, 60, 310, 52)
                 p(Diagram.Ink, 1.5, false, 10, 122, 40, 116, 90, 92, 130, 62, 145, 52, 160, 40, 178, 36, 190, 34, 204, 37, 215, 42)
                 l(215, 18, 215, 146, Diagram.Line, 1, dashed = true)
-                circle(151.dp, 48.dp, 3.dp, CameraColors.FocusFailed, 1.dp, fill = Color.Black)
+                circle(151.dp, 48.dp, 3.dp, CameraColors.FocusFailed, 1.dp, fill = Diagram.tone(Color.Black))
                 dot(178.dp, 36.dp, 4.dp)
-                circle(238.dp, 50.dp, 4.dp, branch(resume), fill = Color.Black)
+                circle(238.dp, 50.dp, 4.dp, branch(resume), fill = Diagram.tone(Color.Black))
                 l(196, 69, 235, 54, if (resume) CameraColors.Accent.copy(alpha = .7f) else Dash, 1)
                 repeat(count) { index ->
                     val x = segmentX(index)
@@ -874,7 +874,7 @@ internal fun HeatPauseChart(completed: Int, total: Int, pauseRequested: Boolean,
             StageText("Stop automatic resume", 202, 101, if (pauseRequested) Diagram.Ink else Diagram.Hint, size = 8.5f, w = 112, lines = 1)
             StageText("stays paused, queue kept", 202, 112, size = 8.5f, w = 112, lines = 1)
             if (count <= 20 && segment >= 12f) repeat(count) { index ->
-                NodeText("${index + 1}", segmentX(index), 150, segment - 2, 9, if (index < done) Color.Black else Diagram.Hint, size = 7f,
+                NodeText("${index + 1}", segmentX(index), 150, segment - 2, 9, if (index < done) CameraColors.OnAccent else Diagram.Hint, size = 7f,
                     mono = true, translate = false)
             }
             if (done > 0) StageText("{count} exported", 10, 163, CameraColors.Accent, size = 8f, w = exportedWidth,
@@ -890,7 +890,7 @@ internal fun ExportOutcomesStage(exportedList: Boolean, attentionLabel: String, 
     modifier: Modifier = Modifier) {
     DiagramStage(178.dp, modifier) {
         DiagramDrawing {
-            b(14, 84, 50, 26, Soft, r = 4, fill = Color(0xFF0A0A0A))
+            b(14, 84, 50, 26, Soft, r = 4, fill = Diagram.tone(Color(0xFF0A0A0A)))
             l(64, 97, 76, 97, Dash, 1); l(76, 51, 76, 161, Diagram.Line, 1)
             listOf(51 to CameraColors.Accent, 69 to CameraColors.Accent, 97 to CameraColors.Accent,
                 137 to CameraColors.FocusFailed, 155 to Dash).forEachIndexed { index, (y, color) ->

@@ -21,8 +21,7 @@ internal fun PersistedCapture.rawRegion(): Rect2d {
 internal fun PersistedCapture.rawStorageRegion(): Rect2d =
     if (com.unspektrawesome.vulkan.params.RawMosaic(raw).blockSize > 1) Rect2d(0, 0, raw.getInt(0), raw.getInt(4)) else rawRegion()
 
-internal fun PersistedCapture.croppedRaw16(): PersistedCapture {
-    val region = rawStorageRegion()
+internal fun PersistedCapture.croppedRaw16(region: Rect2d = rawStorageRegion()): PersistedCapture {
     val retained = rawRegion()
     val sourceWidth = raw.getInt(0)
     val sourceHeight = raw.getInt(4)

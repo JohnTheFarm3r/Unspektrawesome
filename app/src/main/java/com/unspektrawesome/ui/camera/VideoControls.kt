@@ -53,14 +53,7 @@ internal fun VideoMenuControls(state: VideoRecordingState,
     Column(Modifier.fillMaxWidth().testTag("Video menu settings"), verticalArrangement = Arrangement.spacedBy(0.dp)) {
         if (compact) {
             PhoneToolsSection("Recording")
-            Box(Modifier.testTag("Video frame rate choices")) {
-                PhoneToolSegmentRow(AppLanguage.text("Frame rate")) {
-                    (listOf<Int?>(null) + state.availableFrameRates).forEach { rate ->
-                        PhoneToolSegment(rate?.toString() ?: AppLanguage.text("Auto").uppercase(), state.frameRateOverride == rate,
-                            !state.busy, tag = "Video frame rate ${rate ?: "profile"}", translate = false) { onFrameRate(rate) }
-                    }
-                }
-            }
+            VideoFrameRateTools(state, onFrameRate)
         }
         if (!compact) VideoMenuCard {
             Row(Modifier.fillMaxWidth().padding(CameraStyle.QuickMenuRowPadding),
@@ -96,62 +89,10 @@ internal fun VideoMenuControls(state: VideoRecordingState,
             }
             VideoMenuDivider()
         }
-        VideoMenuCard {
-            VideoSliderRow(VideoMenuGlyph.BITRATE, "Bitrate", "{value1} Mbps", bitrateNumber(state.bitrate)) {
-                val range = state.bitrateRange
-                if (range != null && range.maximum > range.minimum && state.available.isNotEmpty()) {
-                    val minimum = (range.minimum / 1_000_000.0).toFloat()
-                    val maximum = (range.maximum / 1_000_000.0).toFloat()
-                    CameraCompactSlider((state.bitrate / 1_000_000.0).toFloat(), { value ->
-                        onBitrate(when {
-                            value >= maximum -> range.maximum
-                            value <= minimum -> range.minimum
-                            else -> range.clamp((value.roundToInt() * 1_000_000L).coerceAtMost(Int.MAX_VALUE.toLong()).toInt())
-                        })
-                    }, enabled = !state.busy, valueRange = minimum..maximum, requireThumb = false,
-                        minimumHeight = 36.dp, thumbSize = 16.dp,
-                        onReset = { onBitrate(range.clamp(state.defaultBitrate)) },
-                        modifier = Modifier.fillMaxWidth().testTag("Video bitrate slider")
-                            .languageSemantics { language -> contentDescription = language.text("Video bitrate") })
-                }
-            }
-        }
+        VideoBitrateTools(state, onBitrate)
         if (compact) {
             PhoneToolsSection("Stabilization")
-            PhoneToolRow {
-                val oisOn = state.oisLocked || (state.oisEnabled && state.oisSupported)
-                PhoneToolTile("OIS", AppLanguage.text(if (oisOn) "ON" else "OFF"), oisOn,
-                    enabled = !state.liveStabilization && !state.oisBlockedByGyro && state.oisSupported && state.oisLive && !state.oisLocked) {
-                    onOis(!oisOn)
-                }
-                PhoneToolTile("Gyro data", AppLanguage.text(if (state.captureGyro) "ON" else "OFF"), state.captureGyro,
-                    enabled = !state.liveStabilization) { onCaptureGyro(!state.captureGyro) }
-                PhoneToolTile("Live gyro", AppLanguage.text(if (state.liveStabilization) "ON" else "OFF"), state.liveStabilization,
-                    enabled = !state.busy) { onLiveStabilization(!state.liveStabilization) }
-            }
-            if (state.busy && state.clipCaptureGyro != null && state.clipCaptureGyro != state.captureGyro)
-                Text("Applies to the next recording", modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp),
-                    color = CameraColors.Muted, fontSize = 11.sp, lineHeight = 15.sp)
-        }
-        if (compact) AnimatedVisibility(state.liveStabilization,
-            enter = fadeIn(tween(180)) + expandVertically(tween(240)),
-            exit = fadeOut(tween(120)) + shrinkVertically(tween(240))) {
-            Column(Modifier.padding(top = 4.dp)) {
-                val settings = state.stabilizationSettings
-                val enabled = !state.busy && state.liveStabilization
-                StabilizationSlider(VideoMenuGlyph.CROP, "Crop", "Stabilization crop", "{value1}x",
-                    String.format(Locale.ROOT, "%.2f", settings.cropRatio), settings.cropRatio, 1f..1.5f, enabled,
-                    { onStabilizationSettings(settings.copy(cropRatio = it)) },
-                    { onStabilizationSettings(settings.copy(cropRatio = 1.2f)) })
-                StabilizationSlider(VideoMenuGlyph.SMOOTHING, "Smoothing", "Stabilization smoothing", "{value1} s",
-                    String.format(Locale.ROOT, "%.2f", settings.smoothingSeconds), settings.smoothingSeconds, .05f..1f, enabled,
-                    { onStabilizationSettings(settings.copy(smoothingSeconds = it)) },
-                    { onStabilizationSettings(settings.copy(smoothingSeconds = .2f)) })
-                StabilizationSlider(VideoMenuGlyph.STRENGTH, "Strength", "Stabilization strength", "{value1}%",
-                    (settings.strength * 100).roundToInt().toString(), settings.strength, 0f..1f, enabled,
-                    { onStabilizationSettings(settings.copy(strength = it)) },
-                    { onStabilizationSettings(settings.copy(strength = .8f)) })
-            }
+            VideoStabilizationTools(state, onCaptureGyro, onOis, onLiveStabilization, onStabilizationSettings)
         }
         if (!compact) VideoMenuCard {
             AnimatedVisibility(!state.liveStabilization,
@@ -214,6 +155,86 @@ internal fun VideoMenuControls(state: VideoRecordingState,
     }
 }
 
+/** Frame rate choices of the tools menu, with Auto following the lens profile. */
+@Composable
+internal fun VideoFrameRateTools(state: VideoRecordingState, onFrameRate: (Int?) -> Unit) {
+    val rateChoices: List<Int?> = listOf<Int?>(null) + state.availableFrameRates
+    Box(Modifier.testTag("Video frame rate choices")) {
+        PhoneToolSegmentRow(AppLanguage.text("Frame rate")) {
+            rateChoices.forEach { rate ->
+                PhoneToolSegment(rate?.toString() ?: AppLanguage.text("Auto").uppercase(), state.frameRateOverride == rate,
+                    !state.busy, tag = "Video frame rate ${rate ?: "profile"}", translate = false) { onFrameRate(rate) }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun VideoBitrateTools(state: VideoRecordingState, onBitrate: (Int) -> Unit) {
+    VideoMenuCard {
+        VideoSliderRow(VideoMenuGlyph.BITRATE, "Bitrate", "{value1} Mbps", bitrateNumber(state.bitrate)) {
+            val range = state.bitrateRange
+            if (range != null && range.maximum > range.minimum && state.available.isNotEmpty()) {
+                val minimum = (range.minimum / 1_000_000.0).toFloat()
+                val maximum = (range.maximum / 1_000_000.0).toFloat()
+                CameraCompactSlider((state.bitrate / 1_000_000.0).toFloat(), { value ->
+                    onBitrate(when {
+                        value >= maximum -> range.maximum
+                        value <= minimum -> range.minimum
+                        else -> range.clamp((value.roundToInt() * 1_000_000L).coerceAtMost(Int.MAX_VALUE.toLong()).toInt())
+                    })
+                }, enabled = !state.busy, valueRange = minimum..maximum, requireThumb = false,
+                    minimumHeight = 36.dp, thumbSize = 16.dp,
+                    onReset = { onBitrate(range.clamp(state.defaultBitrate)) },
+                    modifier = Modifier.fillMaxWidth().testTag("Video bitrate slider")
+                        .languageSemantics { language -> contentDescription = language.text("Video bitrate") })
+            }
+        }
+    }
+}
+
+/** OIS, gyro data and live gyro stabilization as switches, with the live stabilization sliders when it is on. */
+@Composable
+internal fun VideoStabilizationTools(state: VideoRecordingState, onCaptureGyro: (Boolean) -> Unit, onOis: (Boolean) -> Unit,
+    onLiveStabilization: (Boolean) -> Unit, onStabilizationSettings: (LiveStabilizationSettings) -> Unit) {
+    Column {
+        PhoneToolRow {
+            val oisOn = state.oisLocked || (state.oisEnabled && state.oisSupported)
+            PhoneToolTile("OIS", AppLanguage.text(if (oisOn) "ON" else "OFF"), oisOn,
+                enabled = !state.liveStabilization && !state.oisBlockedByGyro && state.oisSupported && state.oisLive && !state.oisLocked) {
+                onOis(!oisOn)
+            }
+            PhoneToolTile("Gyro data", AppLanguage.text(if (state.captureGyro) "ON" else "OFF"), state.captureGyro,
+                enabled = !state.liveStabilization) { onCaptureGyro(!state.captureGyro) }
+            PhoneToolTile("Live gyro", AppLanguage.text(if (state.liveStabilization) "ON" else "OFF"), state.liveStabilization,
+                enabled = !state.busy) { onLiveStabilization(!state.liveStabilization) }
+        }
+        if (state.busy && state.clipCaptureGyro != null && state.clipCaptureGyro != state.captureGyro)
+            Text("Applies to the next recording", modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp),
+                color = CameraColors.Muted, fontSize = 11.sp, lineHeight = 15.sp)
+        AnimatedVisibility(state.liveStabilization,
+            enter = fadeIn(tween(180)) + expandVertically(tween(240)),
+            exit = fadeOut(tween(120)) + shrinkVertically(tween(240))) {
+            Column(Modifier.padding(top = 4.dp)) {
+                val settings = state.stabilizationSettings
+                val enabled = !state.busy && state.liveStabilization
+                StabilizationSlider(VideoMenuGlyph.CROP, "Crop", "Stabilization crop", "{value1}x",
+                    String.format(Locale.ROOT, "%.2f", settings.cropRatio), settings.cropRatio, 1f..1.5f, enabled,
+                    { onStabilizationSettings(settings.copy(cropRatio = it)) },
+                    { onStabilizationSettings(settings.copy(cropRatio = 1.2f)) })
+                StabilizationSlider(VideoMenuGlyph.SMOOTHING, "Smoothing", "Stabilization smoothing", "{value1} s",
+                    String.format(Locale.ROOT, "%.2f", settings.smoothingSeconds), settings.smoothingSeconds, .05f..1f, enabled,
+                    { onStabilizationSettings(settings.copy(smoothingSeconds = it)) },
+                    { onStabilizationSettings(settings.copy(smoothingSeconds = .2f)) })
+                StabilizationSlider(VideoMenuGlyph.STRENGTH, "Strength", "Stabilization strength", "{value1}%",
+                    (settings.strength * 100).roundToInt().toString(), settings.strength, 0f..1f, enabled,
+                    { onStabilizationSettings(settings.copy(strength = it)) },
+                    { onStabilizationSettings(settings.copy(strength = .8f)) })
+            }
+        }
+    }
+}
+
 @Composable
 internal fun VideoMenuCard(content: @Composable ColumnScope.() -> Unit) {
     Column(Modifier.fillMaxWidth(), content = content)
@@ -225,7 +246,7 @@ private fun VideoMenuDivider() {
 }
 
 @Composable
-private fun VideoSliderRow(icon: VideoMenuGlyph, label: String, format: String, number: String,
+internal fun VideoSliderRow(icon: VideoMenuGlyph, label: String, format: String, number: String,
     slider: @Composable () -> Unit) {
     Box(Modifier.fillMaxWidth().padding(CameraStyle.QuickMenuRowPadding)) {
         val stacked = LocalDensity.current.fontScale > 1.3f

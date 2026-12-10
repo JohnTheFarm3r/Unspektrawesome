@@ -229,6 +229,7 @@ open class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        com.unspektrawesome.settings.AppAppearance.paintWindow(this)
         applyScreenOrientationPolicy()
         window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         enableEdgeToEdge()
@@ -463,6 +464,7 @@ open class MainActivity : ComponentActivity() {
                     },
                     onCameraVisibilityChanged = { cameraToolsVisible = it; if (!it) { previewController.stopVideoRecording(); previewController.stopPanorama() } },
                     onCropPreviewChanged = previewController::previewCrop,
+                    onRawSourceActive = previewController::setEditorSuspended,
                     cropOutputSize = { crop -> selectedCamera?.let { camera -> runCatching {
                         val plan = RawPreviewPlanSelector.select(camera, effectivePreferences, importCapabilities = rawImportCapabilities)
                         val source = FrameGeometrySnapshot.createForPhotoCrop(camera.sensorMetadata,

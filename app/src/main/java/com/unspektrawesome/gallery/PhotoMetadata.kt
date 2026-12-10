@@ -47,7 +47,7 @@ internal fun PhotoMetadata(photo: GalleryPhoto, shot: GalleryShot?, modifier: Mo
                 }.getOrDefault(emptyList())
             }
         }
-        Column(modifier.clip(Diagram.WindowShape).background(Color(0xE60C0C0C))
+        Column(modifier.clip(Diagram.WindowShape).background(Diagram.tone(Color(0xE60C0C0C)))
             .border(1.dp, Diagram.Border, Diagram.WindowShape)
             .testTag("Photo information")) {
             Row(Modifier.fillMaxWidth().diagramHairline().padding(start = 12.dp, end = 2.dp, top = 2.dp, bottom = 2.dp),

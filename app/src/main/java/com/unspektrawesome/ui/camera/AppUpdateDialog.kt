@@ -156,7 +156,7 @@ private fun ReleaseNotes(notes: String) {
                 !line.endsWith("."))
             if (heading) Text(line.trimStart('#', ' '), translate = false, color = CameraColors.Text, fontSize = 12.sp,
                 lineHeight = 17.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 4.dp))
-            else Text(line.removePrefix("-").removePrefix("*").trim(), translate = false, color = Color(0xFFB0B0B0), fontSize = 12.5.sp,
+            else Text(line.removePrefix("-").removePrefix("*").trim(), translate = false, color = Diagram.tone(Color(0xFFB0B0B0)), fontSize = 12.5.sp,
                 lineHeight = 18.sp)
         }
     }
@@ -182,10 +182,10 @@ private fun UpdatePath(installed: String, next: String, phase: UpdatePhase, prog
                     else -> download
                 }
                 if (reached > download) drawLine(CameraColors.Accent, Offset(download, y), Offset(reached, y), stroke)
-                drawLine(Color(0xFF6A6A6A), Offset(reached, y), Offset(size.width, y), 1.dp.toPx(), pathEffect = dash)
+                drawLine(Diagram.tone(Color(0xFF6A6A6A)), Offset(reached, y), Offset(size.width, y), 1.dp.toPx(), pathEffect = dash)
                 listOf(download to true, install to downloaded).forEach { (x, on) ->
-                    drawCircle(Color.Black, 4.dp.toPx(), Offset(x, y))
-                    drawCircle(if (on) CameraColors.Accent else Color(0xFF6A6A6A), 4.dp.toPx(), Offset(x, y), style = Stroke(stroke))
+                    drawCircle(Diagram.tone(Color.Black), 4.dp.toPx(), Offset(x, y))
+                    drawCircle(if (on) CameraColors.Accent else Diagram.tone(Color(0xFF6A6A6A)), 4.dp.toPx(), Offset(x, y), style = Stroke(stroke))
                 }
             }
             val third = maxWidth / 3

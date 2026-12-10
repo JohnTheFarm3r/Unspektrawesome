@@ -110,7 +110,7 @@ private fun LanguageRow(item: BuiltInLanguage, selected: Boolean, compact: Boole
             fontSize = if (compact) 13.5.sp else 16.sp, lineHeight = if (compact) 18.sp else 21.sp,
             fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal, modifier = Modifier.weight(1f))
         if (selected) SettingsIcon(SettingsSymbol.Check, Modifier.size(14.dp), CameraColors.Accent)
-        LanguageText(item.code.uppercase(), translate = false, color = Color(0xFF8C8C8C), fontSize = 10.sp, lineHeight = 14.sp,
+        LanguageText(item.code.uppercase(), translate = false, color = Diagram.tone(Color(0xFF8C8C8C)), fontSize = 10.sp, lineHeight = 14.sp,
             fontFamily = Diagram.Mono, textAlign = TextAlign.End, modifier = Modifier.width(22.dp).clearAndSetSemantics { })
     }
 }
@@ -138,7 +138,7 @@ internal fun LanguagePickerDialog(onDismiss: () -> Unit) {
                 RotatingCameraPanel(LocalCameraWindowRotation.current, maxWidth = 360.dp) {
                     BoxWithConstraints(Modifier.fillMaxWidth().testTag("Language picker dialog")) {
                         LanguagePickerContent(false, true, Modifier.fillMaxWidth().height(minOf(520.dp, maxHeight * .9f))
-                            .clip(Diagram.WindowShape).background(Color(0xF20E0E0E)).border(1.dp, Diagram.Border, Diagram.WindowShape)
+                            .clip(Diagram.WindowShape).background(Diagram.tone(Color(0xF20E0E0E))).border(1.dp, Diagram.Border, Diagram.WindowShape)
                             .pointerInput(Unit) { detectTapGestures(onTap = {}) }, onDismiss)
                     }
                 }

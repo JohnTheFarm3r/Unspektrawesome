@@ -16,6 +16,14 @@ internal object FocusScale {
             .coerceIn(farthestFiniteDiopters, nearest)
     }
 
+    /** Round distances in meters that this lens can focus on, each with its place on the ruler from 0 to 1. */
+    fun marks(nearest: Float): List<Pair<Float, Float>> {
+        if (!nearest.isFinite() || nearest < farthestFiniteDiopters) return emptyList()
+        return listOf(.05f, .07f, .1f, .15f, .2f, .3f, .5f, .7f, 1f, 1.5f, 2f, 3f, 5f, 10f)
+            .filter { 1f / it < nearest * .97f }
+            .map { it to position(1f / it, nearest) }
+    }
+
     fun position(distance: Float, nearest: Float): Float {
         if (!nearest.isFinite() || nearest < farthestFiniteDiopters || isInfinity(distance)) return 1f
         if (distance >= nearest) return 0f

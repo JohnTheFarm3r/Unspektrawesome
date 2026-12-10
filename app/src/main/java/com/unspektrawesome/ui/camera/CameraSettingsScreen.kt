@@ -66,10 +66,10 @@ import kotlin.math.roundToInt
 
 private enum class CameraSettingsTab(val label: String) {
     GENERAL("General"),
+    LENS_PROFILES("Lens Profiles"),
     VIEWFINDER("Viewfinder"),
     VIDEO("Video"),
     BUTTONS("Buttons"),
-    LENS_PROFILES("Lens Profiles"),
     ABOUT("About"),
 }
 
@@ -105,9 +105,11 @@ internal fun CameraSettingsScreen(
     onCheckLensFrameRates: LensFrameRateCheck? = null,
     onShowVideoGuide: (() -> Unit)? = null,
     burstState: com.unspektrawesome.burst.BurstStatus = com.unspektrawesome.burst.BurstStatus(),
+    // Opens on Lens Profiles instead of General, for example from a lens's profile list.
+    openOnLensProfiles: Boolean = false,
 ) {
-    val pager = rememberPagerState(initialPage = if (processingGuideStep in 1..2)
-        CameraSettingsTab.GENERAL.ordinal else CameraSettingsTab.LENS_PROFILES.ordinal) { CameraSettingsTab.entries.size }
+    val pager = rememberPagerState(initialPage = (if (openOnLensProfiles) CameraSettingsTab.LENS_PROFILES
+        else CameraSettingsTab.GENERAL).ordinal) { CameraSettingsTab.entries.size }
     val guideTargets = remember { mutableStateMapOf<String, Rect>() }
     LaunchedEffect(processingGuideStep) {
         if (processingGuideStep in 1..2) pager.scrollToPage(CameraSettingsTab.GENERAL.ordinal)
@@ -308,6 +310,12 @@ private fun GeneralCameraSettings(
             DiagramHint("Works on cameras that report faces to apps. Other cameras keep their normal focus and exposure. A tapped focus or exposure point takes priority until you reset it.",
                 Modifier.diagramHairline().padding(start = 24.dp))
         },
+        SettingsTopic("Multi-frame merge", if (preferences.globalMergeEnabled) renderer.format("{frames} frames",
+            mapOf("frames" to preferences.globalMergeFrames)) else renderer.text("Per lens"), SettingsSymbol.Layers, "Shooting") {
+            SetupSection("Multi-frame merge")
+            GlobalMergeControls(preferences.globalMergeEnabled, preferences.globalMergeFrames,
+                { onChange(preferences.copy(globalMergeEnabled = it)) }, { onChange(preferences.copy(globalMergeFrames = it)) })
+        },
         SettingsTopic("Photo saving", renderer.text(if (preferences.processPhotosLater) "Later in Gallery" else "Process now"),
             SettingsSymbol.Save, "Saving") {
             val photoSaving = remember { BringIntoViewRequester() }
@@ -379,7 +387,7 @@ private fun GeneralCameraSettings(
                 onChange(preferences.copy(uiOrientation = it))
             }
         },
-        SettingsTopic("App size", if (appSize.auto) renderer.text("Auto") else "${renderer.text("Standard")} · ${appSize.percent}%",
+        SettingsTopic("App UI size", if (appSize.auto) renderer.text("Auto") else "${renderer.text("Standard")} · ${appSize.percent}%",
             SettingsSymbol.Monitor, "Controls") { scroll ->
             AppSizeSettings(scroll)
         },
@@ -500,7 +508,7 @@ internal fun RecordingLockSetting(lock: com.unspektrawesome.video.RecordingLock,
         SettingsIcon(SettingsSymbol.Lock, Modifier.padding(top = 1.dp).size(14.dp), if (lock.any) CameraColors.Accent else Diagram.Hint)
         Text(if (lock.any) "In video mode, hold the shutter for 1 second to record with the settings chosen here locked. They are released when recording stops."
             else "With everything off, holding the shutter records without a lock.",
-            color = Color(0xFFCFCFCF), fontSize = 11.5.sp, lineHeight = 16.sp, modifier = Modifier.weight(1f))
+            color = Diagram.tone(Color(0xFFCFCFCF)), fontSize = 11.5.sp, lineHeight = 16.sp, modifier = Modifier.weight(1f))
     }
     DiagramSwitchRow("Lock shutter speed", lock.shutter, number = 1) { onChange(lock.copy(shutter = it)) }
     // Only one of the two is a choice Android's automatic exposure cannot follow.
@@ -510,7 +518,7 @@ internal fun RecordingLockSetting(lock: com.unspektrawesome.video.RecordingLock,
         horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         SettingsIcon(SettingsSymbol.Info, Modifier.padding(top = 1.dp).size(13.dp), Diagram.Hint)
         Text("Lens profiles that use Android AE lock both, because Android AE cannot lock shutter speed and ISO separately.",
-            color = Color(0xFF8C8C8C), fontSize = 11.sp, lineHeight = 15.sp, modifier = Modifier.weight(1f))
+            color = Diagram.tone(Color(0xFF8C8C8C)), fontSize = 11.sp, lineHeight = 15.sp, modifier = Modifier.weight(1f))
     }
     DiagramSwitchRow("Lock focus", lock.focus, number = 3) { onChange(lock.copy(focus = it)) }
     DiagramSwitchRow("Lock white balance", lock.whiteBalance, number = 4) { onChange(lock.copy(whiteBalance = it)) }
@@ -690,7 +698,7 @@ internal fun RecordingBufferSetting(value: Int, onChange: (Int) -> Unit) {
             DiagramNumber(2)
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
                 Text("Recording buffer", color = CameraColors.Text, fontSize = 13.sp, lineHeight = 18.sp)
-                Text("512 MB steps", color = Color(0xFF8C8C8C), fontSize = 11.sp, lineHeight = 15.sp)
+                Text("512 MB steps", color = Diagram.tone(Color(0xFF8C8C8C)), fontSize = 11.sp, lineHeight = 15.sp)
             }
             DiagramValue(if (bounded < 1024) "{value1} MB" else "{value1} GB", arguments = mapOf("value1" to bufferAmount(bounded)))
         }

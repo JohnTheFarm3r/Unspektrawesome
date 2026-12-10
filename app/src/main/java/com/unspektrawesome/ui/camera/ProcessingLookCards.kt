@@ -10,10 +10,11 @@ internal enum class ProcessingScope { SHARED, PHOTO, VIDEO }
 
 internal val processingCardCopy = mapOf(
     "spektra" to ("Film processing" to "spektrafilm"),
-    "highlight-threshold" to ("Highlight Compression" to "Start brightness"),
+    "highlight-threshold" to ("Hl. Compression" to "Start brightness"),
     "chroma-denoise" to ("" to "Chroma Denoise"),
     "video-hot-pixels" to ("Video recording" to "Hot Pixel Removal"),
     "photo-hot-pixels" to ("Photo export" to "Hot Pixel Removal"),
+    "photo-highlight-recovery" to ("Photo export" to "Highlight Recovery"),
 )
 
 internal data class ProcessingLookControl(
@@ -74,6 +75,10 @@ internal fun ProcessingLookCards(
             scope = ProcessingScope.PHOTO,
             active = params.exportHotPixelRemoval,
             onToggle = { repository.updateParams { it.copy(exportHotPixelRemoval = !it.exportHotPixelRemoval) } }),
+        ProcessingLookControl("photo-highlight-recovery", "Photo highlight recovery",
+            scope = ProcessingScope.PHOTO,
+            active = params.exportHighlightRecovery,
+            onToggle = { repository.updateParams { it.copy(exportHighlightRecovery = !it.exportHighlightRecovery) } }),
     )
     val mode = if (videoState.enabled) ProcessingScope.VIDEO else ProcessingScope.PHOTO
     val visible = controls.filter { it.scope == ProcessingScope.SHARED || it.scope == mode }

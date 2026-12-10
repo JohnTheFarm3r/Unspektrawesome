@@ -86,16 +86,32 @@ object HexagonDsp {
 
     /**
      * Copies [rows] rows of a camera plane into closely packed rows of [destination] on the DSP, in a gap between
-     * the viewfinder's frame jobs. Returns false when the caller has to copy them itself: the DSP is unavailable
-     * or stays busy, or [destination] does not come from [allocateShared]. With [whenIdle] the copy does not wait
-     * for a gap and is left to the caller while a viewfinder job runs, for callers that cannot wait.
+     * the viewfinder's frame jobs. Returns [ROWS_COPIED], or [ROWS_LEFT] when the caller has to copy them itself:
+     * the DSP is unavailable or stays busy, or [destination] does not come from [allocateShared].
+     * [ROWS_MEMORY_REFUSED] also leaves the copy to the caller: the DSP could not reach the memory, usually because
+     * its address space is full. With [whenIdle] the copy does not wait for a gap and is left to the caller while a
+     * viewfinder job runs, for callers that cannot wait.
      */
     fun copyRows(hardwareBuffer: HardwareBuffer, source: ByteBuffer, destination: ByteBuffer, rowBytes: Int, rows: Int,
-                 stride: Int, whenIdle: Boolean = false): Boolean =
-        burstCoder != 0L && nativeCopyRows(hardwareBuffer, source, destination, rowBytes, rows, stride, whenIdle)
+                 stride: Int, whenIdle: Boolean = false): Int =
+        if (burstCoder == 0L) ROWS_LEFT else nativeCopyRows(hardwareBuffer, source, destination, rowBytes, rows, stride, whenIdle)
+
+    /**
+     * Like [copyRows], for a plane of two-byte samples that [destination] keeps as RAW10 or RAW12 rows of [width]
+     * samples ([format] is the [com.unspektrawesome.camera.RawFormat] ordinal).
+     */
+    fun packRows(hardwareBuffer: HardwareBuffer, source: ByteBuffer, destination: ByteBuffer, width: Int, rows: Int,
+                 stride: Int, format: Int, whenIdle: Boolean = false): Int =
+        if (burstCoder == 0L) ROWS_LEFT else nativePackRows(hardwareBuffer, source, destination, width, rows, stride, format, whenIdle)
+
+    const val ROWS_COPIED = 0
+    const val ROWS_LEFT = 1
+    const val ROWS_MEMORY_REFUSED = 2
 
     @JvmStatic private external fun nativeAllocateShared(bytes: Int): ByteBuffer?
     @JvmStatic private external fun nativeReleaseShared(buffer: ByteBuffer)
     @JvmStatic private external fun nativeCopyRows(hardwareBuffer: HardwareBuffer, source: ByteBuffer, destination: ByteBuffer,
-                                                   rowBytes: Int, rows: Int, stride: Int, whenIdle: Boolean): Boolean
+                                                   rowBytes: Int, rows: Int, stride: Int, whenIdle: Boolean): Int
+    @JvmStatic private external fun nativePackRows(hardwareBuffer: HardwareBuffer, source: ByteBuffer, destination: ByteBuffer,
+                                                   width: Int, rows: Int, stride: Int, format: Int, whenIdle: Boolean): Int
 }

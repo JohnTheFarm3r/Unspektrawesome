@@ -10,6 +10,7 @@
 #include "qurt.h"
 #include "unspektra_dsp.h"
 #include "unspektra_dsp_mosaic.h"
+#include "unspektra_dsp_rawpack.h"
 
 // Two threads leave hardware threads to the viewfinder's DSP work, which runs at the same priority.
 #define COPY_WORKERS 2
@@ -25,6 +26,9 @@ typedef struct {
     uint8_t* output;
     size_t total;
     int rowBytes, rows, stride, bandRows, contiguous;
+    // 0 copies the rows; 1 and 2 pack rows of two-byte samples as RAW10 or RAW12.
+    int format, width;
+    const PackPlan* plan;
     int nextRow;
 } Copy;
 
@@ -59,19 +63,63 @@ static void copySpan(const uint8_t* restrict from, uint8_t* restrict to, size_t 
     if (done < bytes) *(HVX_UVector*)(to + bytes - 128) = *(const HVX_UVector*)(from + bytes - 128);
 }
 
+// Packs one row of width samples. Steps stop where their load or store would pass the end of the row; the rest
+// is packed a group of sites at a time. Two steps per pass keep the DSP's vector units busier.
+static void packRow(const Copy* c, const uint16_t* restrict from, uint8_t* restrict to) {
+    int x = 0;
+    if (c->plan->vector) {
+        const PackPlan* plan = c->plan;
+        const HVX_Vector largest = Q6_Vh_vsplat_R(c->format == 1 ? 1023 : 4095);
+        const HVX_VectorPred high = packHighBytes(plan);
+        const int samples = plan->samples;
+        const size_t bytes = (size_t)plan->bytes;
+        size_t out = 0;
+        for (; x + samples + 128 <= c->width && out + bytes + 128 <= (size_t)c->rowBytes; x += 2 * samples, out += 2 * bytes) {
+            const HVX_Vector first = packStep(plan, from + x, largest, c->format, high);
+            const HVX_Vector second = packStep(plan, from + x + samples, largest, c->format, high);
+            *(HVX_UVector*)(to + out) = first;
+            *(HVX_UVector*)(to + out + bytes) = second;
+        }
+        for (; x + 128 <= c->width && out + 128 <= (size_t)c->rowBytes; x += samples, out += bytes)
+            *(HVX_UVector*)(to + out) = packStep(plan, from + x, largest, c->format, high);
+    }
+    if (x < c->width) packGroups(from, to, x, c->width - x, c->format);
+}
+
+// The plan for a format, built on first use and kept. NULL when memory is short.
+static __attribute__((noinline)) const PackPlan* packPlan(int format) {
+    static PackPlan* plans[3];
+    PackPlan* ready = __atomic_load_n(&plans[format], __ATOMIC_ACQUIRE);
+    if (ready) return ready;
+    PackPlan* built = memalign(128, sizeof(PackPlan));
+    if (!built) return NULL;
+    packPlanInit(built, format);
+    if (__atomic_compare_exchange_n(&plans[format], &ready, built, 0, __ATOMIC_RELEASE, __ATOMIC_ACQUIRE))
+        return built;
+    free(built);
+    return ready;
+}
+
 static void copyBands(Copy* c) {
     for (;;) {
         const int first = __atomic_fetch_add(&c->nextRow, c->bandRows, __ATOMIC_RELAXED);
         if (first >= c->rows) return;
         const int end = first + c->bandRows < c->rows ? first + c->bandRows : c->rows;
         const size_t from = (size_t)first * (size_t)c->stride, to = (size_t)first * (size_t)c->rowBytes;
-        size_t sourceBytes = (size_t)(end - 1 - first) * (size_t)c->stride + (size_t)c->rowBytes;
+        const size_t sourceRowBytes = c->format ? (size_t)c->width * 2 : (size_t)c->rowBytes;
+        size_t sourceBytes = (size_t)(end - 1 - first) * (size_t)c->stride + sourceRowBytes;
         size_t outputBytes = (size_t)(end - first) * (size_t)c->rowBytes;
         if (c->contiguous) sourceBytes = outputBytes = (to + outputBytes < c->total ? to + outputBytes : c->total) - to;
         // The camera writes the plane by DMA: drop what the cache holds of these rows.
         qurt_mem_cache_clean((qurt_addr_t)(c->source + from), (qurt_size_t)sourceBytes, QURT_MEM_CACHE_INVALIDATE,
                              QURT_MEM_DCACHE);
-        if (c->contiguous) {
+        if (c->format) {
+            for (int y = first; y < end; ++y) {
+                if (y + 2 < c->rows) fetchSpan(c->source + (size_t)(y + 2) * (size_t)c->stride, (size_t)c->width * 2);
+                packRow(c, (const uint16_t*)(c->source + (size_t)y * (size_t)c->stride),
+                        c->output + (size_t)y * (size_t)c->rowBytes);
+            }
+        } else if (c->contiguous) {
             copySpan(c->source + from, c->output + to, outputBytes);
         } else {
             // Rows are shorter than a fetch span, so each row is fetched while the two before it are copied.
@@ -96,16 +144,22 @@ static void copyWorker(void* argument) {
     qurt_thread_exit(0);
 }
 
-// layout: row bytes, rows, source row stride. Row y is read at source + y * stride and written at
-// output + y * row bytes.
+// layout: row bytes, rows, source row stride, and optionally a format and the samples of a row. Row y is read
+// at source + y * stride and written at output + y * row bytes. Format 0 copies the rows; 1 and 2 pack rows of
+// two-byte samples as RAW10 or RAW12, clipping codes above the format's range.
 int unspektra_dsp_copy_rows(remote_handle64 handle, const uint8_t* source, int sourceLength, const int* layout,
                             int layoutLength, uint8_t* output, int outputLength, int* computeMicroseconds) {
     const uint64_t startedUs = HAP_perf_get_time_us();
     (void)handle;
-    if (layoutLength != 3) return AEE_EBADPARM;
+    if (layoutLength != 3 && layoutLength != 5) return AEE_EBADPARM;
     const int rowBytes = layout[0], rows = layout[1], stride = layout[2];
-    if (rowBytes <= 0 || rows <= 0 || stride < rowBytes ||
-        (long long)stride * (rows - 1) + rowBytes > sourceLength || (long long)rowBytes * rows > outputLength)
+    const int format = layoutLength == 5 ? layout[3] : 0, width = layoutLength == 5 ? layout[4] : 0;
+    const int sourceRowBytes = format ? width * 2 : rowBytes;
+    if (rowBytes <= 0 || rows <= 0 || format < 0 || format > 2 || (format == 0 && layoutLength == 5 && width != 0) ||
+        (format && (width <= 0 || width > 32768 || width % (format == 1 ? 4 : 2) != 0 ||
+                    rowBytes != width / (format == 1 ? 4 : 2) * (format == 1 ? 5 : 3))) ||
+        stride < sourceRowBytes || (long long)stride * (rows - 1) + sourceRowBytes > sourceLength ||
+        (long long)rowBytes * rows > outputLength)
         return AEE_EBADPARM;
     Copy c;
     memset(&c, 0, sizeof(c));
@@ -115,7 +169,10 @@ int unspektra_dsp_copy_rows(remote_handle64 handle, const uint8_t* source, int s
     c.rowBytes = rowBytes;
     c.rows = rows;
     c.stride = stride;
-    if (stride == rowBytes || rows == 1) {
+    c.format = format;
+    c.width = width;
+    if (format && !(c.plan = packPlan(format))) return AEE_ENOMEMORY;
+    if (!format && (stride == rowBytes || rows == 1)) {
         c.contiguous = 1;
         c.rowBytes = c.stride = COPY_SPAN_BYTES;
         c.rows = (int)((c.total + COPY_SPAN_BYTES - 1) / COPY_SPAN_BYTES);

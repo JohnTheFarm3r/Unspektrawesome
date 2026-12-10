@@ -264,7 +264,7 @@ internal fun ButtonSettings(isActive: Boolean, onAssign: (ControlAction) -> Unit
             DiagramButtonRow(Modifier.padding(top = 14.dp)) {
                 DiagramButton("Reset to defaults", Modifier.fillMaxWidth(), symbol = SettingsSymbol.Reset) { resetConfirmation = true }
             }
-            Text("Asks to confirm before anything changes.", color = Color(0xFF8C8C8C), fontSize = 11.sp, lineHeight = 15.sp,
+            Text("Asks to confirm before anything changes.", color = Diagram.tone(Color(0xFF8C8C8C)), fontSize = 11.sp, lineHeight = 15.sp,
                 textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
         }
     })
@@ -295,7 +295,7 @@ private fun StageLabel(caption: String?, value: String?, modifier: Modifier = Mo
                 fontSize = 9.5.sp, lineHeight = 12.sp, letterSpacing = .6.sp, maxLines = captionLines, overflow = TextOverflow.Ellipsis)
         }
         value?.let {
-            Text(it, translate = valueTranslate, color = valueColor ?: if (active) CameraColors.Accent else Color(0xFF8C8C8C),
+            Text(it, translate = valueTranslate, color = valueColor ?: if (active) CameraColors.Accent else Diagram.tone(Color(0xFF8C8C8C)),
                 fontSize = 12.sp, lineHeight = 15.sp, fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
                 maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
@@ -319,7 +319,7 @@ private fun TryButtonsStage(live: CapturedInput?, bindings: List<ControlBinding>
             // Bracket over the phone's side keys, leading up to their list.
             val (ux, uy) = gripPoint(GripPart.VolumeUp, gx, gy, scale)
             val (cx, _) = gripPoint(GripPart.CameraKey, gx, gy, scale)
-            val faint = Color.White.copy(alpha = .35f)
+            val faint = Diagram.tone(Color.White.copy(alpha = .35f))
             line(ux, uy - 1.dp, ux, uy - 5.dp, faint, 1.dp)
             line(ux, uy - 5.dp, cx, uy - 5.dp, faint, 1.dp)
             line(cx, uy - 5.dp, cx, uy - 1.dp, faint, 1.dp)
@@ -350,7 +350,7 @@ private fun TryButtonsStage(live: CapturedInput?, bindings: List<ControlBinding>
         StageLabel(if (devices.isEmpty()) "Accessories" else devices.joinToString(", "),
             AppLanguage.text(if (devices.isEmpty()) "Not connected" else "Connected"), Modifier.at(90.dp, 224.dp),
             captionTranslate = devices.isEmpty(), valueTranslate = false,
-            valueColor = if (devices.isEmpty()) Color(0xFF8C8C8C) else CameraColors.Text, maxWidth = 110.dp)
+            valueColor = if (devices.isEmpty()) Diagram.tone(Color(0xFF8C8C8C)) else CameraColors.Text, maxWidth = 110.dp)
         if (directAvailable) DiagramNumber(3, Modifier.at(156.dp, 156.dp))
         StageLabel("USB-C", if (directAvailable) AppLanguage.text("Direct connection") else null, Modifier.at(214.dp, 224.dp),
             captionTranslate = false, valueTranslate = false, valueColor = CameraColors.Text, maxWidth = 116.dp,
@@ -371,7 +371,7 @@ private fun PhoneKeysLabel(bindings: List<ControlBinding>, live: CapturedInput?,
                 Text(controlKeyName(code), translate = false, color = if (hot) CameraColors.Accent else Diagram.Hint, fontSize = 10.sp,
                     lineHeight = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(if (actions.isEmpty()) AppLanguage.text("Not assigned") else actions.joinToString(", ") { bindingSummary(it) },
-                    translate = false, color = if (hot) CameraColors.Accent else if (actions.isEmpty()) Color(0xFF8C8C8C) else CameraColors.Text,
+                    translate = false, color = if (hot) CameraColors.Accent else if (actions.isEmpty()) Diagram.tone(Color(0xFF8C8C8C)) else CameraColors.Text,
                     fontSize = 10.5.sp, lineHeight = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
@@ -405,7 +405,7 @@ private fun LiveInputStrip(input: CapturedInput?, bindings: List<ControlBinding>
                 color = CameraColors.Text, fontSize = 14.sp, lineHeight = 19.sp, fontWeight = FontWeight.Medium)
             Text(if (bound.isEmpty()) AppLanguage.text("Not assigned")
                 else bound.joinToString("  ·  ") { binding -> bindingSummary(binding) },
-                translate = false, color = if (bound.isEmpty()) Color(0xFF8C8C8C) else CameraColors.Accent,
+                translate = false, color = if (bound.isEmpty()) Diagram.tone(Color(0xFF8C8C8C)) else CameraColors.Accent,
                 fontSize = 12.sp, lineHeight = 17.sp)
         }
         if (input?.external == true) GripIcon(Modifier.size(18.dp))
@@ -499,7 +499,7 @@ private fun InputFlowStage(actions: List<ControlAction>, bindings: List<ControlB
                     letterSpacing = 1.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.at(12.dp, top).widthIn(max = 108.dp))
             } else Box(Modifier.at(12.dp, top).width(108.dp), contentAlignment = Alignment.CenterEnd) {
-                Box(Modifier.height(20.dp).clip(RoundedCornerShape(4.dp)).background(Color(0xFF0B0B0B))
+                Box(Modifier.height(20.dp).clip(RoundedCornerShape(4.dp)).background(Diagram.tone(Color(0xFF0B0B0B)))
                     .border(1.dp, if (input.hot) CameraColors.Accent else Diagram.Ink, RoundedCornerShape(4.dp))
                     .padding(horizontal = 6.dp), contentAlignment = Alignment.Center) {
                     Text(input.name, translate = false, color = if (input.hot) CameraColors.Accent else CameraColors.Text,
@@ -568,7 +568,7 @@ private fun StepperStage(actions: List<ControlAction>, bindings: List<ControlBin
                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         if (sign.isNotEmpty()) Text(sign, translate = false, color = CameraColors.Accent, fontSize = 10.sp,
                             lineHeight = 14.sp, fontFamily = Diagram.Mono)
-                        Text(text, color = Color(0xFFCFCFCF), fontSize = 10.sp, lineHeight = 14.sp, maxLines = 1,
+                        Text(text, color = Diagram.tone(Color(0xFFCFCFCF)), fontSize = 10.sp, lineHeight = 14.sp, maxLines = 1,
                             overflow = TextOverflow.Ellipsis)
                     }
                 }
@@ -603,7 +603,7 @@ private fun ShortcutStage(actions: List<ControlAction>, bindings: List<ControlBi
             line(178.dp, 103.dp, 324.dp, 103.dp, Diagram.StageBorder, 1.dp)
             // Phone seen from the front, its side keys and the gallery it opens.
             box(22.dp, 40.dp, 50.dp, 96.dp, 10.dp)
-            box(28.dp, 48.dp, 38.dp, 80.dp, 5.dp, Color(0xFF3A3A3A), 1.dp)
+            box(28.dp, 48.dp, 38.dp, 80.dp, 5.dp, Diagram.tone(Color(0xFF3A3A3A)), 1.dp)
             listOf(KeyEvent.KEYCODE_VOLUME_UP to 52, KeyEvent.KEYCODE_VOLUME_DOWN to 70, KeyEvent.KEYCODE_CAMERA to 96).forEach { (code, top) ->
                 val on = code == galleryKey
                 box(72.dp, top.dp, 4.dp, if (code == KeyEvent.KEYCODE_CAMERA) 10.dp else 14.dp, 1.5.dp,
@@ -615,7 +615,7 @@ private fun ShortcutStage(actions: List<ControlAction>, bindings: List<ControlBi
             for (row in 0 until 4) for (column in 0 until 3) {
                 if (row == 3 && column == 2) continue
                 box((106 + column * 17).dp, (56 + row * 17).dp, 14.dp, 14.dp, 2.dp,
-                    when (row) { 0, 1 -> Diagram.Ink; 2 -> Diagram.Line; else -> Color(0xFF3A3A3A) }, 1.dp)
+                    when (row) { 0, 1 -> Diagram.Ink; 2 -> Diagram.Line; else -> Diagram.tone(Color(0xFF3A3A3A)) }, 1.dp)
             }
             // spektrafilm AE steps through its choices and wraps around.
             arrow(76.dp, 224.dp, 106.dp, 224.dp, Diagram.Ink, 1.dp)
@@ -728,13 +728,13 @@ private fun DirectConnectionStage(deviceName: String, connected: Boolean) {
         Column(Modifier.at(114.dp, 176.dp).width(96.dp)) {
             Text("Unspektrawesome", translate = false, color = if (connected) CameraColors.Accent else CameraColors.Text,
                 fontSize = 10.sp, lineHeight = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text("While open", color = Color(0xFFCFCFCF), fontSize = 9.5.sp, lineHeight = 12.sp, maxLines = 1,
+            Text("While open", color = Diagram.tone(Color(0xFFCFCFCF)), fontSize = 9.5.sp, lineHeight = 12.sp, maxLines = 1,
                 overflow = TextOverflow.Ellipsis)
         }
         DiagramText("Other apps", Modifier.at(236.dp, 180.dp), maxWidth = 84.dp)
         Column(Modifier.at(12.dp, 150.dp).width(86.dp)) {
             StageLabel("Buttons", null)
-            Text("Work only in this app while it is open", color = Color(0xFFCFCFCF), fontSize = 10.sp, lineHeight = 13.sp,
+            Text("Work only in this app while it is open", color = Diagram.tone(Color(0xFFCFCFCF)), fontSize = 10.sp, lineHeight = 13.sp,
                 maxLines = 4, overflow = TextOverflow.Ellipsis)
         }
     }
@@ -752,7 +752,7 @@ private fun ControlActionRow(action: ControlAction, number: Int, bindings: List<
             DiagramNumber(number, active = bindings.isNotEmpty())
             Text(action.label, color = CameraColors.Text, fontSize = 13.sp, lineHeight = 18.sp, fontWeight = FontWeight.Medium,
                 modifier = Modifier.weight(1f))
-            if (bindings.isEmpty()) Text("Not assigned", color = Color(0xFF8C8C8C), fontSize = 11.sp, lineHeight = 15.sp)
+            if (bindings.isEmpty()) Text("Not assigned", color = Diagram.tone(Color(0xFF8C8C8C)), fontSize = 11.sp, lineHeight = 15.sp)
             Box(Modifier.size(44.dp), contentAlignment = Alignment.Center) {
                 Box(Modifier.size(28.dp).background(Diagram.Glass, CircleShape).border(1.dp, Diagram.Border, CircleShape),
                     contentAlignment = Alignment.Center) {
@@ -820,12 +820,12 @@ private fun ResetPreviewStage(bindings: List<ControlBinding>) {
                         horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         Box(Modifier.size(9.dp), contentAlignment = Alignment.Center) {
                             when (kind) {
-                                1 -> SettingsIcon(SettingsSymbol.Close, Modifier.size(8.dp), Color(0xFF8C8C8C))
+                                1 -> SettingsIcon(SettingsSymbol.Close, Modifier.size(8.dp), Diagram.tone(Color(0xFF8C8C8C)))
                                 2 -> Box(Modifier.size(6.dp).background(CameraColors.Accent, CircleShape))
                                 else -> Box(Modifier.size(6.dp).border(1.dp, Diagram.Hint, CircleShape))
                             }
                         }
-                        val ink = when (kind) { 1 -> Color(0xFF8C8C8C); 2 -> CameraColors.Text; else -> Color(0xFFCFCFCF) }
+                        val ink = when (kind) { 1 -> Diagram.tone(Color(0xFF8C8C8C)); 2 -> CameraColors.Text; else -> Diagram.tone(Color(0xFFCFCFCF)) }
                         Text(row.inputs, translate = false, color = ink, fontSize = 11.sp, lineHeight = 14.sp, maxLines = 1,
                             overflow = TextOverflow.Ellipsis, textDecoration = if (kind == 1) TextDecoration.LineThrough else null,
                             modifier = Modifier.weight(1f, fill = false))
@@ -926,7 +926,7 @@ internal fun ButtonAssignOverlay(action: ControlAction, onClose: () -> Unit) {
                                 }, color = CameraColors.Text, fontSize = 15.sp, lineHeight = 20.sp, fontWeight = FontWeight.Medium,
                                     translate = !action.stepper, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
                                 if (!current.second) Text("Phone keys and connected accessories are heard here.",
-                                    color = Color(0xFF8C8C8C), fontSize = 11.sp, lineHeight = 15.sp)
+                                    color = Diagram.tone(Color(0xFF8C8C8C)), fontSize = 11.sp, lineHeight = 15.sp)
                             }
                             AssignStep.Review -> {
                                 val dial = first?.trigger?.kind == ControlInputKind.SCROLL
@@ -984,7 +984,7 @@ private fun StepChip(number: Int, label: String, active: Boolean, done: Boolean)
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         Box(Modifier.size(16.dp).background(if (done) CameraColors.Accent else Color.Transparent, CircleShape)
             .border(1.dp, if (active || done) CameraColors.Accent else Diagram.Line, CircleShape), contentAlignment = Alignment.Center) {
-            if (done) SettingsIcon(SettingsSymbol.Check, Modifier.size(9.dp), Color.Black)
+            if (done) SettingsIcon(SettingsSymbol.Check, Modifier.size(9.dp), CameraColors.OnAccent)
             else Text("$number", translate = false, color = if (active) CameraColors.Accent else Diagram.Hint, fontSize = 9.5.sp,
                 lineHeight = 11.sp, fontFamily = Diagram.Mono)
         }
@@ -1008,15 +1008,15 @@ private fun ListeningStage(action: ControlAction, second: Boolean, first: Captur
             val (sx, sy) = gripPoint(GripPart.Shutter, gx, gy, scale)
             val (dx, dy) = gripPoint(GripPart.Dial, gx, gy, scale)
             val (zx, zy) = gripPoint(GripPart.Zoom, gx, gy, scale)
-            line(kx, ky - 2.dp, kx, 56.dp, Color.White.copy(alpha = .35f), 1.dp)
-            line(zx - 8.dp, zy - 1.dp, zx - 8.dp, 36.dp, Color.White.copy(alpha = .35f), 1.dp)
-            line(dx + 4.dp, dy - 4.dp, dx + 4.dp, 10.dp, Color.White.copy(alpha = .35f), 1.dp)
+            line(kx, ky - 2.dp, kx, 56.dp, Diagram.tone(Color.White.copy(alpha = .35f)), 1.dp)
+            line(zx - 8.dp, zy - 1.dp, zx - 8.dp, 36.dp, Diagram.tone(Color.White.copy(alpha = .35f)), 1.dp)
+            line(dx + 4.dp, dy - 4.dp, dx + 4.dp, 10.dp, Diagram.tone(Color.White.copy(alpha = .35f)), 1.dp)
             line(sx + 2.dp, sy + 4.dp, 248.dp, 96.dp, Diagram.Line, 1.dp, dashed = true)
             for (offset in listOf(0f, .5f)) {
                 val wave = (progress + offset) % 1f
                 circle(272.dp, 96.dp, (21f + wave * 31f).dp, CameraColors.Accent.copy(alpha = (1f - wave) * .5f), 1.2.dp)
             }
-            circle(272.dp, 96.dp, 21.dp, CameraColors.Accent, 1.6.dp, fill = Color(0xFF0A0A0A))
+            circle(272.dp, 96.dp, 21.dp, CameraColors.Accent, 1.6.dp, fill = Diagram.tone(Color(0xFF0A0A0A)))
         }
         Box(Modifier.at(260.dp, 84.dp).size(24.dp), contentAlignment = Alignment.Center) {
             GripIcon(Modifier.size(20.dp))
@@ -1054,7 +1054,7 @@ private fun ReviewStage(action: ControlAction, first: CapturedInput?, proposed: 
                 line(px, 8.dp, 168.dp, 8.dp, CameraColors.Accent.copy(alpha = .7f), 1.dp)
             }
             if (gesture != null) {
-                line(112.dp, 120.dp, 324.dp, 120.dp, Color(0xFF3A3A3A), 1.dp)
+                line(112.dp, 120.dp, 324.dp, 120.dp, Diagram.tone(Color(0xFF3A3A3A)), 1.dp)
                 val press = gesture == ControlGesture.TAP
                 polyline(listOf(114.dp to 146.dp, 124.dp to 146.dp, 124.dp to 132.dp, 134.dp to 132.dp, 134.dp to 146.dp,
                     184.dp to 146.dp), if (press) CameraColors.Accent else Diagram.Hint, if (press) 1.5.dp else 1.3.dp)
@@ -1068,7 +1068,7 @@ private fun ReviewStage(action: ControlAction, first: CapturedInput?, proposed: 
             if (replaced.isNotEmpty()) Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("before", color = Diagram.Hint, fontSize = 9.sp, lineHeight = 12.sp, fontFamily = Diagram.Mono,
                     modifier = Modifier.width(40.dp))
-                Text(replaced.joinToString(", ") { AppLanguage.text(it.label) }, translate = false, color = Color(0xFF8C8C8C),
+                Text(replaced.joinToString(", ") { AppLanguage.text(it.label) }, translate = false, color = Diagram.tone(Color(0xFF8C8C8C)),
                     fontSize = 12.sp, lineHeight = 15.sp, textDecoration = TextDecoration.LineThrough, maxLines = 2,
                     overflow = TextOverflow.Ellipsis)
             }
@@ -1159,7 +1159,7 @@ private fun DirectUsbSettings() {
             DiagramNumber(3)
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
                 Text("Direct connection", color = CameraColors.Text, fontSize = 13.sp, lineHeight = 18.sp, fontWeight = FontWeight.Medium)
-                Text(device.name, color = Color(0xFF8C8C8C), fontSize = 11.sp, lineHeight = 15.sp, translate = false,
+                Text(device.name, color = Diagram.tone(Color(0xFF8C8C8C)), fontSize = 11.sp, lineHeight = 15.sp, translate = false,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(when {
                     !on -> "Reads dials in both directions. Buttons then work only in this app while it is open."

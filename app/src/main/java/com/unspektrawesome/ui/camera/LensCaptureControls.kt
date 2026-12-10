@@ -32,7 +32,7 @@ internal typealias LensFrameRateCheck = suspend (CameraDescriptor, LensProfile) 
 @Composable
 internal fun LensCaptureControls(camera: CameraDescriptor, profile: LensProfile, rail: LensRailPreview,
     onCheck: LensFrameRateCheck?, isActive: Boolean = true, sections: Set<Int> = setOf(3, 4, 5, 6),
-    onChange: (LensProfile) -> Unit) {
+    globalMerge: Boolean = false, onChange: (LensProfile) -> Unit) {
     val context = LocalContext.current
     val store = remember(context) { RawFrameRateStore(context) }
     var reportRevision by remember { mutableIntStateOf(0) }
@@ -152,6 +152,7 @@ internal fun LensCaptureControls(camera: CameraDescriptor, profile: LensProfile,
         if (5 in sections) {
             LensSectionHeading(5, "Multi-frame merge")
             MergeStage(capture)
+            if (globalMerge) DiagramHint("The global frame count in General settings is on. Photos use it instead of this profile's merge settings, which stay saved here.")
             DiagramSwitchRow("Multi-frame merge", capture.mergeEnabled, enabled = !checking) { enabled ->
                 onChange(profile.copy(capture = capture.copy(mergeEnabled = enabled)))
             }
@@ -418,14 +419,37 @@ private fun FrameAveragingStage(capture: LensCaptureSettings) {
     }
 }
 
+/**
+ * One multi-frame merge frame count for every photo lens profile: a switch, a slider and a typed value.
+ * Lenses that deliver fewer frames per second merge as many as they deliver in one second.
+ */
+@Composable
+internal fun GlobalMergeControls(enabled: Boolean, frames: Int, onEnabled: (Boolean) -> Unit, onFrames: (Int) -> Unit) {
+    val range = LensCaptureSettings.MERGE_FRAMES_MIN..LensCaptureSettings.MERGE_FRAMES_MAX
+    MergeStage(LensCaptureSettings(mergeEnabled = enabled, mergeFrames = frames), allLenses = true)
+    DiagramSwitchRow("Global frame count", enabled, number = 2,
+        detail = "Replaces the frame count of every photo lens profile. Switched off, each profile uses its own merge settings again.") {
+        onEnabled(it)
+    }
+    MergeSliderSetting("Frames to merge", "{frames} frames", mapOf("frames" to frames), frames.toFloat(), enabled, number = 1,
+        valueRange = range.first.toFloat()..range.last.toFloat(), valueStep = 1f,
+        endpoints = "${range.first}" to "${range.last}", translateEndpoints = false,
+        hint = "Lenses that deliver fewer frames per second merge as many as they deliver in one second.") {
+        onFrames(it.roundToInt().coerceIn(range))
+    }
+    ProfileNumberField("Frame count", frames.toString(), enabled, Modifier.fillMaxWidth(), number = 1,
+        valid = { it.toIntOrNull() in range }) { onFrames(it.toInt()) }
+}
+
 /** Recent frames merged into one photo, and where motion sensitivity sits between noise and ghosting. */
 @Composable
-private fun MergeStage(capture: LensCaptureSettings) {
+private fun MergeStage(capture: LensCaptureSettings, allLenses: Boolean = false) {
     val renderer = LocalAppLanguage.current.renderer
     val on = capture.mergeEnabled
     val ink = if (on) CameraColors.Accent else Diagram.Line
     val frames = capture.mergeFrames.coerceAtMost(8)
-    SensorArtStage(118.dp, "Multi-frame merge · photos") {
+    val title = if (allLenses) "Multi-frame merge · all photo lenses" else "Multi-frame merge · photos"
+    SensorArtStage(118.dp, title) {
         DiagramDrawing {
             repeat(frames) { index ->
                 box((12 + index * 3).dp, (36 + index * 3).dp, 40.dp, 28.dp, 2.dp, if (on) Diagram.Ink else Diagram.Line, 1.2.dp,
@@ -439,10 +463,12 @@ private fun MergeStage(capture: LensCaptureSettings) {
             box(146.dp, (middle - 16).dp, 44.dp, 32.dp, 3.dp, ink, dashed = !on)
             polyline(listOf(152.dp to (middle + 10).dp, 160.dp to middle.dp, 166.dp to (middle + 6).dp, 172.dp to (middle - 2).dp,
                 184.dp to (middle + 10).dp), ink, 1.2.dp)
-            line(206.dp, 70.dp, 324.dp, 70.dp, Diagram.Line)
-            dot((206 + 118 * capture.mergeMotion).dp, 70.dp, 5.dp, if (on) CameraColors.Accent else Diagram.Hint)
+            if (!allLenses) {
+                line(206.dp, 70.dp, 324.dp, 70.dp, Diagram.Line)
+                dot((206 + 118 * capture.mergeMotion).dp, 70.dp, 5.dp, if (on) CameraColors.Accent else Diagram.Hint)
+            }
         }
-        DiagramLabel("Multi-frame merge · photos", modifier = Modifier.at(12.dp, 9.dp), maxWidth = 190.dp)
+        DiagramLabel(title, modifier = Modifier.at(12.dp, 9.dp), maxWidth = 190.dp)
         Row(Modifier.at(12.dp, 92.dp).widthIn(max = 130.dp), horizontalArrangement = Arrangement.spacedBy(5.dp),
             verticalAlignment = Alignment.CenterVertically) {
             DiagramNumber(1, active = on)
@@ -450,19 +476,29 @@ private fun MergeStage(capture: LensCaptureSettings) {
                 color = if (on) CameraColors.Accent else Diagram.Hint, translate = false, mono = true, size = 9f, maxWidth = 100.dp)
         }
         DiagramText("1 photo", Modifier.at(146.dp, 92.dp), size = 9f, maxWidth = 56.dp)
-        Row(Modifier.at(206.dp, 36.dp).width(120.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            DiagramText(renderer.format("Motion sensitivity {value1}%",
-                mapOf("value1" to (capture.mergeMotion * 100).roundToInt())), Modifier.weight(1f), translate = false,
-                size = 9f, maxWidth = 98.dp, color = if (on) Diagram.Ink else Diagram.Hint)
-            DiagramNumber(2, active = on)
+        if (allLenses) {
+            // Every photo lens follows the one count; the profile's own value waits underneath.
+            Row(Modifier.at(206.dp, 36.dp).width(120.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                DiagramText(if (on) "Every photo lens" else "Each lens profile decides", Modifier.weight(1f),
+                    size = 9f, maxWidth = 98.dp, color = if (on) Diagram.Ink else Diagram.Hint)
+                DiagramNumber(2, active = on)
+            }
+            DiagramText("Up to its frames per second", Modifier.at(206.dp, 66.dp), size = 8.5f, maxWidth = 118.dp)
+        } else {
+            Row(Modifier.at(206.dp, 36.dp).width(120.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                DiagramText(renderer.format("Motion sensitivity {value1}%",
+                    mapOf("value1" to (capture.mergeMotion * 100).roundToInt())), Modifier.weight(1f), translate = false,
+                    size = 9f, maxWidth = 98.dp, color = if (on) Diagram.Ink else Diagram.Hint)
+                DiagramNumber(2, active = on)
+            }
+            DiagramText("Lower noise", Modifier.at(206.dp, 80.dp), size = 8.5f, maxWidth = 58.dp)
+            DiagramText("Less ghosting", Modifier.at(266.dp, 80.dp).width(58.dp), size = 8.5f, maxWidth = 58.dp, align = TextAlign.End)
         }
-        DiagramText("Lower noise", Modifier.at(206.dp, 80.dp), size = 8.5f, maxWidth = 58.dp)
-        DiagramText("Less ghosting", Modifier.at(266.dp, 80.dp).width(58.dp), size = 8.5f, maxWidth = 58.dp, align = TextAlign.End)
     }
 }
 
 @Composable
-private fun MergeSliderSetting(label: String, valueText: String, valueArguments: Map<String, Any>, value: Float, enabled: Boolean,
+internal fun MergeSliderSetting(label: String, valueText: String, valueArguments: Map<String, Any>, value: Float, enabled: Boolean,
     number: Int, valueRange: ClosedFloatingPointRange<Float> = 0f..1f, valueStep: Float? = null,
     endpoints: Pair<String, String>? = null, translateEndpoints: Boolean = true, hint: String, onChange: (Float) -> Unit) {
     Column(Modifier.fillMaxWidth().diagramHairline().padding(horizontal = 4.dp, vertical = 6.dp)) {
@@ -488,7 +524,7 @@ private fun MergeSliderSetting(label: String, valueText: String, valueArguments:
 }
 
 @Composable
-private fun ProfileNumberField(label: String, value: String, enabled: Boolean, modifier: Modifier, number: Int? = null,
+internal fun ProfileNumberField(label: String, value: String, enabled: Boolean, modifier: Modifier, number: Int? = null,
     valid: (String) -> Boolean, onChange: (String) -> Unit) {
     var text by remember { mutableStateOf(value) }
     LaunchedEffect(value) {

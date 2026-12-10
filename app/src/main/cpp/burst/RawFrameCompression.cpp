@@ -1,6 +1,7 @@
 #include "../NativeBindings.h"
 #include "../NativeDiagnostics.h"
 #include "../NativeHost.h"
+#include "RawPacking.h"
 #include "../uraw/frame.h"
 #include <android/log.h>
 #include <atomic>
@@ -510,6 +511,16 @@ void Java_com_unspektrawesome_burst_RawFrameCompression_copy(JNIEnv* env, jobjec
         for (int y = 0; y < h; ++y) std::memcpy(output + size_t(y) * row, input + size_t(y) * stride, row);
     } catch (...) { failure(env); }
 }
+void Java_com_unspektrawesome_burst_RawFrameCompression_pack(JNIEnv* env, jobject, jobject source, jobject destination, jint w, jint h, jint stride, jint format) {
+    try {
+        pixels(w, h);
+        check((format == 1 && w % 4 == 0) || (format == 2 && w % 2 == 0));
+        check(stride >= w * 2);
+        const auto* input = direct(env, source, size_t(h - 1) * stride + size_t(w) * 2);
+        auto* output = direct(env, destination, raw_packing::packedRowBytes(w, format) * h);
+        raw_packing::packRows(input, size_t(stride), output, w, h, format);
+    } catch (...) { failure(env); }
+}
 jobject Java_com_unspektrawesome_burst_RawFrameCompression_payload(JNIEnv* env, jobject, jlong handle, jboolean reduced) {
     try {
         auto* value = reinterpret_cast<Frame*>(handle);
@@ -567,6 +578,7 @@ extern "C" JNIEXPORT jint JNI_OnLoad(JavaVM* vm, void*) {
     const JNINativeMethod methods[] = {
         {"encode", "(Ljava/nio/ByteBuffer;IIIII)J", reinterpret_cast<void*>(Java_com_unspektrawesome_burst_RawFrameCompression_encode)},
         {"copy", "(Ljava/nio/ByteBuffer;Ljava/nio/ByteBuffer;IIII)V", reinterpret_cast<void*>(Java_com_unspektrawesome_burst_RawFrameCompression_copy)},
+        {"pack", "(Ljava/nio/ByteBuffer;Ljava/nio/ByteBuffer;IIII)V", reinterpret_cast<void*>(Java_com_unspektrawesome_burst_RawFrameCompression_pack)},
         {"payload", "(JZ)Ljava/nio/ByteBuffer;", reinterpret_cast<void*>(Java_com_unspektrawesome_burst_RawFrameCompression_payload)},
         {"release", "(J)V", reinterpret_cast<void*>(Java_com_unspektrawesome_burst_RawFrameCompression_release)},
         {"releaseScratch", "()V", reinterpret_cast<void*>(Java_com_unspektrawesome_burst_RawFrameCompression_releaseScratch)},

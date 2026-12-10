@@ -129,6 +129,8 @@ public final class Camera2RawSession implements AutoCloseable {
         public final int isoMax;
         /** Upper end of the advertised range; {@link #isoMax} can be higher once tested. */
         public final int isoReportedMax;
+        /** How far focus distances can be trusted, as LENS_INFO_FOCUS_DISTANCE_CALIBRATION reports it. */
+        public final int focusDistanceCalibration;
         public final long exposureTimeMinNs;
         public final long exposureTimeMaxNs;
         public final boolean autoExposure;
@@ -159,7 +161,8 @@ public final class Camera2RawSession implements AutoCloseable {
                      Integer whiteBalanceTemperatureKelvin,
                      Float whiteBalanceRedGain, Float whiteBalanceGreenGain,
                      Float whiteBalanceBlueGain, boolean flashAvailable, FlashMode flashMode,
-                     boolean externalAutoExposure, int isoReportedMax) {
+                     boolean externalAutoExposure, int isoReportedMax, int focusDistanceCalibration) {
+            this.focusDistanceCalibration = focusDistanceCalibration;
             this.externalAutoExposure = externalAutoExposure;
             this.isoReportedMax = isoReportedMax;
             this.flashAvailable = flashAvailable;
@@ -225,6 +228,9 @@ public final class Camera2RawSession implements AutoCloseable {
     private static final int ISP_VIEWFINDER_IMAGES = 4;
     private Size2d ispViewfinderSize;
     private volatile boolean ispViewfinderStream;
+    /** Whether the ISP viewfinder stream delivers 10-bit HLG frames, and whether this camera refused them. */
+    private volatile boolean ispTenBit;
+    private boolean ispTenBitRejected;
     private final TimestampMetadataMatcher<RawCaptureMetadata> ispMetadata =
             new TimestampMetadataMatcher<>(METADATA_CAPACITY);
     private final TimestampMetadataMatcher<CaptureResult> ispResults =
@@ -419,6 +425,7 @@ public final class Camera2RawSession implements AutoCloseable {
     private boolean manualFocusSupported;
     private float minimumFocusDistance;
     private float hyperfocalDistance;
+    private int focusDistanceCalibration = CameraMetadata.LENS_INFO_FOCUS_DISTANCE_CALIBRATION_UNCALIBRATED;
     private boolean autoFocus = true;
     private float focusDistance;
     private int[] availableAwbModes;
@@ -1204,6 +1211,7 @@ public final class Camera2RawSession implements AutoCloseable {
     }
 
     private boolean replaceIspViewfinderReader() throws CameraAccessException {
+        ispTenBit = false;
         if (rawOnlyRequired) return false;
         int format;
         Size2d size = null;
@@ -1220,10 +1228,13 @@ public final class Camera2RawSession implements AutoCloseable {
             StreamConfigurationMap map = selected.get(output.maximumResolutionMode && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
                     ? CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP_MAXIMUM_RESOLUTION
                     : CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP);
-            List<Size2d> candidates = new ArrayList<>();
-            Size[] sizes = map == null ? null : map.getOutputSizes(format);
-            if (sizes != null) for (Size candidate : sizes) candidates.add(new Size2d(candidate.getWidth(), candidate.getHeight()));
-            size = selectIspViewfinderSize(candidates, output.size, ispViewfinderSize);
+            // 10-bit frames keep enough steps in the shadows to show dark areas without banding.
+            if (format == ImageFormat.YUV_420_888 && exactConfiguration == null && !ispTenBitRejected
+                    && offersHlgWithRaw(selected)) {
+                size = selectIspViewfinderSize(outputSizes(map, ImageFormat.YCBCR_P010), output.size, ispViewfinderSize);
+                if (size != null) format = ImageFormat.YCBCR_P010;
+            }
+            if (size == null) size = selectIspViewfinderSize(outputSizes(map, format), output.size, ispViewfinderSize);
         }
         if (size == null) {
             InternalLogRecorder.warning("IspViewfinder", "route=" + route.routeId + " no_stream format=" + format);
@@ -1246,9 +1257,40 @@ public final class Camera2RawSession implements AutoCloseable {
         ispMetadata.clear();
         ispResults.clear();
         ispViewfinderStream = true;
-        yuvCompanionRequired = format == ImageFormat.YUV_420_888;
+        ispTenBit = format == ImageFormat.YCBCR_P010;
+        yuvCompanionRequired = format == ImageFormat.YUV_420_888 || ispTenBit;
         InternalLogRecorder.event("IspViewfinder", "route=" + route.routeId + " format=" + format
                 + " size=" + size + " processing=" + ispViewfinderSize);
+        return true;
+    }
+
+    private static List<Size2d> outputSizes(StreamConfigurationMap map, int format) {
+        List<Size2d> candidates = new ArrayList<>();
+        Size[] sizes = map == null ? null : map.getOutputSizes(format);
+        if (sizes != null) for (Size candidate : sizes) candidates.add(new Size2d(candidate.getWidth(), candidate.getHeight()));
+        return candidates;
+    }
+
+    /** Whether the camera lists 10-bit HLG output that may share a request with the 8-bit RAW stream. */
+    private static boolean offersHlgWithRaw(CameraCharacteristics selected) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU
+                || !hasCapability(selected, CameraMetadata.REQUEST_AVAILABLE_CAPABILITIES_DYNAMIC_RANGE_TEN_BIT)) return false;
+        android.hardware.camera2.params.DynamicRangeProfiles profiles =
+                selected.get(CameraCharacteristics.REQUEST_AVAILABLE_DYNAMIC_RANGE_PROFILES);
+        long hlg = android.hardware.camera2.params.DynamicRangeProfiles.HLG10;
+        if (profiles == null || !profiles.getSupportedProfiles().contains(hlg)) return false;
+        java.util.Set<Long> together = profiles.getProfileCaptureRequestConstraints(hlg);
+        return together.isEmpty() || together.contains(android.hardware.camera2.params.DynamicRangeProfiles.STANDARD);
+    }
+
+    /** Reopens the camera with the 8-bit ISP viewfinder stream after the camera refused the 10-bit one. */
+    private boolean retryIspEightBit() {
+        if (!ispTenBit || closeRequested || cameraDevice == null || state != State.CONFIGURING) return false;
+        ispTenBitRejected = true;
+        ispTenBit = false;
+        reopenForStreamRetry = true;
+        InternalLogRecorder.warning("IspViewfinder", "route=" + route.routeId + " retry=8-bit");
+        closeCameraDevice(cameraDevice);
         return true;
     }
 
@@ -1569,6 +1611,10 @@ public final class Camera2RawSession implements AutoCloseable {
             if (meteringReader != null) {
                 OutputConfiguration metering = new OutputConfiguration(meteringReader.getSurface());
                 configureSensorPixelMode(metering);
+                if (ispTenBit && meteringReader.getImageFormat() == ImageFormat.YCBCR_P010
+                        && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    metering.setDynamicRangeProfile(android.hardware.camera2.params.DynamicRangeProfiles.HLG10);
+                }
                 if (route.physicalCameraId != null && (exactConfiguration == null
                         || exactConfiguration.physicalCompanion)) metering.setPhysicalCameraId(route.physicalCameraId);
                 configurations.add(metering);
@@ -1991,7 +2037,8 @@ public final class Camera2RawSession implements AutoCloseable {
     }
 
     private void handleConfigurationFailure(SessionMode mode, SessionError error) {
-        if (mode == SessionMode.PREVIEW && (retryGpuBufferConfiguration() || retryCompanionConfiguration())) return;
+        if (mode == SessionMode.PREVIEW && (retryIspEightBit() || retryGpuBufferConfiguration()
+                || retryCompanionConfiguration())) return;
         if (mode == SessionMode.STILL) stillFailure(error); else fail(error);
     }
 
@@ -2567,9 +2614,11 @@ public final class Camera2RawSession implements AutoCloseable {
                 Build.VERSION.SDK_INT >= 31 ? captureValue(sensorResult, result,
                         CaptureResult.SENSOR_RAW_BINNING_FACTOR_USED) : null,
                 new StabilizationCapture(sensorResult, sensorResult != result ? physicalCameraId
-                        : result.get(CaptureResult.LOGICAL_MULTI_CAMERA_ACTIVE_PHYSICAL_ID),
+                        : StabilizationCapture.activePhysicalCameraId(route.kind,
+                                result.get(CaptureResult.LOGICAL_MULTI_CAMERA_ACTIVE_PHYSICAL_ID)),
                         sensorResult != result ? physicalCameraId : route.openCameraId), panoramaControlsApplied(sensorResult, result));
         metadata.postRawSensitivityBoost = captureValue(sensorResult, result, CaptureResult.CONTROL_POST_RAW_SENSITIVITY_BOOST);
+        if (requestedIso != null) metadata.requestedExposureTimeNs = request.get(CaptureRequest.SENSOR_EXPOSURE_TIME);
         return metadata;
     }
 
@@ -2750,6 +2799,10 @@ public final class Camera2RawSession implements AutoCloseable {
         hyperfocalDistance = characteristic(selected,
                 CameraCharacteristics.LENS_INFO_HYPERFOCAL_DISTANCE,
                 characteristic(opened, CameraCharacteristics.LENS_INFO_HYPERFOCAL_DISTANCE, 0f));
+        focusDistanceCalibration = characteristic(selected,
+                CameraCharacteristics.LENS_INFO_FOCUS_DISTANCE_CALIBRATION,
+                characteristic(opened, CameraCharacteristics.LENS_INFO_FOCUS_DISTANCE_CALIBRATION,
+                        CameraMetadata.LENS_INFO_FOCUS_DISTANCE_CALIBRATION_UNCALIBRATED));
         manualFocusSupported = minimumFocusDistance > 0f
                 && supportsAfMode(CameraMetadata.CONTROL_AF_MODE_OFF);
         availableAwbModes = characteristic(selected,
@@ -2923,12 +2976,29 @@ public final class Camera2RawSession implements AutoCloseable {
                 ? CameraMetadata.STATISTICS_FACE_DETECT_MODE_FULL : CameraMetadata.STATISTICS_FACE_DETECT_MODE_OFF;
     }
 
+    private static final CaptureResult.Key<Rect[]> FACE_RECTANGLES =
+            new CaptureResult.Key<>("android.statistics.faceRectangles", Rect[].class);
+    private static final CaptureResult.Key<byte[]> FACE_SCORES =
+            new CaptureResult.Key<>("android.statistics.faceScores", byte[].class);
+
+    /**
+     * The faces of a result, null when it carries no face detection at all. Some cameras keep detection on
+     * but leave out the face lists while no face is seen; reading the faces then logs a warning for every
+     * frame, so such a result counts as showing no faces without reading them.
+     */
+    private static Face[] resultFaces(CaptureResult result) {
+        if (result.get(FACE_RECTANGLES) != null && result.get(FACE_SCORES) != null) {
+            return result.get(CaptureResult.STATISTICS_FACES);
+        }
+        return result.get(CaptureResult.STATISTICS_FACE_DETECT_MODE) == null ? null : new Face[0];
+    }
+
     private void trackFaces(TotalCaptureResult result) {
         CaptureResult source = sensorCaptureResult(result, physicalCameraId);
         String arrayCameraId = route.characteristicsCameraId;
-        Face[] faces = source.get(CaptureResult.STATISTICS_FACES);
+        Face[] faces = resultFaces(source);
         if ((faces == null || faces.length == 0) && source != result) {
-            Face[] logical = result.get(CaptureResult.STATISTICS_FACES);
+            Face[] logical = resultFaces(result);
             if (logical != null && (faces == null || logical.length > 0)) {
                 faces = logical;
                 source = result;
@@ -3001,7 +3071,8 @@ public final class Camera2RawSession implements AutoCloseable {
 
     /** Keep the ISP viewfinder stream close to the sensor: known tone curve, no sharpening, manual color when selected. */
     private void applyIspViewfinderControls(CaptureRequest.Builder request, RequestMetadata requestMetadata) {
-        if (ispTonemapCurve != null) {
+        // 10-bit frames keep the camera's HLG curve, which spends most of its steps on the shadows.
+        if (ispTonemapCurve != null && !ispTenBit) {
             request.set(CaptureRequest.TONEMAP_MODE, CameraMetadata.TONEMAP_MODE_CONTRAST_CURVE);
             request.set(CaptureRequest.TONEMAP_CURVE, ispTonemapCurve);
         }
@@ -3384,7 +3455,7 @@ public final class Camera2RawSession implements AutoCloseable {
                     autoFocus, focusDistance, manualWhiteBalanceSupported,
                     autoWhiteBalance, whiteBalanceTemperatureKelvin,
                     whiteBalanceRedGain, whiteBalanceGreenGain, whiteBalanceBlueGain, flashAvailable, flashMode,
-                    externalAutoExposure, isoReportedMax));
+                    externalAutoExposure, isoReportedMax, focusDistanceCalibration));
         } catch (RuntimeException ignored) { }
     }
 

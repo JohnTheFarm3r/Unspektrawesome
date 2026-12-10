@@ -78,7 +78,7 @@ internal fun AutoLensDiscoveryDialog(
                 item(key = "introduction") {
                     LensToolCard {
                         Text("Find one working profile per lens. Discovery stops testing a lens once a suitable RAW stream is verified. This may take tens of seconds to a few minutes. You can cancel and continue later.",
-                            color = Color(0xFFCFCFCF), fontSize = 12.5.sp, lineHeight = 18.sp)
+                            color = Diagram.tone(Color(0xFFCFCFCF)), fontSize = 12.5.sp, lineHeight = 18.sp)
                         Text("RAW10 is preferred, with RAW_SENSOR as a fallback. Automatic profiles use normal or binned resolutions. Manual profiles are kept.",
                             color = Diagram.Hint, fontSize = 11.5.sp, lineHeight = 16.sp, modifier = Modifier.padding(top = 6.dp))
                     }

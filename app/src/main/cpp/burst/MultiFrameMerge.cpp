@@ -117,6 +117,9 @@ public:
     // Workgroups per submission for each stage, adapted to the measured duration.
     std::array<uint64_t, kStages> chunkGroups{};
     std::array<double, kStages> stageMs{};
+    // Fastest measured time of one workgroup per stage. Waiting behind other GPU work only makes a
+    // submission slower, so the fastest one shows the work's own cost.
+    std::array<double, kStages> groupMs{};
     int submissions = 0;
 
     Gpu() { initialize(); }
@@ -428,9 +431,14 @@ public:
                 else submit(job, start, 0, count, job.groupsY);
                 const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count();
                 stageMs[job.stage] += ms;
+                const double groups = double(count) * double(perLine);
+                double& fastest = groupMs[job.stage];
                 if (ms > 0.1) {
-                    const double scale = std::min(std::max(kChunkTargetMs / ms, 0.5), 2.0);
-                    budget = std::min<uint64_t>(std::max<uint64_t>(uint64_t(double(count) * double(perLine) * scale), 64), uint64_t(1) << 24);
+                    const double each = ms / groups;
+                    if (fastest <= 0.0 || each < fastest) fastest = each;
+                    // Sized from the work's own cost, so time spent waiting for the viewfinder does not
+                    // shrink the submissions until the merge barely moves.
+                    budget = std::min<uint64_t>(std::max<uint64_t>(uint64_t(kChunkTargetMs / fastest), 64), uint64_t(1) << 24);
                 }
                 start += count;
             }
@@ -849,6 +857,7 @@ Result merge(const Layout& layout, const std::vector<Frame>& frames, uint16_t* o
         engine.prepare();
         engine.submissions = 0;
         engine.stageMs = {};
+        engine.groupMs = {};
         lowPriority = engine.lowPriority;
         // Frames are merged in overlapping bands sized to this GPU's buffer limits and free memory.
         // Only the interior rows of a band are kept.
@@ -1321,7 +1330,7 @@ Result merge(const Layout& layout, const std::vector<Frame>& frames, uint16_t* o
 namespace {
 
 jfloat Java_com_unspektrawesome_burst_MultiFrameMerge_merge(JNIEnv* env, jobject, jobjectArray frames, jfloatArray scales,
-    jint width, jint height, jint rowBytes, jint format, jint blockSize, jint sourcePattern, jint phaseX, jint phaseY,
+    jint left, jint top, jint width, jint height, jint rowBytes, jint format, jint blockSize, jint sourcePattern, jint phaseX, jint phaseY,
     jfloatArray black, jfloat white, jfloat noiseS, jfloat noiseO, jfloat motion, jfloat outputScale, jobject output,
     jlong dsp) {
     const jsize count = frames ? env->GetArrayLength(frames) : 0;
@@ -1330,7 +1339,16 @@ jfloat Java_com_unspektrawesome_burst_MultiFrameMerge_merge(JNIEnv* env, jobject
         sourcePattern < 0 || sourcePattern > 3 || !(outputScale >= 1.f) || !(white * outputScale <= 65535.f) || !output) {
         return 0.f;
     }
-    const int64_t packedBytes = int64_t(rowBytes) * height;
+    // The merged area starts at a whole packed group on an even row, so it keeps the frame's CFA phase.
+    const int group = format == 1 ? 4 : 2;
+    if (left < 0 || top < 0 || (top & 1) || left % group != 0 || (blockSize > 1 && (left != 0 || top != 0))) return 0.f;
+    const auto columnBytes = [format](int64_t x) {
+        return format == 1 ? (x + 3) / 4 * 5 : format == 2 ? (x + 1) / 2 * 3 : x * 2;
+    };
+    if (columnBytes(int64_t(left) + width) > rowBytes) return 0.f;
+    const int64_t offset = int64_t(top) * rowBytes + columnBytes(left);
+    // Rows are copied whole from the area's first column, so the last one must still end inside the frame.
+    const int64_t packedBytes = offset + int64_t(rowBytes) * height;
     const int64_t outputBytes = int64_t(width) * height * 2;
     auto* target = static_cast<uint16_t*>(env->GetDirectBufferAddress(output));
     if (!target || env->GetDirectBufferCapacity(output) < outputBytes) return 0.f;
@@ -1361,7 +1379,7 @@ jfloat Java_com_unspektrawesome_burst_MultiFrameMerge_merge(JNIEnv* env, jobject
             for (auto local : locals) if (local) env->DeleteLocalRef(local);
             return 0.f;
         }
-        inputs.push_back({pixels, scaleValues[size_t(i)]});
+        inputs.push_back({pixels + offset, scaleValues[size_t(i)]});
     }
     const auto result = multiframe::merge(layout, inputs, target,
         reinterpret_cast<const DspFrameAligner*>(static_cast<intptr_t>(dsp)));
@@ -1373,7 +1391,7 @@ jfloat Java_com_unspektrawesome_burst_MultiFrameMerge_merge(JNIEnv* env, jobject
 
 bool registerMultiFrameMerge(JNIEnv* env) {
     const JNINativeMethod methods[] = {
-        {"merge", "([Ljava/nio/ByteBuffer;[FIIIIIIII[FFFFFFLjava/nio/ByteBuffer;J)F", reinterpret_cast<void*>(Java_com_unspektrawesome_burst_MultiFrameMerge_merge)},
+        {"merge", "([Ljava/nio/ByteBuffer;[FIIIIIIIIII[FFFFFFLjava/nio/ByteBuffer;J)F", reinterpret_cast<void*>(Java_com_unspektrawesome_burst_MultiFrameMerge_merge)},
     };
     return registerNativeMethods(env, "com/unspektrawesome/burst/MultiFrameMerge", methods);
 }

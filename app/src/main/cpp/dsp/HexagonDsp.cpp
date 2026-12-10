@@ -1,6 +1,7 @@
 #include "HexagonDsp.h"
 #include "../NativeBindings.h"
 #include "../NativeDiagnostics.h"
+#include "../burst/RawPacking.h"
 
 #include <android/hardware_buffer_jni.h>
 #include <android/log.h>
@@ -479,8 +480,9 @@ std::atomic<bool> copyBusy{false};
 }  // namespace
 
 int copyRows(const uint8_t* source, int sourceLength, AHardwareBuffer* sourceBuffer, const int32_t* layout,
-             uint8_t* output, int outputLength, bool whenIdle, int* computeMicroseconds) {
-    if (!available() || (whenIdle && viewfinderJobs.load() > 0)) return kCopyDeclined;
+             uint8_t* output, int outputLength, bool whenIdle, int* computeMicroseconds, int layoutLength) {
+    if (!available() || (whenIdle && viewfinderJobs.load() > 0) || (layoutLength != 3 && layoutLength != 5))
+        return kCopyDeclined;
     {
         std::lock_guard lock(sharedMutex);
         if (!sharedBuffers.contains(output)) return kCopyDeclined;
@@ -493,7 +495,8 @@ int copyRows(const uint8_t* source, int sourceLength, AHardwareBuffer* sourceBuf
         return kCopyDeclined;
     }
     // The job owns what it uses, so a call that never returns cannot touch the caller's stack.
-    const std::array<int32_t, 3> rows{layout[0], layout[1], layout[2]};
+    const std::array<int32_t, 5> rows{layout[0], layout[1], layout[2], layoutLength == 5 ? layout[3] : 0,
+                                      layoutLength == 5 ? layout[4] : 0};
     const auto compute = std::make_shared<int>(0);
     const int error = runOnDsp([=] {
         if (const int probe = dspDebugProbe()) return probe;
@@ -502,7 +505,7 @@ int copyRows(const uint8_t* source, int sourceLength, AHardwareBuffer* sourceBuf
             // written out before the DSP reads it.
             constexpr int kNoFlush = 32;
             const SharedPlane plane(source, sourceLength, sourceFd, kNoFlush);
-            return unspektra_dsp_copy_rows(handle, source, sourceLength, rows.data(), 3, output, outputLength,
+            return unspektra_dsp_copy_rows(handle, source, sourceLength, rows.data(), layoutLength, output, outputLength,
                                            compute.get());
         });
     }, std::chrono::seconds(3), DspWorker::copies());
@@ -984,7 +987,7 @@ void* allocateShared(size_t) { return nullptr; }
 bool releaseShared(void*) { return false; }
 int burstEncode(const uint8_t*, int, const int32_t*, uint8_t*, int, int32_t*, int, int*) { return -1; }
 int burstDecode(const uint8_t*, int, const int32_t*, int, uint16_t*, int, int*) { return kDecodeDeclined; }
-int copyRows(const uint8_t*, int, AHardwareBuffer*, const int32_t*, uint8_t*, int, bool, int*) { return kCopyDeclined; }
+int copyRows(const uint8_t*, int, AHardwareBuffer*, const int32_t*, uint8_t*, int, bool, int*, int) { return kCopyDeclined; }
 int region(const uint8_t*, int, AHardwareBuffer*, const int32_t*, uint16_t*, int, AHardwareBuffer*, int*) {
     return kRegionDeclined;
 }
@@ -1086,14 +1089,19 @@ jlong Java_com_unspektrawesome_dsp_HexagonDsp_nativeFeatureMatcher(JNIEnv*, jcla
     return static_cast<jlong>(reinterpret_cast<intptr_t>(&featureMatcher));
 }
 
-// Copies the rows of a camera plane on the DSP. False leaves the copy to the caller.
-jboolean Java_com_unspektrawesome_dsp_HexagonDsp_nativeCopyRows(JNIEnv* env, jclass, jobject hardwareBuffer,
+// Results of a copy or packing call, matching HexagonDsp.kt.
+constexpr jint kRowsCopied = 0;
+constexpr jint kRowsLeft = 1;
+constexpr jint kRowsMemoryRefused = 2;
+
+// Copies the rows of a camera plane on the DSP. Anything but kRowsCopied leaves the copy to the caller.
+jint Java_com_unspektrawesome_dsp_HexagonDsp_nativeCopyRows(JNIEnv* env, jclass, jobject hardwareBuffer,
         jobject source, jobject destination, jint rowBytes, jint rows, jint stride, jboolean whenIdle) {
-    if (!hardwareBuffer || !source || !destination || rowBytes <= 0 || rows <= 0 || stride < rowBytes) return JNI_FALSE;
+    if (!hardwareBuffer || !source || !destination || rowBytes <= 0 || rows <= 0 || stride < rowBytes) return kRowsLeft;
 #if !defined(NDEBUG)
     char enabled[PROP_VALUE_MAX]{};
     __system_property_get("debug.unspektra.copy_dsp", enabled);
-    if (enabled[0] == '0') return JNI_FALSE;
+    if (enabled[0] == '0') return kRowsLeft;
 #endif
     const auto* input = static_cast<const uint8_t*>(env->GetDirectBufferAddress(source));
     auto* output = static_cast<uint8_t*>(env->GetDirectBufferAddress(destination));
@@ -1101,16 +1109,16 @@ jboolean Java_com_unspektrawesome_dsp_HexagonDsp_nativeCopyRows(JNIEnv* env, jcl
     const int64_t written = static_cast<int64_t>(rowBytes) * rows;
     if (!input || !output || read > env->GetDirectBufferCapacity(source) || read > INT32_MAX ||
         written > env->GetDirectBufferCapacity(destination))
-        return JNI_FALSE;
+        return kRowsLeft;
     const int32_t layout[3] = {rowBytes, rows, stride};
     int computeUs = 0;
     [[maybe_unused]] const auto started = std::chrono::steady_clock::now();
     const int error = hexagon::copyRows(input, static_cast<int>(read), AHardwareBuffer_fromHardwareBuffer(env, hardwareBuffer),
         layout, output, static_cast<int>(written), whenIdle == JNI_TRUE, &computeUs);
-    if (error == hexagon::kCopyDeclined) return JNI_FALSE;
+    if (error == hexagon::kCopyDeclined) return kRowsLeft;
     if (error != 0) {
         recordNativeDiagnostic(ANDROID_LOG_WARN, "HexagonDsp", "DSP frame copy failed (%d); copying on the CPU", error);
-        return JNI_FALSE;
+        return dspRefused(error) ? kRowsMemoryRefused : kRowsLeft;
     }
 #if !defined(NDEBUG)
     char report[PROP_VALUE_MAX]{};
@@ -1128,7 +1136,60 @@ jboolean Java_com_unspektrawesome_dsp_HexagonDsp_nativeCopyRows(JNIEnv* env, jcl
             rows, rowBytes, stride, ms, computeUs / 1000.0, differing);
     }
 #endif
-    return JNI_TRUE;
+    return kRowsCopied;
+}
+
+jint Java_com_unspektrawesome_dsp_HexagonDsp_nativePackRows(JNIEnv* env, jclass, jobject hardwareBuffer,
+        jobject source, jobject destination, jint width, jint rows, jint stride, jint format, jboolean whenIdle) {
+    if (!hardwareBuffer || !source || !destination || rows <= 0 || (format != 1 && format != 2) || width <= 0 ||
+        width % (format == 1 ? 4 : 2) != 0 || stride < width * 2)
+        return kRowsLeft;
+#if !defined(NDEBUG)
+    char enabled[PROP_VALUE_MAX]{};
+    __system_property_get("debug.unspektra.copy_dsp", enabled);
+    if (enabled[0] == '0') return kRowsLeft;
+#endif
+    const auto* input = static_cast<const uint8_t*>(env->GetDirectBufferAddress(source));
+    auto* output = static_cast<uint8_t*>(env->GetDirectBufferAddress(destination));
+    const int64_t rowBytes = static_cast<int64_t>(raw_packing::packedRowBytes(width, format));
+    const int64_t read = static_cast<int64_t>(stride) * (rows - 1) + static_cast<int64_t>(width) * 2;
+    const int64_t written = rowBytes * rows;
+    if (!input || !output || read > env->GetDirectBufferCapacity(source) || read > INT32_MAX ||
+        written > env->GetDirectBufferCapacity(destination) || written > INT32_MAX)
+        return kRowsLeft;
+    const int32_t layout[5] = {static_cast<int32_t>(rowBytes), rows, stride, format, width};
+    int computeUs = 0;
+    [[maybe_unused]] const auto started = std::chrono::steady_clock::now();
+    const int error = hexagon::copyRows(input, static_cast<int>(read), AHardwareBuffer_fromHardwareBuffer(env, hardwareBuffer),
+        layout, output, static_cast<int>(written), whenIdle == JNI_TRUE, &computeUs, 5);
+    if (error == hexagon::kCopyDeclined) return kRowsLeft;
+    if (error != 0) {
+        recordNativeDiagnostic(ANDROID_LOG_WARN, "HexagonDsp", "DSP frame packing failed (%d); packing on the CPU", error);
+        return dspRefused(error) ? kRowsMemoryRefused : kRowsLeft;
+    }
+#if !defined(NDEBUG)
+    char report[PROP_VALUE_MAX]{};
+    __system_property_get("debug.unspektra.copy_perf", report);
+    if (report[0] == '1' || report[0] == '2') {
+        // debug.unspektra.copy_perf=2 also compares the packed rows with the CPU packing.
+        const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
+        int differing = -1;
+        if (report[0] == '2') {
+            differing = 0;
+            std::vector<uint8_t> expected(static_cast<size_t>(rowBytes));
+            // Every 61st row and the last one, which keeps the check quick on large frames.
+            for (int y = 0; y < rows; y = y + 61 < rows || y == rows - 1 ? y + 61 : rows - 1) {
+                raw_packing::packRows(input + static_cast<size_t>(y) * stride, static_cast<size_t>(stride),
+                    expected.data(), width, 1, format);
+                if (std::memcmp(expected.data(), output + static_cast<size_t>(y) * rowBytes, expected.size()) != 0)
+                    ++differing;
+            }
+        }
+        recordNativeDiagnostic(ANDROID_LOG_INFO, "CopyDsp", "pack rows=%d width=%d format=%d dsp_ms=%.2f compute_ms=%.2f differing_rows=%d",
+            rows, width, format, ms, computeUs / 1000.0, differing);
+    }
+#endif
+    return kRowsCopied;
 }
 
 bool registerHexagonDsp(JNIEnv* environment) {
@@ -1141,7 +1202,8 @@ bool registerHexagonDsp(JNIEnv* environment) {
         {"nativeFeatureMatcher", "()J", reinterpret_cast<void*>(Java_com_unspektrawesome_dsp_HexagonDsp_nativeFeatureMatcher)},
         {"nativeAllocateShared", "(I)Ljava/nio/ByteBuffer;", reinterpret_cast<void*>(Java_com_unspektrawesome_dsp_HexagonDsp_nativeAllocateShared)},
         {"nativeReleaseShared", "(Ljava/nio/ByteBuffer;)V", reinterpret_cast<void*>(Java_com_unspektrawesome_dsp_HexagonDsp_nativeReleaseShared)},
-        {"nativeCopyRows", "(Landroid/hardware/HardwareBuffer;Ljava/nio/ByteBuffer;Ljava/nio/ByteBuffer;IIIZ)Z", reinterpret_cast<void*>(Java_com_unspektrawesome_dsp_HexagonDsp_nativeCopyRows)},
+        {"nativeCopyRows", "(Landroid/hardware/HardwareBuffer;Ljava/nio/ByteBuffer;Ljava/nio/ByteBuffer;IIIZ)I", reinterpret_cast<void*>(Java_com_unspektrawesome_dsp_HexagonDsp_nativeCopyRows)},
+        {"nativePackRows", "(Landroid/hardware/HardwareBuffer;Ljava/nio/ByteBuffer;Ljava/nio/ByteBuffer;IIIIZ)I", reinterpret_cast<void*>(Java_com_unspektrawesome_dsp_HexagonDsp_nativePackRows)},
     };
     return registerNativeMethods(environment, "com/unspektrawesome/dsp/HexagonDsp", methods);
 }

@@ -65,15 +65,26 @@ import com.unspektrawesome.language.languageSemantics
  * settings affect, numbered lime callouts, and dense hairline rows below it.
  */
 internal object Diagram {
-    val Ink = Color(0xFFE6E6E6)
-    val Line = Color(0xFF5A5A5A)
-    val Hairline = Color(0xFF1C1C1C)
-    val StageBorder = Color(0xFF1F1F1F)
-    val Border = Color(0xFF2A2A2A)
-    val Hint = Color(0xFF9A9A9A)
-    val Glass = Color(0x8C121212)
-    val MenuGlass = Color(0xEB121212)
+    val Ink: Color get() = tone(Color(0xFFE6E6E6))
+    val Line: Color get() = tone(Color(0xFF5A5A5A))
+    val Hairline: Color get() = tone(Color(0xFF1C1C1C))
+    val StageBorder: Color get() = tone(Color(0xFF1F1F1F))
+    val Border: Color get() = CameraColors.Border
+    val Hint: Color get() = tone(Color(0xFF9A9A9A))
+    val Glass: Color get() = tone(Color(0x8C121212))
+    val MenuGlass: Color get() = tone(Color(0xEB121212))
     val Dim = Color(0xB3000000)
+
+    private val DarkFloor = Color(0xFF0B0A09)
+    private val DarkTop = Color(0xFFF4F1E9)
+
+    /** Gives a neutral grey of the drawings the warm tint of the Paper palette. The alpha is kept. */
+    fun tone(color: Color): Color {
+        val amount = ((color.red + color.green + color.blue) / 3f).coerceIn(0f, 1f)
+        return Color(DarkFloor.red + (DarkTop.red - DarkFloor.red) * amount,
+            DarkFloor.green + (DarkTop.green - DarkFloor.green) * amount,
+            DarkFloor.blue + (DarkTop.blue - DarkFloor.blue) * amount, color.alpha)
+    }
     val StageShape = RoundedCornerShape(16.dp)
     val ControlShape = RoundedCornerShape(8.dp)
     val WindowShape = RoundedCornerShape(10.dp)
@@ -139,11 +150,11 @@ internal val LocalDiagramMaxStageHeight = compositionLocalOf { Dp.Unspecified }
 internal fun DiagramStage(height: Dp, modifier: Modifier = Modifier, description: String? = null,
     interactive: Boolean = false, content: @Composable BoxScope.() -> Unit) {
     BoxWithConstraints(modifier.fillMaxWidth().padding(vertical = 6.dp).clip(Diagram.StageShape)
-        .background(Color(0x800A0A0A)).border(1.dp, Diagram.StageBorder, Diagram.StageShape)
+        .pageCardBackground(Diagram.StageShape).border(1.dp, CameraColors.MenuBorder, Diagram.StageShape)
         .drawBehind {
             val step = 12.dp.toPx()
             val radius = 1.dp.toPx()
-            val dot = Color.White.copy(alpha = .08f)
+            val dot = Diagram.tone(Color.White.copy(alpha = .08f))
             var y = step / 2
             while (y < size.height) {
                 var x = step / 2
@@ -217,9 +228,9 @@ internal class DiagramPen(val scope: DrawScope) {
 
     /** Lime callout: a dot on the part being explained and a line to its label. */
     fun callout(x1: Dp, y1: Dp, x2: Dp, y2: Dp, active: Boolean = true) {
-        val color = if (active) CameraColors.Accent.copy(alpha = .7f) else Color.White.copy(alpha = .35f)
+        val color = if (active) CameraColors.Accent.copy(alpha = .7f) else Diagram.tone(Color.White.copy(alpha = .35f))
         scope.drawLine(color, Offset(x1.px(), y1.px()), Offset(x2.px(), y2.px()), 1.dp.px())
-        scope.drawCircle(if (active) CameraColors.Accent else Color.White.copy(alpha = .6f), 3.5.dp.px(), Offset(x1.px(), y1.px()))
+        scope.drawCircle(if (active) CameraColors.Accent else Diagram.tone(Color.White.copy(alpha = .6f)), 3.5.dp.px(), Offset(x1.px(), y1.px()))
     }
 
     fun circle(cx: Dp, cy: Dp, r: Dp, color: Color = Diagram.Ink, stroke: Dp = 1.5.dp, dashed: Boolean = false, fill: Color? = null) {
@@ -270,7 +281,7 @@ internal fun DiagramNumber(number: Int, modifier: Modifier = Modifier, active: B
         .clearAndSetSemantics { }, contentAlignment = Alignment.Center) {
         // Matches the callouts in the drawing, which keep their size at any text scale, so the digit fits its dot.
         CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, 1f), LocalDecorativeText provides true) {
-            Text("$number", translate = false, color = Color.Black, fontSize = 10.5.sp, lineHeight = 12.sp,
+            Text("$number", translate = false, color = if (active) CameraColors.OnAccent else Diagram.tone(Color.Black), fontSize = 10.5.sp, lineHeight = 12.sp,
                 fontWeight = FontWeight.Bold)
         }
     }
@@ -287,7 +298,7 @@ internal fun DiagramLabel(caption: String?, value: String? = null, modifier: Mod
                 lineHeight = 12.sp, letterSpacing = .6.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
         value?.let {
-            Text(it, translate = valueTranslate, color = if (active) CameraColors.Accent else Color(0xFF8C8C8C),
+            Text(it, translate = valueTranslate, color = if (active) CameraColors.Accent else Diagram.tone(Color(0xFF8C8C8C)),
                 fontSize = 12.sp, lineHeight = 15.sp, fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
                 maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
@@ -314,7 +325,7 @@ internal fun DiagramNode(title: String, modifier: Modifier = Modifier, detail: S
     val (border, ink) = when (state) {
         DiagramNodeState.Active -> CameraColors.Accent to CameraColors.Accent
         DiagramNodeState.Done -> Diagram.Ink to CameraColors.Text
-        DiagramNodeState.Idle -> Diagram.Line to Color(0xFFBDBDBD)
+        DiagramNodeState.Idle -> Diagram.Line to Diagram.tone(Color(0xFFBDBDBD))
         DiagramNodeState.Off -> Diagram.Line to Diagram.Hint
     }
     val dashed = state == DiagramNodeState.Off
@@ -415,7 +426,7 @@ internal fun DiagramRow(
         number?.let { DiagramNumber(it) }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
             Text(title, translate = translateTitle, color = CameraColors.Text, fontSize = 13.sp, lineHeight = 18.sp)
-            detail?.let { Text(it, color = Color(0xFF8C8C8C), fontSize = 11.sp, lineHeight = 15.sp) }
+            detail?.let { Text(it, color = Diagram.tone(Color(0xFF8C8C8C)), fontSize = 11.sp, lineHeight = 15.sp) }
         }
         trailing?.invoke()
     }
@@ -438,8 +449,8 @@ internal fun DiagramSwitch(checked: Boolean, label: String, enabled: Boolean = t
 @Composable
 private fun DiagramSwitchVisual(checked: Boolean, enabled: Boolean) {
     val position by animateDpAsState(if (checked) 17.dp else 3.dp, label = "Diagram switch")
-    Box(Modifier.size(34.dp, 20.dp).alpha(if (enabled) 1f else .4f).clip(CircleShape).background(Color(0xFF141414))
-        .border(1.dp, if (checked) CameraColors.Accent else Color(0xFF3A3A3A), CircleShape)) {
+    Box(Modifier.size(34.dp, 20.dp).alpha(if (enabled) 1f else .4f).clip(CircleShape).background(Diagram.tone(Color(0xFF141414)))
+        .border(1.dp, if (checked) CameraColors.Accent else Diagram.tone(Color(0xFF3A3A3A)), CircleShape)) {
         Box(Modifier.align(Alignment.CenterStart).offset { IntOffset(position.roundToPx(), 0) }.size(12.dp)
             .background(if (checked) CameraColors.Accent else Diagram.Hint, CircleShape))
     }
@@ -467,7 +478,7 @@ internal fun DiagramSwitchRow(
         number?.let { DiagramNumber(it) }
         Column(Modifier.weight(1f).alpha(if (enabled) 1f else .45f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
             Text(title, color = CameraColors.Text, fontSize = 13.sp, lineHeight = 18.sp)
-            detail?.let { Text(it, color = Color(0xFF8C8C8C), fontSize = 11.sp, lineHeight = 15.sp) }
+            detail?.let { Text(it, color = Diagram.tone(Color(0xFF8C8C8C)), fontSize = 11.sp, lineHeight = 15.sp) }
         }
         Box(Modifier.size(40.dp, 28.dp), contentAlignment = Alignment.Center) { DiagramSwitchVisual(checked, enabled) }
     }
@@ -498,7 +509,7 @@ internal fun DiagramRadioRow(
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(title, translate = translateTitle, color = if (selected) CameraColors.Accent else CameraColors.Text,
                 fontSize = 13.5.sp, lineHeight = 18.sp, fontWeight = FontWeight.Medium)
-            detail?.let { Text(it, color = Color(0xFF8C8C8C), fontSize = 11.5.sp, lineHeight = 16.sp) }
+            detail?.let { Text(it, color = Diagram.tone(Color(0xFF8C8C8C)), fontSize = 11.5.sp, lineHeight = 16.sp) }
         }
         trailing?.invoke()
     }
@@ -553,7 +564,7 @@ internal fun DiagramSegmented(
                 val allowed = enabled(index)
                 Box(choiceModifier(index).then(if (fits) Modifier.weight(1f) else Modifier.width(IntrinsicSize.Max))
                     .heightIn(min = 40.dp).clip(Diagram.ControlShape)
-                    .background(if (on) CameraColors.Accent.copy(alpha = .06f) else Color(0x66121212))
+                    .background(if (on) CameraColors.Accent.copy(alpha = .06f) else CameraColors.AmbientCard)
                     .border(1.dp, if (on) CameraColors.Accent else Diagram.Border, Diagram.ControlShape)
                     .selectable(on, enabled = allowed, role = Role.RadioButton) { onSelect(index) }
                     .padding(horizontal = 10.dp, vertical = 8.dp).alpha(if (allowed) 1f else .4f),
@@ -642,7 +653,7 @@ internal fun DiagramNote(text: String, modifier: Modifier = Modifier, warning: B
         }.padding(horizontal = 10.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
         title?.let { Text(it, color = if (warning) CameraColors.FocusFailed else CameraColors.Text, fontSize = 11.5.sp,
             lineHeight = 15.sp, fontWeight = FontWeight.SemiBold) }
-        Text(text, arguments = arguments, color = if (warning) CameraColors.FocusFailed else Color(0xFF8C8C8C),
+        Text(text, arguments = arguments, color = if (warning) CameraColors.FocusFailed else Diagram.tone(Color(0xFF8C8C8C)),
             fontSize = 11.sp, lineHeight = 15.sp)
     }
 }
@@ -652,7 +663,7 @@ internal fun DiagramNote(text: String, modifier: Modifier = Modifier, warning: B
 internal fun DiagramHint(text: String, modifier: Modifier = Modifier, warning: Boolean = false,
     arguments: Map<String, Any?>? = null) {
     Text(text, modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 6.dp), arguments = arguments,
-        color = if (warning) CameraColors.FocusFailed else Color(0xFF8C8C8C), fontSize = 11.sp, lineHeight = 15.sp)
+        color = if (warning) CameraColors.FocusFailed else Diagram.tone(Color(0xFF8C8C8C)), fontSize = 11.sp, lineHeight = 15.sp)
 }
 
 /**
@@ -704,7 +715,7 @@ internal fun DiagramDropdownField(
             }
             }
         }
-        detail?.let { Text(it, color = Color(0xFF8C8C8C), fontSize = 11.sp, lineHeight = 15.sp,
+        detail?.let { Text(it, color = Diagram.tone(Color(0xFF8C8C8C)), fontSize = 11.sp, lineHeight = 15.sp,
             modifier = Modifier.padding(start = if (number != null) 28.dp else 0.dp, bottom = 4.dp)) }
     }
 }
@@ -827,7 +838,7 @@ internal fun DiagramMenuItem(
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
             Text(label, translate = translate, color = if (selected) CameraColors.Accent else CameraColors.Text,
                 fontSize = 13.sp, lineHeight = 17.sp, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal)
-            detail?.let { Text(it, translate = translate, color = Color(0xFF8C8C8C), fontSize = 10.5.sp, lineHeight = 14.sp) }
+            detail?.let { Text(it, translate = translate, color = Diagram.tone(Color(0xFF8C8C8C)), fontSize = 10.5.sp, lineHeight = 14.sp) }
         }
         if (selected) SettingsIcon(SettingsSymbol.Check, Modifier.size(14.dp), CameraColors.Accent)
     }
@@ -998,7 +1009,7 @@ internal fun DiagramWindow(
 ) {
     val renderer = LocalAppLanguage.current.renderer
     Column(modifier.widthIn(max = 400.dp).fillMaxWidth().heightIn(max = 680.dp).clip(Diagram.WindowShape)
-        .background(Color(0xF20E0E0E)).border(1.dp, Diagram.Border, Diagram.WindowShape)
+        .background(Diagram.tone(Color(0xF20E0E0E))).border(1.dp, Diagram.Border, Diagram.WindowShape)
         .padding(horizontal = 16.dp, vertical = 14.dp)) {
         eyebrow?.let { Text(renderer.text(it).uppercase(), translate = false, color = CameraColors.Accent, fontSize = 10.sp,
             lineHeight = 14.sp, letterSpacing = 1.2.sp, fontWeight = FontWeight.SemiBold) }
@@ -1013,7 +1024,7 @@ internal fun DiagramWindow(
 /** Muted body paragraph used inside dialogs. */
 @Composable
 internal fun DiagramBody(text: String, modifier: Modifier = Modifier, arguments: Map<String, Any?>? = null,
-    color: Color = Color(0xFFB0B0B0)) {
+    color: Color = Diagram.tone(Color(0xFFB0B0B0))) {
     Text(text, modifier.padding(vertical = 3.dp), arguments = arguments, color = color, fontSize = 12.5.sp, lineHeight = 18.sp)
 }
 

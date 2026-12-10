@@ -56,11 +56,14 @@ internal val LocalTextOverPicture = staticCompositionLocalOf { false }
 private val PictureTextOutline = Color.Black.copy(alpha = .55f)
 private val PictureTextShadow = Shadow(Color.Black.copy(alpha = .7f), Offset(0f, 1.5f), blurRadius = 5f)
 
-/** Grey text becomes white over the picture. Coloured text, such as lime or red, keeps its colour. */
-private fun readableOverPicture(color: Color): Color {
+/**
+ * Neutral text, light or dark, becomes full white over the picture, so it never reads as grey. Coloured text, such
+ * as orange or red, keeps its colour. Very faint text keeps its faintness.
+ */
+internal fun readableOverPicture(color: Color): Color {
     if (color == Color.Unspecified) return color
-    val grey = maxOf(color.red, color.green, color.blue) - minOf(color.red, color.green, color.blue) < .06f
-    return if (grey && color.luminance() in .08f..0.9f) Color.White.copy(alpha = color.alpha) else color
+    val neutral = maxOf(color.red, color.green, color.blue) - minOf(color.red, color.green, color.blue) < .09f
+    return if (neutral && color.luminance() > .003f) Color.White.copy(alpha = if (color.alpha >= .5f) 1f else color.alpha) else color
 }
 
 @Composable

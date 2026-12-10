@@ -1,5 +1,6 @@
 package com.unspektrawesome.ui.camera
 
+import androidx.compose.ui.text.style.TextAlign
 import com.unspektrawesome.language.languageSemantics
 import com.unspektrawesome.language.AppLanguage
 import androidx.activity.compose.BackHandler
@@ -30,6 +31,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -155,8 +157,7 @@ internal fun SpektraLookSelector(
                 }
                 LookSection.Custom -> {
                     val actions: @Composable () -> Unit = {
-                        ProfileAction(if (profiles.isEmpty()) "Create profile" else "New",
-                            accent = profiles.isEmpty(), onClick = { repository.clearProfileSelection(); onAdvanced() },
+                        ProfileAction("New", onClick = { repository.clearProfileSelection(); onAdvanced() },
                             modifier = Modifier.onGloballyPositioned { onCreateBounds(it.boundsInRoot()) })
                         ProfileAction("Import", enabled = !transfer.busy, onClick = transfer.importProfile)
                         ProfileAction("Export", enabled = !transfer.busy && profiles.isNotEmpty(), onClick = transfer.exportProfiles)
@@ -175,8 +176,16 @@ internal fun SpektraLookSelector(
                             OrientedLookPanel(abs(rotationDegrees) == 90f, rotationDegrees, Modifier.fillMaxSize()) {
                                 Box(Modifier.fillMaxSize().testTag("Empty custom profiles"), contentAlignment = Alignment.Center) {
                                     FlowRow(Modifier.fillMaxWidth().padding(horizontal = 16.dp).verticalScroll(rememberScrollState()),
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
-                                        verticalArrangement = Arrangement.spacedBy(6.dp)) { actions() }
+                                        horizontalArrangement = Arrangement.spacedBy(14.dp, Alignment.CenterHorizontally),
+                                        verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                        ProfileTile("Create", com.unspektrawesome.R.drawable.ic_lucide_plus, accent = true,
+                                            onClick = { repository.clearProfileSelection(); onAdvanced() },
+                                            modifier = Modifier.onGloballyPositioned { onCreateBounds(it.boundsInRoot()) })
+                                        ProfileTile("Import", com.unspektrawesome.R.drawable.ic_lucide_download, enabled = !transfer.busy,
+                                            onClick = transfer.importProfile)
+                                        ProfileTile("Export", com.unspektrawesome.R.drawable.ic_lucide_upload, enabled = false,
+                                            onClick = transfer.exportProfiles)
+                                    }
                                 }
                             }
                         },
@@ -241,6 +250,30 @@ internal fun SpektraLookSelector(
 }
 }
 
+/** A start action with no profiles yet: an icon tile with its name below; Create is the lime one. */
+@Composable
+private fun ProfileTile(label: String, icon: Int, modifier: Modifier = Modifier, enabled: Boolean = true,
+    accent: Boolean = false, onClick: () -> Unit) {
+    val shape = RoundedCornerShape(12.dp)
+    Column(modifier.widthIn(min = 76.dp).clip(RoundedCornerShape(14.dp))
+        .clickable(enabled, role = Role.Button, onClick = onClick).padding(vertical = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(Modifier.size(44.dp, 40.dp).clip(shape).background(when {
+            accent && enabled -> CameraColors.Accent
+            enabled -> CameraColors.MenuSelectedCard
+            else -> CameraColors.MenuCard
+        }), contentAlignment = Alignment.Center) {
+            CameraIcon(icon, Modifier.size(18.dp), when {
+                accent && enabled -> CameraColors.OnAccent
+                enabled -> CameraColors.Text
+                else -> CameraColors.Faint
+            })
+        }
+        Text(label, Modifier.padding(top = 8.dp).widthIn(max = 96.dp), color = if (enabled) CameraColors.Text else CameraColors.Faint,
+            fontSize = 13.sp, lineHeight = 16.sp, textAlign = TextAlign.Center, maxLines = 2)
+    }
+}
+
 @Composable
 private fun ProfileAction(label: String, modifier: Modifier = Modifier, enabled: Boolean = true,
     accent: Boolean = false, onClick: () -> Unit) {
@@ -263,7 +296,7 @@ private fun LookSectionSelector(selected: LookSection, cardOrders: SpektraCardOr
     val changeOrder by rememberUpdatedState(onOrderChanged)
     val textMeasurer = rememberTextMeasurer()
     val language = com.unspektrawesome.language.LocalAppLanguage.current
-    val textStyle = LocalTextStyle.current.copy(fontSize = 12.sp, lineHeight = 16.sp, fontWeight = FontWeight.Medium, letterSpacing = .6.sp)
+    val textStyle = LocalTextStyle.current.copy(fontSize = 10.5.sp, lineHeight = 14.sp, fontWeight = FontWeight.Bold, letterSpacing = .6.sp)
     val tabHeight = maxOf(36.dp,
         with(density) { textMeasurer.measure(AppLanguage.text("EXPOSURE"), textStyle, softWrap = false).size.height.toDp() } + 12.dp)
     val minimumWidths = remember(textStyle, density, language) {
@@ -302,7 +335,7 @@ private fun LookSectionSelector(selected: LookSection, cardOrders: SpektraCardOr
                 val active = section == selected
                 val moving = reorder.draggedKey == key
                 val lifted = moving || reorder.settlingKey == key
-                val textColor by animateColorAsState(if (active) CameraColors.Accent else CameraColors.Muted,
+                val textColor by animateColorAsState(if (active) CameraColors.Text else CameraColors.Faint,
                     tween(180), label = "Look tab color")
                 Box(
                     Modifier.width(tabWidths.getValue(key)).height(tabHeight)
@@ -317,10 +350,12 @@ private fun LookSectionSelector(selected: LookSection, cardOrders: SpektraCardOr
                 ) {
                         Box(Modifier.fillMaxSize().padding(horizontal = 6.dp, vertical = 4.dp), contentAlignment = Alignment.Center) {
                             Text(section.label, color = textColor,
-                                style = textStyle, maxLines = 1, softWrap = false,
-                                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium)
+                                style = textStyle, maxLines = 1, softWrap = false)
                         }
-                    if (active) Box(Modifier.align(Alignment.BottomCenter).width(44.dp).height(2.dp).background(CameraColors.Accent))
+                    // The open tab is underlined across its name.
+                    if (active) Box(Modifier.align(Alignment.BottomCenter).padding(bottom = 2.dp)
+                        .width(minimumWidths.getValue(key) - 20.dp).height(2.dp)
+                        .background(CameraColors.Accent, RoundedCornerShape(1.dp)))
                 }
             }
         }
@@ -345,7 +380,7 @@ private val sharedCardContents by lazy {
         "exposure" to exposureCards).flatMap { (kind, labels) ->
         labels.mapIndexed { index, label -> CardContent(cardCopy(label, index, kind), kind) }
     } + listOf("Grain", "Diffusion", "Auto exposure").map {
-        CardContent(CardCopy(it.uppercase(Locale.ROOT), "DISABLED", "", "", ""), "disabled")
+        CardContent(CardCopy(it.uppercase(Locale.ROOT), "Disabled", "", "", ""), "disabled")
     } + processingCardCopy.values.map { (heading, title) ->
         CardContent(CardCopy(heading, title, "", "", ""), "processing", processing = true)
     }
@@ -353,29 +388,27 @@ private val sharedCardContents by lazy {
 
 private fun cardCopy(label: String, index: Int, kind: String): CardCopy {
     if (kind == "film" && label == "Kodak Tri-X 7266")
-        return CardCopy("KODAK", "Tri-X 7266", "", "B&W REVERSAL", "")
-    if (kind == "exposure") return CardCopy("AUTO EXPOSURE", label.uppercase(Locale.ROOT).replace("CENTER ", "CENTER\n"),
-        "", "", "")
+        return CardCopy("KODAK", "Tri-X 7266", "", "B&W reversal", "")
+    if (kind == "exposure") return CardCopy("AUTO EXPOSURE", label, "", "", "")
     if (kind == "custom") return CardCopy("CUSTOM", label, "", "", "")
-    if (kind == "diffusion") return CardCopy("DIFFUSION", label.uppercase(Locale.ROOT).replace("BLACK ", "BLACK\n"),
-        "", "", "")
+    if (kind == "diffusion") return CardCopy("DIFFUSION", label, "", "", "")
     if (kind == "format") {
         val name = label.substringBeforeLast(' ')
         val number = label.substringAfterLast(' ')
-        return CardCopy("FILM FORMAT", name.uppercase(Locale.ROOT), number, "", "")
+        return CardCopy("FILM FORMAT", name, number, "", "")
     }
     val brand = label.substringBefore(' ').uppercase(Locale.ROOT)
     val name = label.substringAfter(' ')
     if (kind == "paper") {
-        if (index >= 6) return CardCopy(brand, name, "", "MOTION PICTURE", "PRINT STOCK")
-        if (index == 5) return CardCopy(brand, "CRYSTAL\nARCHIVE", "TYPE II", "", "PAPER")
-        return CardCopy(brand, name.substringBeforeLast(' ').uppercase(Locale.ROOT), name.substringAfterLast(' ').uppercase(Locale.ROOT), "", "PAPER")
+        if (index >= 6) return CardCopy(brand, name, "", "Motion picture", "Print stock")
+        if (index == 5) return CardCopy(brand, "Crystal\nArchive", "Type II", "", "Paper")
+        return CardCopy(brand, name.substringBeforeLast(' '), name.substringAfterLast(' '), "", "Paper")
     }
     val parts = Regex("^(.*) (\\d+[A-Z]?)(.*)$").matchEntire(name)
     val title = parts?.groupValues?.get(1) ?: name
     val speed = parts?.groupValues?.let { it[2] + it[3] }.orEmpty()
     val iso = Regex("\\d+").find(parts?.groupValues?.get(2) ?: name)?.value.orEmpty()
-    return CardCopy(brand, listOf(title, speed).filter { it.isNotBlank() }.joinToString(" "), "", if (index >= 16) "COLOR REVERSAL" else "Color negative", "ISO $iso")
+    return CardCopy(brand, listOf(title, speed).filter { it.isNotBlank() }.joinToString(" "), "", if (index >= 16) "Color reversal" else "Color negative", "ISO $iso")
 }
 
 private fun stockStripe(index: Int, kind: String, label: String): List<Color> = when {
@@ -474,19 +507,21 @@ internal fun ChoiceCards(
     val copies = remember(cardLabels, kind, choiceOffset) {
         cardLabels.mapIndexed { index, label ->
             if (controls != null) controls[index].let { CardCopy(it.heading, it.title, "", "", "OFF") }
-            else if (choiceOffset == 1 && index == 0) CardCopy(amountLabel.uppercase(Locale.ROOT), "DISABLED", "", "", "")
+            else if (choiceOffset == 1 && index == 0) CardCopy(amountLabel.uppercase(Locale.ROOT), "Disabled", "", "", "")
             else cardCopy(label, index - choiceOffset, kind)
         }
     }
+    // A title already set on two lines keeps its suffix, such as Type II, whole on a line of its own.
     fun cardTitle(copy: CardCopy): String = listOf(
         if (kind == "film" || kind == "custom") copy.title else AppLanguage.text(copy.title),
         copy.speed,
-    ).filter { it.isNotEmpty() }.joinToString(" ")
+    ).filter { it.isNotEmpty() }.joinToString(if ('\n' in copy.title) "\n" else " ")
     fun cardSubtitle(copy: CardCopy): String = listOf(copy.medium, if (controls == null) copy.footer else "")
         .filter { it.isNotEmpty() }.joinToString(" · ") { AppLanguage.text(it) }
     BoxWithConstraints(Modifier.fillMaxWidth().padding(top = 6.dp)) {
         val cardLayout = remember(copies, maxWidth, density, textStyle, landscape, language) {
-            var width = (96.dp * fontScale).coerceAtMost(maxWidth - 32.dp)
+            // Cards are wider than tall, so titles wrap less and the row stays low.
+            var width = (120.dp * fontScale).coerceAtMost(maxWidth - 32.dp)
             val titleStyle = textStyle.copy(fontSize = 13.sp, lineHeight = 16.sp, fontWeight = FontWeight.Medium)
             val brandStyle = textStyle.copy(fontSize = 10.sp, lineHeight = 13.sp, letterSpacing = .6.sp)
             val detailStyle = textStyle.copy(fontSize = 10.sp, lineHeight = 12.sp)
@@ -513,8 +548,19 @@ internal fun ChoiceCards(
                     requiredHeight(CardContent(it, kind), textWidth)
                 } ?: common) else common
             }
-            val height = maxOf(80.dp, contentHeight(width - 16.dp))
-            if (landscape) width = maxOf(width, contentHeight(height - 16.dp))
+            var height = maxOf(72.dp, contentHeight(width - 16.dp))
+            if (landscape) {
+                // Turned sideways the card's height becomes its text width, so the longest word must fit
+                // across it without breaking, and the strength ruler needs a strip along the bottom.
+                val titles = (sharedCardContents.map { it.copy to it.kind } + copies.map { it to kind }).flatMap { (copy, cardKind) ->
+                    (if (cardKind == "film" || cardKind == "custom") copy.title else AppLanguage.text(copy.title)).split(' ', '\n') + copy.speed
+                }.filter { it.isNotBlank() }.distinct()
+                val longestWord = titles.maxOfOrNull { word ->
+                    with(density) { textMeasurer.measure(word, titleStyle, softWrap = false).size.width.toDp() }
+                } ?: 0.dp
+                height = maxOf(height, longestWord + 18.dp)
+                width = maxOf(width, contentHeight(height - 16.dp) + LookCardSidewaysRulerSpace)
+            }
             CardLayout(width, height, List(copies.size) { titleStyle }, List(copies.size) { titleStyle })
         }
         val cardWidth by animateDpAsState(cardLayout.width, tween(300, easing = FastOutSlowInEasing), label = "Card width")
@@ -561,6 +607,20 @@ internal fun ChoiceCards(
                         val amount = control?.amount ?: amounts?.getOrNull(index - choiceOffset)
                         val copy = copies[index]
                         val shape = RoundedCornerShape(14.dp)
+                        // A card that becomes picked dips and springs back; its fill, ring, stripe and check ease in.
+                        val pop = remember(key) { androidx.compose.animation.core.Animatable(1f) }
+                        var wasActive by remember(key) { mutableStateOf(active) }
+                        LaunchedEffect(active) {
+                            if (active && !wasActive) {
+                                pop.snapTo(.94f)
+                                pop.animateTo(1f, androidx.compose.animation.core.spring(dampingRatio = .42f, stiffness = 520f))
+                            }
+                            wasActive = active
+                        }
+                        val cardFill by animateColorAsState(if (active) CameraColors.MenuSelectedCard else CameraColors.MenuCard, tween(200))
+                        val ringColor by animateColorAsState(if (active || lifted) CameraColors.Accent else Color.Transparent, tween(200))
+                        val glowLift by animateDpAsState(if (active || lifted) 6.dp else 0.dp, tween(220))
+                        val stripe by androidx.compose.animation.core.animateFloatAsState(if (active) 1f else .45f, tween(260))
                         AdjustableLookCard(
                             amount = amount,
                             amountLabel = control?.amountLabel ?: amountLabel,
@@ -590,24 +650,29 @@ internal fun ChoiceCards(
                             modifier = Modifier.width(cardWidth).height(cardHeight)
                                 .animateItem(placementSpec = if (lifted) null else tween(180))
                                 .zIndex(if (lifted) 1f else 0f)
-                                .graphicsLayer { translationX = reorder.translation(key) }
+                                .graphicsLayer { translationX = reorder.translation(key); scaleX = pop.value; scaleY = pop.value }
                                 .onGloballyPositioned {
                                     if (displayIndex == maxOf(choiceOffset, navigationIndex)) onReorderBounds(it.boundsInRoot())
                                 }
+                                // The selected card lifts on a soft orange shadow inside its orange ring.
+                                .shadow(glowLift, shape, clip = false,
+                                    ambientColor = CameraColors.Accent, spotColor = CameraColors.Accent)
                                 .clip(shape)
                                 .then(if (lifted) Modifier.background(CameraColors.Background) else Modifier)
-                                .background(if (active) CameraColors.MenuSelectedCard else CameraColors.MenuCard)
-                                .border(1.dp, if (active || lifted) CameraColors.Accent else CameraColors.MenuBorder, shape)
+                                .background(cardFill)
+                                .border(if (active || lifted) 1.5.dp else 1.dp, ringColor, shape)
                                 .languageSemantics(mergeDescendants = true) { language ->
                                     contentDescription = if (kind == "custom") label else language.text(label)
                                     if (amount == null && control == null) stateDescription = language.text(if (active) "Selected" else "Tap to apply")
                                 },
                         ) {
                             OrientedLookPanel(landscape, rotationDegrees, Modifier.fillMaxSize()) {
-                                Column(Modifier.fillMaxSize().padding(8.dp)) {
+                                Box(Modifier.fillMaxSize()) {
+                                Column(Modifier.fillMaxSize().padding(8.dp)
+                                    .padding(bottom = if (landscape && amount != null) LookCardSidewaysRulerSpace else 0.dp)) {
                                     if (copy.brand.isNotEmpty()) Text(copy.brand, modifier = Modifier.fillMaxWidth(),
-                                        color = if (active) CameraColors.Accent else CameraColors.Muted,
-                                        fontSize = 10.sp, lineHeight = 13.sp, letterSpacing = .6.sp)
+                                        color = CameraColors.Faint, fontSize = 8.5.sp, lineHeight = 11.sp, letterSpacing = 1.sp,
+                                        fontWeight = FontWeight.Bold)
                                     Text(cardTitle(copy), translate = false,
                                         color = if (control != null && !active) CameraColors.Muted else CameraColors.Text,
                                         style = cardLayout.titleStyles[index], modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
@@ -617,12 +682,35 @@ internal fun ChoiceCards(
                                     if (control == null) {
                                         if (cardSubtitle(copy).isNotEmpty()) Text(cardSubtitle(copy), translate = false, modifier = Modifier.fillMaxWidth(),
                                             color = CameraColors.Muted, fontSize = 10.sp, lineHeight = 12.sp)
-                                        Box(Modifier.padding(top = 4.dp).fillMaxWidth().height(3.dp).clip(CircleShape)
-                                            .background(Brush.horizontalGradient(stockStripe(index - choiceOffset, kind, label))))
-                                    } else Text(if (amount != null && active) "{percentage}%" else if (active) "ON" else "OFF",
-                                        arguments = mapOf("percentage" to ((amount ?: 0f) * 100).roundToInt()), modifier = Modifier.fillMaxWidth(),
-                                        color = if (active) CameraColors.Accent else CameraColors.Muted,
-                                        fontSize = 13.sp, lineHeight = 16.sp, fontWeight = FontWeight.Medium)
+                                        // Stocks carry their colour bar, faint until picked. Cards with a strength show
+                                        // their value there instead.
+                                        if (kind == "film" || kind == "paper" || kind == "custom")
+                                            Box(Modifier.padding(top = 4.dp).fillMaxWidth().height(3.dp).clip(CircleShape)
+                                                .graphicsLayer { alpha = stripe }
+                                                .background(Brush.horizontalGradient(stockStripe(index - choiceOffset, kind, label))))
+                                    } else if (amount == null || !active) {
+                                        // A switch shows its state as a small pill: cream when on, outlined when off.
+                                        // Switched on with a strength, the card shows the strength instead.
+                                        val pill = RoundedCornerShape(8.dp)
+                                        Text(if (active) "ON" else "OFF",
+                                            modifier = Modifier.clip(pill)
+                                                .then(if (active) Modifier.background(CameraColors.Text)
+                                                    else Modifier.border(1.5.dp, CameraColors.Text.copy(alpha = .16f), pill))
+                                                .padding(horizontal = 7.dp, vertical = 2.dp),
+                                            color = if (active) CameraColors.Background else CameraColors.Muted,
+                                            fontSize = 9.sp, lineHeight = 12.sp, letterSpacing = .5.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                                // A picked choice without a strength gets a small orange check in its corner.
+                                androidx.compose.animation.AnimatedVisibility(active && amount == null && control == null,
+                                    Modifier.align(Alignment.TopEnd).padding(6.dp),
+                                    enter = androidx.compose.animation.scaleIn(androidx.compose.animation.core.spring(dampingRatio = .45f, stiffness = 600f)) +
+                                        androidx.compose.animation.fadeIn(tween(120)),
+                                    exit = androidx.compose.animation.scaleOut(tween(140)) + androidx.compose.animation.fadeOut(tween(140))) {
+                                    Box(Modifier.size(16.dp).background(CameraColors.Accent, CircleShape), contentAlignment = Alignment.Center) {
+                                        SettingsIcon(SettingsSymbol.Check, Modifier.size(10.dp), CameraColors.OnAccent)
+                                    }
+                                }
                                 }
                             }
                         }
@@ -641,7 +729,7 @@ internal fun ChoiceCards(
                 horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)) {
                 if (count == 0) Spacer(Modifier.size(6.dp))
                 repeat(count) { dot ->
-                    Box(Modifier.size(6.dp).background(if (start + dot == navigationIndex) CameraColors.Accent else Color.White.copy(alpha = .25f), CircleShape))
+                    Box(Modifier.size(6.dp).background(if (start + dot == navigationIndex) CameraColors.Accent else CameraColors.Text.copy(alpha = .25f), CircleShape))
                 }
             }
         }
@@ -654,7 +742,7 @@ private fun CarouselArrow(next: Boolean, enabled: Boolean, modifier: Modifier, o
     Box(modifier.size(48.dp).clip(CircleShape).clickable(enabled = enabled, role = Role.Button, onClick = onClick)
         .languageSemantics { language -> contentDescription = language.text(if (next) "Next choice" else "Previous choice") }, contentAlignment = Alignment.Center) {
         Canvas(Modifier.size(32.dp).background(CameraColors.Background.copy(alpha = .85f), CircleShape).border(1.dp, CameraColors.MenuBorder, CircleShape)) {
-            val color = Color.White.copy(alpha = if (enabled) .95f else .25f)
+            val color = CameraColors.Text.copy(alpha = if (enabled) .95f else .25f)
             val direction = if (next) 1f else -1f
             val center = size.width * .5f
             val tip = Offset(center + direction * 3.dp.toPx(), center)

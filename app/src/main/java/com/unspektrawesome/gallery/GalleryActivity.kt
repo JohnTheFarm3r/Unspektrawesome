@@ -24,6 +24,7 @@ class GalleryActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        com.unspektrawesome.settings.AppAppearance.paintWindow(this)
         if (openOnboardingIfNeeded()) return
         enableEdgeToEdge()
         showProcessing = intent.getBooleanExtra("processing", false)

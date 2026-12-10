@@ -9,4 +9,10 @@
         <item name="android:windowLightNavigationBar">false</item>
         <item name="android:windowLightStatusBar">false</item>
     </style>
+
+    <!-- The camera opens without the status bar, instead of hiding it once the screen is showing. -->
+    <style name="Theme.Unspektrawesome.Camera">
+        <item name="android:windowFullscreen">true</item>
+        <item name="android:windowLayoutInDisplayCutoutMode">always</item>
+    </style>
 </resources>

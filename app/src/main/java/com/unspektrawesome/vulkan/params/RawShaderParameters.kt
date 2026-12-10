@@ -176,6 +176,35 @@ class RawShaderParameters private constructor(
             cfaOverride,
         )
 
+        /** The white level a frame with [captureMetadata] is processed with, or null when its levels are invalid. */
+        fun whiteLevel(sensor: SensorMetadata, captureMetadata: RawCaptureMetadata?, calibration: RawLevelCalibration): Int? =
+            runCatching { levels(sensor, captureMetadata, calibration).second }.getOrNull()
+
+        /** The black levels in sensor order and the white level of a frame. */
+        private fun levels(
+            sensor: SensorMetadata,
+            captureMetadata: RawCaptureMetadata?,
+            calibration: RawLevelCalibration,
+        ): Pair<FloatArray, Int> {
+            val staticBlack = sensor.blackLevel()
+            val dynamicWhite = captureMetadata?.dynamicWhiteLevel
+            val dynamicBlack = captureMetadata?.dynamicBlackLevel()
+            fun validPair(black: FloatArray?, white: Int?): Boolean =
+                white != null && white in 1..RawLevelCalibration.MAX_WHITE_LEVEL &&
+                    black != null && black.size == 4 &&
+                    black.all { it.isFinite() && it >= 0f && it < white }
+            return when {
+                calibration.mode != RawLevelMode.DYNAMIC -> requireNotNull(calibration.overrideBlack()) to requireNotNull(calibration.overrideWhite)
+                validPair(dynamicBlack, dynamicWhite) -> requireNotNull(dynamicBlack) to requireNotNull(dynamicWhite)
+                validPair(staticBlack, dynamicWhite) -> staticBlack to requireNotNull(dynamicWhite)
+                validPair(dynamicBlack, sensor.whiteLevel) -> requireNotNull(dynamicBlack) to sensor.whiteLevel
+                validPair(staticBlack, sensor.whiteLevel) -> staticBlack to sensor.whiteLevel
+                else -> throw IllegalArgumentException(
+                    "RAW black and white metadata is invalid; select manual levels",
+                )
+            }
+        }
+
         private fun create(
             output: RawOutput,
             sensor: SensorMetadata,
@@ -201,23 +230,7 @@ class RawShaderParameters private constructor(
                 "Row stride $rowStrideBytes is smaller than the packed RAW row $minimumStride"
             }
 
-            val staticBlack = sensor.blackLevel()
-            val dynamicWhite = captureMetadata?.dynamicWhiteLevel
-            val dynamicBlack = captureMetadata?.dynamicBlackLevel()
-            fun validPair(black: FloatArray?, white: Int?): Boolean =
-                white != null && white in 1..RawLevelCalibration.MAX_WHITE_LEVEL &&
-                    black != null && black.size == 4 &&
-                    black.all { it.isFinite() && it >= 0f && it < white }
-            val (spatial, whiteLevel) = when {
-                calibration.mode != RawLevelMode.DYNAMIC -> requireNotNull(calibration.overrideBlack()) to requireNotNull(calibration.overrideWhite)
-                validPair(dynamicBlack, dynamicWhite) -> requireNotNull(dynamicBlack) to requireNotNull(dynamicWhite)
-                validPair(staticBlack, dynamicWhite) -> staticBlack to requireNotNull(dynamicWhite)
-                validPair(dynamicBlack, sensor.whiteLevel) -> requireNotNull(dynamicBlack) to sensor.whiteLevel
-                validPair(staticBlack, sensor.whiteLevel) -> staticBlack to sensor.whiteLevel
-                else -> throw IllegalArgumentException(
-                    "RAW black and white metadata is invalid; select manual levels",
-                )
-            }
+            val (spatial, whiteLevel) = levels(sensor, captureMetadata, calibration)
             val pattern = cfaOverride.pattern(sensor)
             val canonical = when (pattern) {
                 CfaPattern.RGGB -> floatArrayOf(spatial[0], spatial[1], spatial[2], spatial[3])

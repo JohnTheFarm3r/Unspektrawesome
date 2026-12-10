@@ -82,10 +82,11 @@ internal fun rememberLensProfileTransfer(preferences: CameraPreferences, mode: L
     }
     importing?.let { backup ->
         ProfileSelectionDialog("Import lens profiles",
-            "Choose profiles to import with their DCP files. The included startup selection is restored.", "Import",
+            "Choose profiles to import with their DCP files. Each profile returns to its photo or video list, and the included startup selection is restored.", "Import",
             backup.profiles.mapIndexed { index, entry -> TransferProfileChoice(index.toString(), entry.profile.displayName,
-                lensProfileTransferDetail(entry.profile, entry.startup)) }, options = {
-                LensProfileImportChoices(importMode, mode) { importMode = it }
+                lensProfileTransferDetail(entry.profile, entry.startup)) }, options = { ids ->
+                val modes = backup.profiles.filterIndexed { index, _ -> index.toString() in ids }.map { it.modeOr(mode) }.toSet()
+                LensProfileImportChoices(importMode, modes.ifEmpty { setOf(mode) }) { importMode = it }
             }, onDismiss = { importing = null }) { ids ->
             val selected = backup.profiles.filterIndexed { index, _ -> index.toString() in ids }
             val selectedMode = importMode
@@ -119,7 +120,7 @@ internal fun rememberLensProfileTransfer(preferences: CameraPreferences, mode: L
 }
 
 @Composable
-internal fun LensProfileImportChoices(mode: LensProfileImportMode, target: LensProfileMode,
+internal fun LensProfileImportChoices(mode: LensProfileImportMode, targets: Set<LensProfileMode>,
     onChange: (LensProfileImportMode) -> Unit) {
     androidx.compose.foundation.layout.Column {
         DiagramSegmented(listOf("Keep existing", "Replace all"), mode.ordinal) {
@@ -127,7 +128,8 @@ internal fun LensProfileImportChoices(mode: LensProfileImportMode, target: LensP
         }
         DiagramHint(when {
             mode == LensProfileImportMode.KEEP_EXISTING -> "Existing profiles are kept. Matching names become copies."
-            target == LensProfileMode.VIDEO -> "All existing video lens profiles are removed and replaced by the selected imports."
+            targets.size > 1 -> "All existing photo and video lens profiles are removed and replaced by the selected imports."
+            LensProfileMode.VIDEO in targets -> "All existing video lens profiles are removed and replaced by the selected imports."
             else -> "All existing photo lens profiles are removed and replaced by the selected imports."
         })
     }

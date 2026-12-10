@@ -29,7 +29,7 @@ internal fun ProfileSelectionDialog(
     action: String,
     profiles: List<TransferProfileChoice>,
     modifier: Modifier = Modifier,
-    options: (@Composable () -> Unit)? = null,
+    options: (@Composable (Set<String>) -> Unit)? = null,
     onDismiss: () -> Unit,
     onConfirm: (Set<String>) -> Unit,
 ) {
@@ -43,11 +43,11 @@ internal fun ProfileSelectionDialog(
         LazyColumn(Modifier.fillMaxSize().testTag("Profile transfer list"),
             contentPadding = PaddingValues(vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             item(key = "description") { LensToolNotice(description) }
-            if (options != null) item(key = "options") { options() }
+            if (options != null) item(key = "options") { options(selected.toSet()) }
             item(key = "selection") {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("{size} of {size_2} selected", arguments = mapOf("size" to (selected.size), "size_2" to (profiles.size)),
-                        color = Color(0xFFCFCFCF), fontSize = 11.5.sp, lineHeight = 16.sp, fontFamily = Diagram.Mono,
+                        color = Diagram.tone(Color(0xFFCFCFCF)), fontSize = 11.5.sp, lineHeight = 16.sp, fontFamily = Diagram.Mono,
                         modifier = Modifier.padding(horizontal = 2.dp))
                     LensToolActionPair("Select none", "Select all", { selected = emptyList() }, { selected = profiles.map { it.id } },
                         firstEnabled = selected.isNotEmpty(), secondEnabled = selected.size != profiles.size)
@@ -56,7 +56,7 @@ internal fun ProfileSelectionDialog(
             items(profiles, key = { "profile:${it.id}" }) { profile ->
                 val checked = profile.id in selected
                 Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(Diagram.ControlShape)
-                    .background(if (checked) Color(0x99202020) else Diagram.Glass)
+                    .background(if (checked) Diagram.tone(Color(0x99202020)) else Diagram.Glass)
                     .border(1.dp, if (checked) CameraColors.Accent else Diagram.Border, Diagram.ControlShape)
                     .toggleable(checked, role = Role.Checkbox) { selected = if (it) selected + profile.id else selected - profile.id }
                     .languageSemantics { language -> contentDescription = language.format("Select {name}", mapOf("name" to (profile.name))) }

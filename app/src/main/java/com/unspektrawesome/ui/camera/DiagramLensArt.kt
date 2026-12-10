@@ -47,7 +47,7 @@ internal fun LensSectionHeading(number: Int, title: String, modifier: Modifier =
         Text(renderer.text(title).uppercase(), translate = false, color = Diagram.Hint, fontSize = 10.sp, lineHeight = 14.sp,
             letterSpacing = 1.4.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
         tag?.let {
-            Text(renderer.text(it).uppercase(), translate = false, color = Color(0xFFCFCFCF), fontSize = 9.sp,
+            Text(renderer.text(it).uppercase(), translate = false, color = Diagram.tone(Color(0xFFCFCFCF)), fontSize = 9.sp,
                 lineHeight = 12.sp, letterSpacing = .9.sp, fontWeight = FontWeight.Medium,
                 modifier = Modifier.border(1.dp, Diagram.Border, RoundedCornerShape(4.dp)).padding(horizontal = 6.dp, vertical = 2.dp))
         }
@@ -59,7 +59,7 @@ internal fun LensSectionHeading(number: Int, title: String, modifier: Modifier =
 internal fun StageNumber(number: Int, modifier: Modifier = Modifier, active: Boolean = true) {
     Box(modifier.size(15.dp).background(if (active) CameraColors.Accent else Diagram.Line, CircleShape),
         contentAlignment = Alignment.Center) {
-        Text("$number", translate = false, color = Color.Black, fontSize = 9.sp, lineHeight = 10.sp, fontWeight = FontWeight.Bold)
+        Text("$number", translate = false, color = CameraColors.OnAccent, fontSize = 9.sp, lineHeight = 10.sp, fontWeight = FontWeight.Bold)
     }
 }
 
@@ -70,7 +70,7 @@ internal fun StageBox(modifier: Modifier, width: Dp, height: Dp, active: Boolean
     val border = when { active -> CameraColors.Accent; dashed -> Diagram.Line; else -> Diagram.Ink }
     Column(modifier.width(width).heightIn(min = height)
         .drawBehind {
-            drawRoundRect(Color(0xFF050505), cornerRadius = CornerRadius(7.dp.toPx()))
+            drawRoundRect(Diagram.tone(Color(0xFF050505)), cornerRadius = CornerRadius(7.dp.toPx()))
             drawRoundRect(border, cornerRadius = CornerRadius(7.dp.toPx()), style = Stroke(1.5.dp.toPx(),
                 pathEffect = if (dashed) PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 3.dp.toPx())) else null))
         }.padding(horizontal = 8.dp, vertical = 4.dp),
@@ -85,7 +85,7 @@ internal fun StageTitle(text: String, active: Boolean = false, translate: Boolea
 
 @Composable
 internal fun StageMono(text: String, active: Boolean = false, translate: Boolean = false, arguments: Map<String, Any?>? = null,
-    color: Color = if (active) CameraColors.Accent else Color(0xFFCFCFCF), mono: Boolean = true) {
+    color: Color = if (active) CameraColors.Accent else Diagram.tone(Color(0xFFCFCFCF)), mono: Boolean = true) {
     Text(text, translate = translate, arguments = arguments, color = color, fontSize = 9.sp, lineHeight = 11.sp,
         fontFamily = if (mono) Diagram.Mono else null, maxLines = 2, overflow = TextOverflow.Ellipsis)
 }
@@ -125,7 +125,7 @@ internal fun LensProfileOverviewStage(profile: LensProfile, sensor: PhysicalSens
     LensStage(320.dp, "Overview of this lens profile from the sensor to the saved photo. Numbers match the sections below.") {
         DiagramDrawing {
             val lime = CameraColors.Accent
-            box(8.dp, 54.dp, 52.dp, 46.dp, radius = 7.dp, fill = Color(0xFF050505))
+            box(8.dp, 54.dp, 52.dp, 46.dp, radius = 7.dp, fill = Diagram.tone(Color(0xFF050505)))
             circle(34.dp, 77.dp, 11.dp)
             circle(34.dp, 77.dp, 5.dp, color = Diagram.Line)
             arrow(60.dp, 77.dp, 73.dp, 77.dp, lime)
@@ -167,7 +167,7 @@ internal fun LensProfileOverviewStage(profile: LensProfile, sensor: PhysicalSens
                     else StageMono("{value1} fps", active = true, arguments = mapOf("value1" to rate))
                 }
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            if (profile.mode == LensProfileMode.VIDEO) Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 StageNumber(4)
                 Column(Modifier.weight(1f)) {
                     StageMono("Frame averaging", translate = true, color = Diagram.Hint, mono = false)
@@ -273,7 +273,7 @@ internal fun RawStreamDataStage(outputs: List<RawOutput>, stream: RawStreamSelec
             val y = 104.dp + 16.dp * index
             val selected = stream.matches(output)
             val available = supported(output)
-            val color = when { selected -> CameraColors.Accent; available -> Color(0xFFCFCFCF); else -> Color(0xFF8C8C8C) }
+            val color = when { selected -> CameraColors.Accent; available -> Diagram.tone(Color(0xFFCFCFCF)); else -> Diagram.tone(Color(0xFF8C8C8C)) }
             Box(Modifier.at(8.dp, y).width(128.dp)) {
                 Text("${output.size.width} x ${output.size.height} ${output.format.name}", translate = false, color = color,
                     fontSize = 8.5.sp, lineHeight = 11.sp, fontFamily = Diagram.Mono, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -285,7 +285,7 @@ internal fun RawStreamDataStage(outputs: List<RawOutput>, stream: RawStreamSelec
                 val width = (80.0 * bytes / largest).coerceAtLeast(3.0).dp
                 Box(Modifier.size(width, 7.dp).then(
                     if (available || selected) Modifier.background(if (selected) CameraColors.Accent else Diagram.Line, RoundedCornerShape(2.dp))
-                    else Modifier.border(1.dp, Color(0xFF6A6A6A), RoundedCornerShape(2.dp))))
+                    else Modifier.border(1.dp, Diagram.tone(Color(0xFF6A6A6A)), RoundedCornerShape(2.dp))))
                 Text("{value1} MB", arguments = mapOf("value1" to (bytes / 1_000_000.0).toFloat().format(1)), color = color,
                     fontSize = 8.5.sp, lineHeight = 11.sp, fontFamily = Diagram.Mono, maxLines = 1)
                 if (selected) Text("selected", color = color, fontSize = 8.5.sp, lineHeight = 11.sp, maxLines = 1,
@@ -308,7 +308,7 @@ internal fun CaptureStabilizationStage(profile: LensProfile, oisSupported: Boole
         Box(Modifier.matchParentSize().alpha(if (photo) 1f else .35f)) {
             DiagramDrawing {
                 val ink = if (photoOis) CameraColors.Accent else Diagram.Line
-                box(22.dp, 46.dp, 118.dp, 74.dp, radius = 12.dp, fill = Color(0xFF050505))
+                box(22.dp, 46.dp, 118.dp, 74.dp, radius = 12.dp, fill = Diagram.tone(Color(0xFF050505)))
                 circle(81.dp, 83.dp, 28.dp)
                 circle(81.dp, 83.dp, 15.dp, color = Diagram.Line)
                 if (photoOis) circle(86.dp, 80.dp, 15.dp, color = CameraColors.Accent, dashed = true)
@@ -329,13 +329,13 @@ internal fun CaptureStabilizationStage(profile: LensProfile, oisSupported: Boole
             val live = !photo && video.liveStabilization
             val crop = video.settings.cropRatio.coerceIn(1f, 1.5f)
             DiagramDrawing {
-                box(182.dp, 46.dp, 140.dp, 84.dp, radius = 3.dp, fill = Color(0xFF050505))
+                box(182.dp, 46.dp, 140.dp, 84.dp, radius = 3.dp, fill = Diagram.tone(Color(0xFF050505)))
                 val w = 140.dp / crop; val h = 84.dp / crop
                 box(182.dp + (140.dp - w) / 2, 46.dp + (84.dp - h) / 2, w, h, radius = 0.dp,
                     color = if (live) CameraColors.Accent else Diagram.Line, dashed = true)
                 polyline(listOf(186, 196, 206, 216, 226, 236, 246, 256, 266, 276, 286, 296, 306, 316)
                     .zip(listOf(100, 92, 104, 90, 100, 91, 104, 93, 101, 91, 100, 94, 99, 97)).map { (x, y) -> x.dp to y.dp },
-                    color = Color(0xFF6A6A6A), stroke = 1.2.dp)
+                    color = Diagram.tone(Color(0xFF6A6A6A)), stroke = 1.2.dp)
                 if (live) polyline(listOf(186.dp to 97.dp, 222.dp to 93.dp, 252.dp to 99.dp, 284.dp to 97.dp, 316.dp to 95.dp),
                     color = CameraColors.Accent, stroke = 1.8.dp)
             }
@@ -428,7 +428,7 @@ internal fun CfaGridStage(value: CfaOverride) {
         if (cell >= 11f) for (row in 0 until cells) for (column in 0 until cells) {
             val letter = pattern[((row / block) % 2) * 2 + (column / block) % 2].toString()
             Box(Modifier.at((12 + column * cell).dp, (20 + row * cell).dp).size(cell.dp), contentAlignment = Alignment.Center) {
-                Text(letter, translate = false, color = if (sensorOrder) Diagram.Line else Color(0xFFBDBDBD),
+                Text(letter, translate = false, color = if (sensorOrder) Diagram.Line else Diagram.tone(Color(0xFFBDBDBD)),
                     fontSize = 7.5.sp, lineHeight = 9.sp, fontFamily = Diagram.Mono)
             }
         }
@@ -459,10 +459,10 @@ internal fun DiscoveryIntroStage() {
             arrow(80.dp, 53.dp, 97.dp, 53.dp, lime)
             arrow(160.dp, 53.dp, 175.dp, 53.dp, lime)
             arrow(228.dp, 53.dp, 239.dp, 53.dp, lime)
-            arrow(130.dp, 64.dp, 130.dp, 83.dp, Color(0xFF8C8C8C), stroke = 1.dp, dashed = true)
-            line(184.dp, 97.dp, 203.dp, 97.dp, Color(0xFF8C8C8C), stroke = 1.dp, dashed = true)
-            arrow(203.dp, 97.dp, 203.dp, 67.dp, Color(0xFF8C8C8C), stroke = 1.dp, dashed = true)
-            line(100.dp, 151.dp, 217.dp, 151.dp, Color(0xFF8C8C8C), stroke = 1.dp)
+            arrow(130.dp, 64.dp, 130.dp, 83.dp, Diagram.tone(Color(0xFF8C8C8C)), stroke = 1.dp, dashed = true)
+            line(184.dp, 97.dp, 203.dp, 97.dp, Diagram.tone(Color(0xFF8C8C8C)), stroke = 1.dp, dashed = true)
+            arrow(203.dp, 97.dp, 203.dp, 67.dp, Diagram.tone(Color(0xFF8C8C8C)), stroke = 1.dp, dashed = true)
+            line(100.dp, 151.dp, 217.dp, 151.dp, Diagram.tone(Color(0xFF8C8C8C)), stroke = 1.dp)
         }
         StageCaption("What discovery does", Modifier.at(12.dp, 8.dp), maxWidth = 160.dp)
         DiagramLabel("Cameras", "one lens at a time", Modifier.at(14.dp, 104.dp), active = false, maxWidth = 84.dp)
@@ -474,15 +474,15 @@ internal fun DiscoveryIntroStage() {
         StageBox(Modifier.at(178.dp, 42.dp), 50.dp, 22.dp) { StageMono("Verify", translate = true, mono = false) }
         StageBox(Modifier.at(242.dp, 42.dp), 80.dp, 22.dp, active = true) { StageMono("Lens profile", active = true, translate = true, mono = false) }
         DiagramText("Stops testing a lens once a stream is verified", Modifier.at(178.dp, 6.dp), size = 9.5f,
-            color = Color(0xFFCFCFCF), maxWidth = 150.dp)
+            color = Diagram.tone(Color(0xFFCFCFCF)), maxWidth = 150.dp)
         DiagramLabel("Profile", "one per lens", Modifier.at(244.dp, 68.dp), active = false, maxWidth = 86.dp)
         StageBox(Modifier.at(100.dp, 140.dp), 117.dp, 22.dp, dashed = true) {
-            StageMono("Maximum resolution", translate = true, mono = false, color = Color(0xFF8C8C8C))
+            StageMono("Maximum resolution", translate = true, mono = false, color = Diagram.tone(Color(0xFF8C8C8C)))
         }
         DiagramLabel("Automatic profiles use", "normal or binned resolutions", Modifier.at(226.dp, 130.dp), active = false,
             maxWidth = 104.dp)
-        DiagramText("Manual profiles are kept.", Modifier.at(14.dp, 194.dp), size = 10f, color = Color(0xFFCFCFCF), maxWidth = 140.dp)
-        DiagramText("You can cancel and continue later.", Modifier.at(160.dp, 194.dp), size = 10f, color = Color(0xFFCFCFCF),
+        DiagramText("Manual profiles are kept.", Modifier.at(14.dp, 194.dp), size = 10f, color = Diagram.tone(Color(0xFFCFCFCF)), maxWidth = 140.dp)
+        DiagramText("You can cancel and continue later.", Modifier.at(160.dp, 194.dp), size = 10f, color = Diagram.tone(Color(0xFFCFCFCF)),
             maxWidth = 166.dp)
     }
 }
@@ -499,7 +499,7 @@ internal const val DiscoveryCancelPhase = "Cancelling and releasing camera…"
 internal fun DiscoveryPhaseFlow(phase: String) {
     val current = DiscoveryPhases.indexOf(phase)
     Column(Modifier.fillMaxWidth().border(1.dp, Diagram.StageBorder, RoundedCornerShape(14.dp))
-        .background(Color(0x800A0A0A), RoundedCornerShape(14.dp)).padding(horizontal = 12.dp, vertical = 10.dp),
+        .background(Diagram.tone(Color(0x800A0A0A)), RoundedCornerShape(14.dp)).padding(horizontal = 12.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             StageCaption("Phases", maxWidth = 200.dp)
@@ -509,7 +509,7 @@ internal fun DiscoveryPhaseFlow(phase: String) {
             // Loop back for the next stream on the right edge.
             val x = size.width - 6.dp.toPx()
             val dash = PathEffect.dashPathEffect(floatArrayOf(3.dp.toPx(), 3.dp.toPx()))
-            val color = Color(0xFF8C8C8C)
+            val color = Diagram.tone(Color(0xFF8C8C8C))
             drawLine(color, androidx.compose.ui.geometry.Offset(x, 10.dp.toPx()),
                 androidx.compose.ui.geometry.Offset(x, size.height - 10.dp.toPx()), 1.dp.toPx(), pathEffect = dash)
         }.padding(end = 18.dp)) {
@@ -528,16 +528,16 @@ internal fun DiscoveryPhaseFlow(phase: String) {
 
 @Composable
 private fun PhaseRow(text: String, state: Int, first: Boolean, last: Boolean) {
-    val ink = when (state) { 2 -> CameraColors.Accent; 1 -> Color(0xFFCFCFCF); else -> Diagram.Hint }
+    val ink = when (state) { 2 -> CameraColors.Accent; 1 -> Diagram.tone(Color(0xFFCFCFCF)); else -> Diagram.Hint }
     Row(Modifier.fillMaxWidth().heightIn(min = 20.dp).drawBehind {
         val x = 5.5.dp.toPx()
         val top = if (first) size.height / 2 else 0f
         val bottom = if (last) size.height / 2 else size.height
-        drawLine(if (state == 1) Color(0xFFCFCFCF) else Color(0xFF3A3A3A), androidx.compose.ui.geometry.Offset(x, top),
+        drawLine(if (state == 1) Diagram.tone(Color(0xFFCFCFCF)) else Diagram.tone(Color(0xFF3A3A3A)), androidx.compose.ui.geometry.Offset(x, top),
             androidx.compose.ui.geometry.Offset(x, bottom), 1.dp.toPx())
     }, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-        Box(Modifier.size(11.dp).background(when (state) { 2 -> CameraColors.Accent; 1 -> Color(0xFFCFCFCF); else -> Color(0xFF0A0A0A) },
-            CircleShape).border(1.5.dp, when (state) { 2 -> CameraColors.Accent; 1 -> Color(0xFFCFCFCF); else -> Diagram.Line }, CircleShape))
+        Box(Modifier.size(11.dp).background(when (state) { 2 -> CameraColors.Accent; 1 -> Diagram.tone(Color(0xFFCFCFCF)); else -> Diagram.tone(Color(0xFF0A0A0A)) },
+            CircleShape).border(1.5.dp, when (state) { 2 -> CameraColors.Accent; 1 -> Diagram.tone(Color(0xFFCFCFCF)); else -> Diagram.Line }, CircleShape))
         Text(text, color = ink, fontSize = 10.5.sp, lineHeight = 14.sp,
             fontWeight = if (state == 2) FontWeight.SemiBold else FontWeight.Normal, modifier = Modifier.padding(vertical = 3.dp))
     }
@@ -550,7 +550,7 @@ private fun PhaseSide(caption: String, text: String, active: Boolean, modifier: 
             style = Stroke(1.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 3.dp.toPx()))))
     }.padding(horizontal = 7.dp, vertical = 5.dp)) {
         StageCaption(caption, maxWidth = 240.dp)
-        Text(text, color = if (active) CameraColors.Accent else Color(0xFFCFCFCF), fontSize = 9.5.sp, lineHeight = 12.5.sp)
+        Text(text, color = if (active) CameraColors.Accent else Diagram.tone(Color(0xFFCFCFCF)), fontSize = 9.5.sp, lineHeight = 12.5.sp)
     }
 }
 
@@ -567,7 +567,7 @@ internal fun LensSwitcherStage(profiles: List<LensSwitcherEntry>) {
     LensStage(136.dp, "Lens switcher on the camera screen. Profiles appear left to right in list order.") {
         DiagramDrawing {
             box(20.dp, (-30).dp, 180.dp, 162.dp, radius = 24.dp)
-            box(28.dp, (-20).dp, 164.dp, 64.dp, radius = 3.dp, color = Color(0xFF3A3A3A), stroke = 1.dp, dashed = true)
+            box(28.dp, (-20).dp, 164.dp, 64.dp, radius = 3.dp, color = Diagram.tone(Color(0xFF3A3A3A)), stroke = 1.dp, dashed = true)
             circle(110.dp, 108.dp, 14.dp)
             fun chipCenter(index: Int) = (29f + step * index + chip / 2f)
             if (current >= 0) {
@@ -589,13 +589,13 @@ internal fun LensSwitcherStage(profiles: List<LensSwitcherEntry>) {
             Box(Modifier.at(x, 54.dp).size(chip.dp, 22.dp)
                 .then(if (entry.current) Modifier.background(CameraColors.Accent.copy(alpha = .08f), RoundedCornerShape(11.dp)) else Modifier)
                 .drawBehind {
-                    drawRoundRect(when { entry.current -> CameraColors.Accent; off -> Diagram.Line; else -> Color(0xFFCFCFCF) },
+                    drawRoundRect(when { entry.current -> CameraColors.Accent; off -> Diagram.Line; else -> Diagram.tone(Color(0xFFCFCFCF)) },
                         cornerRadius = CornerRadius(11.dp.toPx()), style = Stroke(1.dp.toPx(),
                             pathEffect = if (off) PathEffect.dashPathEffect(floatArrayOf(3.dp.toPx(), 2.dp.toPx())) else null))
                 }, contentAlignment = Alignment.Center) {
                 // Long custom labels shrink to fit the chip.
                 val labelSize = minOf(8.5f, (chip - 6f) / (.62f * entry.label.length.coerceAtLeast(1)))
-                Text(entry.label, translate = false, color = when { entry.current -> CameraColors.Accent; off -> Color(0xFF8C8C8C)
+                Text(entry.label, translate = false, color = when { entry.current -> CameraColors.Accent; off -> Diagram.tone(Color(0xFF8C8C8C))
                     else -> Diagram.Ink }, fontSize = labelSize.sp, lineHeight = 10.sp, fontFamily = Diagram.Mono, maxLines = 1,
                     softWrap = false, overflow = TextOverflow.Ellipsis,
                     textDecoration = if (!entry.enabled) androidx.compose.ui.text.style.TextDecoration.LineThrough else null)
@@ -610,7 +610,7 @@ internal fun LensSwitcherStage(profiles: List<LensSwitcherEntry>) {
             Column(Modifier.at(214.dp, y).width(116.dp)) {
                 Text("{number} · {name}", arguments = mapOf("number" to index + 1, "name" to entry.name), color = Diagram.Hint,
                     fontSize = 9.sp, lineHeight = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(value, color = if (active) CameraColors.Accent else Color(0xFFCFCFCF), fontSize = 10.5.sp, lineHeight = 13.sp,
+                Text(value, color = if (active) CameraColors.Accent else Diagram.tone(Color(0xFFCFCFCF)), fontSize = 10.5.sp, lineHeight = 13.sp,
                     fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
         }

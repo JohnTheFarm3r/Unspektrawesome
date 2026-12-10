@@ -14,7 +14,9 @@ class SharedPreferencesSpektraStatePersistence(
     private val preferences: SharedPreferences,
     private val key: String = DEFAULT_KEY,
 ) : SpektraStatePersistence {
-    override fun load(): SpektraState? = preferences.getString(key, null)?.let(SpektraStateJson::decode)
+    override fun load(): SpektraState? = preferences.getString(key, null)?.let {
+        SpektraStateJson.decode(it, moveOldDefaults = true)
+    }
 
     override fun save(state: SpektraState) {
         preferences.edit().putString(key, SpektraStateJson.encode(state)).apply()

@@ -95,7 +95,7 @@ data class SpektraFilmParams(
     val enabled: Boolean = false,
     val process: Int = 0,
     val renderOutput: Int = 0,
-    val rgbToRawMethod: Int = 2,
+    val rgbToRawMethod: Int = RGB_TO_RAW_ARCTIC_2026,
     val inputColorSpace: Int = 15,
     val outputColorSpace: Int = 17,
     val outputRole: Int = 0,
@@ -141,7 +141,7 @@ data class SpektraFilmParams(
     val printerLightsB: Float = 0f,
     val printerLightsGang: Boolean = false,
     val printerLightCalibration: Boolean = true,
-    val dirCouplersAmount: Float = 0f,
+    val dirCouplersAmount: Float = DEFAULT_DIR_COUPLERS_AMOUNT,
     val dirCouplersDiffusionUm: Float = 20f,
     val dirCouplersDiffusionTailUm: Float = 200f,
     val dirCouplersDiffusionTailWeight: Float = 0.06f,
@@ -528,6 +528,9 @@ data class SpektraFilmParams(
     companion object {
         const val STRUCT_SIZE = 648
         const val TRI_X_INDEX = 20
+        const val RGB_TO_RAW_HANATOS_2026 = 2
+        const val RGB_TO_RAW_ARCTIC_2026 = 3
+        const val DEFAULT_DIR_COUPLERS_AMOUNT = .4f
         val FILM_LABELS = listOf(
             "Kodak Ektar 100", "Kodak Portra 160", "Kodak Portra 400", "Kodak Portra 800",
             "Kodak Portra 800 +1", "Kodak Portra 800 +2", "Kodak Gold 200", "Kodak Ultramax 400",

@@ -57,6 +57,7 @@ object SettingsBackup {
         "lens_profiles", "active_lens_profile", "default_lens_profile", "lens_profile_mode", "default_video_lens_profile",
         "idle_lens_profile", "enabled_lens_ids", "lens_selection_configured", "default_lens_id", "lens_button_route_ids",
         "lens_button_mapping_configured", "raw_preview_streams", "auto_lens_discovery_configured",
+        "lens_default_profiles",
     )
 
     /** Values that must be granted again on each phone instead of being copied. */

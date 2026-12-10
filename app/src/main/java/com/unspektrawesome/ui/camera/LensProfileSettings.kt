@@ -114,7 +114,7 @@ private fun LensProfileSettingsContent(
         val rail = lensRailPreview(preferences, editing, profiles.flatMap { it.profile.paths }, phoneLensRailWidth(), renderer::text)
         LensProfileEditor(editing, sensors.getValue(editing.sensorId).profile, rawImportCapabilities, rail,
             isActive = isActive && editingId == targetId, onCheckLensFrameRates = onCheckLensFrameRates,
-            measuredIso = preferences.measuredIsoMax,
+            measuredIso = preferences.measuredIsoMax, globalMerge = preferences.globalMergeEnabled,
             onClose = { editingId = null }, onChange = { updated ->
                 val next = currentPreferences.copy(lensProfiles = currentPreferences.lensProfiles.map {
                     if (it.id == updated.id) updated else it
@@ -199,7 +199,7 @@ private fun LensProfileSettingsContent(
                         Box {
                         Row(Modifier.fillMaxWidth().padding(start = 6.dp, end = 2.dp, top = 3.dp, bottom = 3.dp),
                             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            SettingsIcon(SettingsSymbol.Grip, Modifier.size(16.dp), Color(0xFF8C8C8C))
+                            SettingsIcon(SettingsSymbol.Grip, Modifier.size(16.dp), Diagram.tone(Color(0xFF8C8C8C)))
                             DiagramNumber(index + 1, active = available && profile.enabled)
                             Column(Modifier.weight(1f).clickable(enabled = available, role = Role.Button) { editingId = profile.id }
                                 .padding(vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(1.dp)) {
@@ -218,7 +218,7 @@ private fun LensProfileSettingsContent(
                                 onCheckedChange = { enabled -> onChange(preferences.copy(lensProfiles = preferences.lensProfiles.map { if (it.id == profile.id) it.copy(enabled = enabled) else it })) },
                                 modifier = Modifier.size(44.dp, 48.dp).languageSemantics { language -> contentDescription = language.format("Show {name} in lens switcher", mapOf("name" to (profile.name))) },
                                 colors = CheckboxDefaults.colors(checkedColor = CameraColors.Accent,
-                                    checkmarkColor = Color.Black, uncheckedColor = Color(0xFF6A6A6A)))
+                                    checkmarkColor = CameraColors.OnAccent, uncheckedColor = Diagram.tone(Color(0xFF6A6A6A))))
                             Box {
                                 Box(Modifier.size(44.dp, 48.dp).clip(Diagram.ControlShape)
                                     .clickable(role = Role.Button) { menu = true }
@@ -226,7 +226,7 @@ private fun LensProfileSettingsContent(
                                     contentAlignment = Alignment.Center) {
                                     Box(Modifier.size(28.dp).border(1.dp, if (menu) CameraColors.Accent else Color.Transparent,
                                         RoundedCornerShape(6.dp)), contentAlignment = Alignment.Center) {
-                                        SettingsIcon(SettingsSymbol.More, Modifier.size(16.dp), if (menu) CameraColors.Accent else Color(0xFFCFCFCF))
+                                        SettingsIcon(SettingsSymbol.More, Modifier.size(16.dp), if (menu) CameraColors.Accent else Diagram.tone(Color(0xFFCFCFCF)))
                                     }
                                 }
                                 DiagramMenu(menu, { menu = false }, minWidth = 192.dp) {
@@ -309,6 +309,7 @@ private fun LensProfileEditor(
     isActive: Boolean = true,
     onCheckLensFrameRates: LensFrameRateCheck? = null,
     measuredIso: Map<String, Int> = emptyMap(),
+    globalMerge: Boolean = false,
 ) {
     var name by rememberSaveable(profile.id) { mutableStateOf(profile.name) }
     var route by rememberSaveable(profile.id) { mutableStateOf(profile.routeId) }
@@ -376,7 +377,8 @@ private fun LensProfileEditor(
     BackHandler(enabled = isActive, onBack = onClose)
     val basics = "Basics"
     val experts = "For experts"
-    SettingsTopicPage(listOf(
+    // Frame averaging only shapes video, and multi-frame merge only runs for photos, so each profile shows its own.
+    SettingsTopicPage(listOfNotNull(
         SettingsTopic("Capture", if (profile.mode == LensProfileMode.PHOTO) "${renderer.text("Photo OIS")} · ${renderer.text(if (profile.photoOisEnabled) "On" else "Off")}" else null,
             SettingsSymbol.Aperture, basics) {
             LensSectionHeading(2, "Capture", tag = if (profile.mode == LensProfileMode.PHOTO) "Photo profile" else "Video profile")
@@ -390,12 +392,14 @@ private fun LensProfileEditor(
         SettingsTopic("Frame rate", null, SettingsSymbol.Video, basics) {
             LensCaptureControls(camera, profile, rail, onCheckLensFrameRates, isActive = isActive, sections = setOf(3)) { updated -> update { updated } }
         },
-        SettingsTopic("Frame averaging", null, SettingsSymbol.Layers, basics) {
+        if (profile.mode == LensProfileMode.VIDEO) SettingsTopic("Frame averaging", null, SettingsSymbol.Layers, basics) {
             LensCaptureControls(camera, profile, rail, onCheckLensFrameRates, isActive = isActive, sections = setOf(4)) { updated -> update { updated } }
-        },
-        SettingsTopic("Multi-frame merge", renderer.text(if (profile.capture.mergeEnabled) "On" else "Off"), SettingsSymbol.Layers, basics) {
-            LensCaptureControls(camera, profile, rail, onCheckLensFrameRates, isActive = isActive, sections = setOf(5)) { updated -> update { updated } }
-        },
+        } else null,
+        if (profile.mode == LensProfileMode.PHOTO) SettingsTopic("Multi-frame merge",
+            renderer.text(if (globalMerge) "Global" else if (profile.capture.mergeEnabled) "On" else "Off"), SettingsSymbol.Layers, basics) {
+            LensCaptureControls(camera, profile, rail, onCheckLensFrameRates, isActive = isActive, sections = setOf(5),
+                globalMerge = globalMerge) { updated -> update { updated } }
+        } else null,
         SettingsTopic("Lens button", profile.button.customLabel ?: renderer.text(profile.focalLength.label.label), SettingsSymbol.Discover, basics) {
             LensCaptureControls(camera, profile, rail, onCheckLensFrameRates, isActive = isActive, sections = setOf(6)) { updated -> update { updated } }
         },

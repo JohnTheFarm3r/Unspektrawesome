@@ -16,6 +16,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.LinearOutSlowInEasing
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateDecay
 import androidx.compose.animation.core.animateFloatAsState
@@ -43,6 +44,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
@@ -107,6 +109,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.rotate
@@ -125,6 +128,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
@@ -186,9 +190,9 @@ import kotlin.math.exp
 import kotlin.math.ln
 import kotlin.math.roundToInt
 
-private val Accent = CameraColors.Accent
-private val Glass = CameraColors.Glass
-private val Muted = CameraColors.Muted
+private val Accent: Color get() = CameraColors.Accent
+private val Glass: Color get() = CameraColors.Glass
+private val Muted: Color get() = CameraColors.Muted
 
 @Composable
 fun CameraScreen(
@@ -265,6 +269,7 @@ fun CameraScreen(
     locationStatus: String = "Off",
     onLocationEnabledChanged: (Boolean) -> Unit = { onPreferencesChanged(preferences.copy(saveLocation = it)) },
     onCameraVisibilityChanged: (Boolean) -> Unit = {},
+    onRawSourceActive: (Boolean) -> Unit = {},
     onCropPreviewChanged: (com.unspektrawesome.capture.PhotoCrop?) -> Unit = {},
     viewfinderSurfaceAspectRatio: Float = viewfinderAspectRatio,
     cropTransitionRevision: Long = 0L,
@@ -306,6 +311,350 @@ fun CameraScreen(
     onStopVideo: () -> Unit = {},
     viewfinder: @Composable BoxScope.() -> Unit,
 ) {
+    // The content is a separate function so that neither part grows past the size Android compiles ahead of time.
+    CameraScreenContent(CameraScreenInputs(
+        cameras = cameras,
+        selectedLensId = selectedLensId,
+        preferences = preferences,
+        status = status,
+        vulkanDiagnostics = vulkanDiagnostics,
+        rawImportCapabilities = rawImportCapabilities,
+        spektraRepository = spektraRepository,
+        hasCameraPermission = hasCameraPermission,
+        onRequestCameraPermission = onRequestCameraPermission,
+        onLensSelected = onLensSelected,
+        onPreferencesChanged = onPreferencesChanged,
+        onShutter = onShutter,
+        onLockedRecording = onLockedRecording,
+        controlsLocked = controlsLocked,
+        onControlsLockChanged = onControlsLockChanged,
+        onStartRecording = onStartRecording,
+        onOpenGallery = onOpenGallery,
+        onOpenGalleryOverview = onOpenGalleryOverview,
+        viewfinderAspectRatio = viewfinderAspectRatio,
+        controlRotationDegrees = controlRotationDegrees,
+        lensSwitching = lensSwitching,
+        deviceRotationDegrees = deviceRotationDegrees,
+        startupLoading = startupLoading,
+        captureBusy = captureBusy,
+        captureInProgress = captureInProgress,
+        captureFeedback = captureFeedback,
+        shutterFeedbackId = shutterFeedbackId,
+        onManageCaptureQueue = onManageCaptureQueue,
+        lastPhotoUri = lastPhotoUri,
+        tapMeteringStatus = tapMeteringStatus,
+        exposureMeteringStatus = exposureMeteringStatus,
+        trackedFace = trackedFace,
+        onExposurePointChanged = onExposurePointChanged,
+        onFocusPointChanged = onFocusPointChanged,
+        onClearExposurePoint = onClearExposurePoint,
+        onViewfinderTap = onViewfinderTap,
+        cameraControls = cameraControls,
+        onExposureCompensationChanged = onExposureCompensationChanged,
+        onAutoExposure = onAutoExposure,
+        onIsoChanged = onIsoChanged,
+        onExposureTimeChanged = onExposureTimeChanged,
+        onAutoFocus = onAutoFocus,
+        onRestartPassiveFocus = onRestartPassiveFocus,
+        onFocusDistanceChanged = onFocusDistanceChanged,
+        onFocusPeakingVisibilityChanged = onFocusPeakingVisibilityChanged,
+        focusLoupeStatus = focusLoupeStatus,
+        onFocusLoupeChanged = onFocusLoupeChanged,
+        onAutoWhiteBalance = onAutoWhiteBalance,
+        onWhiteBalanceTemperatureChanged = onWhiteBalanceTemperatureChanged,
+        viewfinderSpektraEnabled = viewfinderSpektraEnabled,
+        onViewfinderSpektraChanged = onViewfinderSpektraChanged,
+        modeSwipeHintPending = modeSwipeHintPending,
+        onModeSwipeHintFinished = onModeSwipeHintFinished,
+        guideStep = guideStep,
+        onGuideStepChanged = onGuideStepChanged,
+        processingGuideStep = processingGuideStep,
+        onProcessingGuideStepChanged = onProcessingGuideStepChanged,
+        videoGuideStep = videoGuideStep,
+        onVideoGuideStepChanged = onVideoGuideStepChanged,
+        onOpenGalleryGuide = onOpenGalleryGuide,
+        onCheckForUpdates = onCheckForUpdates,
+        updateDialogVisible = updateDialogVisible,
+        lensSessionRecovery = lensSessionRecovery,
+        onCancelLensSessionRetries = onCancelLensSessionRetries,
+        onRetryLensSession = onRetryLensSession,
+        onHardwareShutterChanged = onHardwareShutterChanged,
+        onHardwareControlsChanged = onHardwareControlsChanged,
+        locationStatus = locationStatus,
+        onLocationEnabledChanged = onLocationEnabledChanged,
+        onCameraVisibilityChanged = onCameraVisibilityChanged,
+        onRawSourceActive = onRawSourceActive,
+        onCropPreviewChanged = onCropPreviewChanged,
+        viewfinderSurfaceAspectRatio = viewfinderSurfaceAspectRatio,
+        cropTransitionRevision = cropTransitionRevision,
+        onCropTransitionFinished = onCropTransitionFinished,
+        onAutoLensDiscovery = onAutoLensDiscovery,
+        manualLensProfilesRequest = manualLensProfilesRequest,
+        cropOutputSize = cropOutputSize,
+        readPreviewPerformance = readPreviewPerformance,
+        readHistogram = readHistogram,
+        onIsoPriority = onIsoPriority,
+        onShutterPriority = onShutterPriority,
+        onApplyLongShutter = onApplyLongShutter,
+        onCancelLongShutter = onCancelLongShutter,
+        captureExposureTimeNs = captureExposureTimeNs,
+        captureExposureStartedAtMs = captureExposureStartedAtMs,
+        spektraAeFeedbackId = spektraAeFeedbackId,
+        videoState = videoState,
+        burstState = burstState,
+        panoramaState = panoramaState,
+        onPanoramaModeChanged = onPanoramaModeChanged,
+        onPanoramaExportLater = onPanoramaExportLater,
+        onPanoramaProjection = onPanoramaProjection,
+        onPanoramaAuto = onPanoramaAuto,
+        onGridAimRadiusChanged = onGridAimRadiusChanged,
+        onStopPanorama = onStopPanorama,
+        onBurstModeChanged = onBurstModeChanged,
+        onVideoModeChanged = onVideoModeChanged,
+        onVideoDownscaleChanged = onVideoDownscaleChanged,
+        onVideoBitrateChanged = onVideoBitrateChanged,
+        onVideoFrameRateChanged = onVideoFrameRateChanged,
+        onCaptureGyroChanged = onCaptureGyroChanged,
+        onLiveStabilizationChanged = onLiveStabilizationChanged,
+        onVideoChromaDenoiseChanged = onVideoChromaDenoiseChanged,
+        onVideoChromaDenoiseStrengthChanged = onVideoChromaDenoiseStrengthChanged,
+        onVideoHotPixelRemovalChanged = onVideoHotPixelRemovalChanged,
+        onStabilizationSettingsChanged = onStabilizationSettingsChanged,
+        onVideoOisChanged = onVideoOisChanged,
+        onCheckLensFrameRates = onCheckLensFrameRates,
+        onStopVideo = onStopVideo,
+        viewfinder = viewfinder,
+    ))
+}
+
+/** The inputs of [CameraScreen], handed to its content in one piece. */
+private class CameraScreenInputs(
+    @JvmField val cameras: List<CameraDescriptor>,
+    @JvmField val selectedLensId: String?,
+    @JvmField val preferences: CameraPreferences,
+    @JvmField val status: String,
+    @JvmField val vulkanDiagnostics: String,
+    @JvmField val rawImportCapabilities: Map<RawImportStreamKey, RawImportCapability>,
+    @JvmField val spektraRepository: SpektraStateRepository,
+    @JvmField val hasCameraPermission: Boolean,
+    @JvmField val onRequestCameraPermission: () -> Unit,
+    @JvmField val onLensSelected: (String) -> Unit,
+    @JvmField val onPreferencesChanged: (CameraPreferences) -> Unit,
+    @JvmField val onShutter: () -> Unit,
+    @JvmField val onLockedRecording: () -> Unit,
+    @JvmField val controlsLocked: Boolean,
+    @JvmField val onControlsLockChanged: (Boolean) -> Unit,
+    @JvmField val onStartRecording: () -> Boolean,
+    @JvmField val onOpenGallery: () -> Unit,
+    @JvmField val onOpenGalleryOverview: () -> Unit,
+    @JvmField val viewfinderAspectRatio: Float,
+    @JvmField val controlRotationDegrees: Float,
+    @JvmField val lensSwitching: Boolean,
+    @JvmField val deviceRotationDegrees: Float,
+    @JvmField val startupLoading: Boolean,
+    @JvmField val captureBusy: Boolean,
+    @JvmField val captureInProgress: Boolean,
+    @JvmField val captureFeedback: CaptureFeedback?,
+    @JvmField val shutterFeedbackId: Long,
+    @JvmField val onManageCaptureQueue: (() -> Unit)?,
+    @JvmField val lastPhotoUri: android.net.Uri?,
+    @JvmField val tapMeteringStatus: TapMeteringStatus,
+    @JvmField val exposureMeteringStatus: TapMeteringStatus,
+    @JvmField val trackedFace: com.unspektrawesome.preview.TrackedFaceBox?,
+    @JvmField val onExposurePointChanged: (Float, Float) -> Unit,
+    @JvmField val onFocusPointChanged: (Float, Float) -> Unit,
+    @JvmField val onClearExposurePoint: () -> Unit,
+    @JvmField val onViewfinderTap: (Float, Float) -> Unit,
+    @JvmField val cameraControls: CameraControlState,
+    @JvmField val onExposureCompensationChanged: (Int) -> Boolean,
+    @JvmField val onAutoExposure: () -> Boolean,
+    @JvmField val onIsoChanged: (Int) -> Boolean,
+    @JvmField val onExposureTimeChanged: (Long) -> Boolean,
+    @JvmField val onAutoFocus: () -> Boolean,
+    @JvmField val onRestartPassiveFocus: () -> Boolean,
+    @JvmField val onFocusDistanceChanged: (Float) -> Boolean,
+    @JvmField val onFocusPeakingVisibilityChanged: (Boolean) -> Unit,
+    @JvmField val focusLoupeStatus: com.unspektrawesome.preview.FocusLoupeStatus,
+    @JvmField val onFocusLoupeChanged: (com.unspektrawesome.preview.FocusLoupeRequest?) -> Unit,
+    @JvmField val onAutoWhiteBalance: () -> Boolean,
+    @JvmField val onWhiteBalanceTemperatureChanged: (Int) -> Boolean,
+    @JvmField val viewfinderSpektraEnabled: Boolean,
+    @JvmField val onViewfinderSpektraChanged: (Boolean) -> Unit,
+    @JvmField val modeSwipeHintPending: Boolean,
+    @JvmField val onModeSwipeHintFinished: () -> Unit,
+    @JvmField val guideStep: Int,
+    @JvmField val onGuideStepChanged: (Int) -> Unit,
+    @JvmField val processingGuideStep: Int,
+    @JvmField val onProcessingGuideStepChanged: (Int) -> Unit,
+    @JvmField val videoGuideStep: Int,
+    @JvmField val onVideoGuideStepChanged: (Int) -> Unit,
+    @JvmField val onOpenGalleryGuide: () -> Unit,
+    @JvmField val onCheckForUpdates: (() -> Unit)?,
+    @JvmField val updateDialogVisible: Boolean,
+    @JvmField val lensSessionRecovery: com.unspektrawesome.preview.LensSessionRecoveryStatus?,
+    @JvmField val onCancelLensSessionRetries: () -> Unit,
+    @JvmField val onRetryLensSession: () -> Unit,
+    @JvmField val onHardwareShutterChanged: ((() -> Unit)?) -> Unit,
+    @JvmField val onHardwareControlsChanged: (((com.unspektrawesome.controls.ControlAction, Int) -> Unit)?) -> Unit,
+    @JvmField val locationStatus: String,
+    @JvmField val onLocationEnabledChanged: (Boolean) -> Unit,
+    @JvmField val onCameraVisibilityChanged: (Boolean) -> Unit,
+    @JvmField val onRawSourceActive: (Boolean) -> Unit,
+    @JvmField val onCropPreviewChanged: (com.unspektrawesome.capture.PhotoCrop?) -> Unit,
+    @JvmField val viewfinderSurfaceAspectRatio: Float,
+    @JvmField val cropTransitionRevision: Long,
+    @JvmField val onCropTransitionFinished: (Long) -> Unit,
+    @JvmField val onAutoLensDiscovery: (() -> Unit)?,
+    @JvmField val manualLensProfilesRequest: Int,
+    @JvmField val cropOutputSize: (com.unspektrawesome.capture.PhotoCrop) -> com.unspektrawesome.camera.Size2d?,
+    @JvmField val readPreviewPerformance: () -> com.unspektrawesome.preview.PreviewPerformance,
+    @JvmField val readHistogram: suspend (Float, Float) -> com.unspektrawesome.preview.RgbHistogram?,
+    @JvmField val onIsoPriority: () -> Boolean,
+    @JvmField val onShutterPriority: () -> Boolean,
+    @JvmField val onApplyLongShutter: () -> Boolean,
+    @JvmField val onCancelLongShutter: () -> Boolean,
+    @JvmField val captureExposureTimeNs: Long,
+    @JvmField val captureExposureStartedAtMs: Long?,
+    @JvmField val spektraAeFeedbackId: Int,
+    @JvmField val videoState: com.unspektrawesome.video.VideoRecordingState,
+    @JvmField val burstState: com.unspektrawesome.burst.BurstStatus,
+    @JvmField val panoramaState: com.unspektrawesome.panorama.PanoramaState,
+    @JvmField val onPanoramaModeChanged: (Boolean, Boolean) -> Unit,
+    @JvmField val onPanoramaExportLater: (Boolean) -> Unit,
+    @JvmField val onPanoramaProjection: (com.unspektrawesome.panorama.PanoramaProjection) -> Unit,
+    @JvmField val onPanoramaAuto: () -> Unit,
+    @JvmField val onGridAimRadiusChanged: (Double) -> Unit,
+    @JvmField val onStopPanorama: () -> Unit,
+    @JvmField val onBurstModeChanged: (Boolean) -> Unit,
+    @JvmField val onVideoModeChanged: (Boolean) -> Unit,
+    @JvmField val onVideoDownscaleChanged: (com.unspektrawesome.video.VideoDownscale) -> Unit,
+    @JvmField val onVideoBitrateChanged: (Int) -> Unit,
+    @JvmField val onVideoFrameRateChanged: (Int?) -> Unit,
+    @JvmField val onCaptureGyroChanged: (Boolean) -> Unit,
+    @JvmField val onLiveStabilizationChanged: (Boolean) -> Unit,
+    @JvmField val onVideoChromaDenoiseChanged: (Boolean) -> Unit,
+    @JvmField val onVideoChromaDenoiseStrengthChanged: (Float) -> Unit,
+    @JvmField val onVideoHotPixelRemovalChanged: (Boolean) -> Unit,
+    @JvmField val onStabilizationSettingsChanged: (com.unspektrawesome.video.LiveStabilizationSettings) -> Unit,
+    @JvmField val onVideoOisChanged: (Boolean) -> Unit,
+    @JvmField val onCheckLensFrameRates: LensFrameRateCheck?,
+    @JvmField val onStopVideo: () -> Unit,
+    @JvmField val viewfinder: @Composable BoxScope.() -> Unit,
+)
+
+@Composable
+private fun CameraScreenContent(inputs: CameraScreenInputs) {
+    val cameras = inputs.cameras
+    val selectedLensId = inputs.selectedLensId
+    val preferences = inputs.preferences
+    val status = inputs.status
+    val vulkanDiagnostics = inputs.vulkanDiagnostics
+    val rawImportCapabilities = inputs.rawImportCapabilities
+    val spektraRepository = inputs.spektraRepository
+    val hasCameraPermission = inputs.hasCameraPermission
+    val onRequestCameraPermission = inputs.onRequestCameraPermission
+    val onLensSelected = inputs.onLensSelected
+    val onPreferencesChanged = inputs.onPreferencesChanged
+    val onShutter = inputs.onShutter
+    val onLockedRecording = inputs.onLockedRecording
+    val controlsLocked = inputs.controlsLocked
+    val onControlsLockChanged = inputs.onControlsLockChanged
+    val onStartRecording = inputs.onStartRecording
+    val onOpenGallery = inputs.onOpenGallery
+    val onOpenGalleryOverview = inputs.onOpenGalleryOverview
+    val viewfinderAspectRatio = inputs.viewfinderAspectRatio
+    val controlRotationDegrees = inputs.controlRotationDegrees
+    val lensSwitching = inputs.lensSwitching
+    val deviceRotationDegrees = inputs.deviceRotationDegrees
+    val startupLoading = inputs.startupLoading
+    val captureBusy = inputs.captureBusy
+    val captureInProgress = inputs.captureInProgress
+    val captureFeedback = inputs.captureFeedback
+    val shutterFeedbackId = inputs.shutterFeedbackId
+    val onManageCaptureQueue = inputs.onManageCaptureQueue
+    val lastPhotoUri = inputs.lastPhotoUri
+    val tapMeteringStatus = inputs.tapMeteringStatus
+    val exposureMeteringStatus = inputs.exposureMeteringStatus
+    val trackedFace = inputs.trackedFace
+    val onExposurePointChanged = inputs.onExposurePointChanged
+    val onFocusPointChanged = inputs.onFocusPointChanged
+    val onClearExposurePoint = inputs.onClearExposurePoint
+    val onViewfinderTap = inputs.onViewfinderTap
+    val cameraControls = inputs.cameraControls
+    val onExposureCompensationChanged = inputs.onExposureCompensationChanged
+    val onAutoExposure = inputs.onAutoExposure
+    val onIsoChanged = inputs.onIsoChanged
+    val onExposureTimeChanged = inputs.onExposureTimeChanged
+    val onAutoFocus = inputs.onAutoFocus
+    val onRestartPassiveFocus = inputs.onRestartPassiveFocus
+    val onFocusDistanceChanged = inputs.onFocusDistanceChanged
+    val onFocusPeakingVisibilityChanged = inputs.onFocusPeakingVisibilityChanged
+    val focusLoupeStatus = inputs.focusLoupeStatus
+    val onFocusLoupeChanged = inputs.onFocusLoupeChanged
+    val onAutoWhiteBalance = inputs.onAutoWhiteBalance
+    val onWhiteBalanceTemperatureChanged = inputs.onWhiteBalanceTemperatureChanged
+    val viewfinderSpektraEnabled = inputs.viewfinderSpektraEnabled
+    val onViewfinderSpektraChanged = inputs.onViewfinderSpektraChanged
+    val modeSwipeHintPending = inputs.modeSwipeHintPending
+    val onModeSwipeHintFinished = inputs.onModeSwipeHintFinished
+    val guideStep = inputs.guideStep
+    val onGuideStepChanged = inputs.onGuideStepChanged
+    val processingGuideStep = inputs.processingGuideStep
+    val onProcessingGuideStepChanged = inputs.onProcessingGuideStepChanged
+    val videoGuideStep = inputs.videoGuideStep
+    val onVideoGuideStepChanged = inputs.onVideoGuideStepChanged
+    val onOpenGalleryGuide = inputs.onOpenGalleryGuide
+    val onCheckForUpdates = inputs.onCheckForUpdates
+    val updateDialogVisible = inputs.updateDialogVisible
+    val lensSessionRecovery = inputs.lensSessionRecovery
+    val onCancelLensSessionRetries = inputs.onCancelLensSessionRetries
+    val onRetryLensSession = inputs.onRetryLensSession
+    val onHardwareShutterChanged = inputs.onHardwareShutterChanged
+    val onHardwareControlsChanged = inputs.onHardwareControlsChanged
+    val locationStatus = inputs.locationStatus
+    val onLocationEnabledChanged = inputs.onLocationEnabledChanged
+    val onCameraVisibilityChanged = inputs.onCameraVisibilityChanged
+    val onRawSourceActive = inputs.onRawSourceActive
+    val onCropPreviewChanged = inputs.onCropPreviewChanged
+    val viewfinderSurfaceAspectRatio = inputs.viewfinderSurfaceAspectRatio
+    val cropTransitionRevision = inputs.cropTransitionRevision
+    val onCropTransitionFinished = inputs.onCropTransitionFinished
+    val onAutoLensDiscovery = inputs.onAutoLensDiscovery
+    val manualLensProfilesRequest = inputs.manualLensProfilesRequest
+    val cropOutputSize = inputs.cropOutputSize
+    val readPreviewPerformance = inputs.readPreviewPerformance
+    val readHistogram = inputs.readHistogram
+    val onIsoPriority = inputs.onIsoPriority
+    val onShutterPriority = inputs.onShutterPriority
+    val onApplyLongShutter = inputs.onApplyLongShutter
+    val onCancelLongShutter = inputs.onCancelLongShutter
+    val captureExposureTimeNs = inputs.captureExposureTimeNs
+    val captureExposureStartedAtMs = inputs.captureExposureStartedAtMs
+    val spektraAeFeedbackId = inputs.spektraAeFeedbackId
+    val videoState = inputs.videoState
+    val burstState = inputs.burstState
+    val panoramaState = inputs.panoramaState
+    val onPanoramaModeChanged = inputs.onPanoramaModeChanged
+    val onPanoramaExportLater = inputs.onPanoramaExportLater
+    val onPanoramaProjection = inputs.onPanoramaProjection
+    val onPanoramaAuto = inputs.onPanoramaAuto
+    val onGridAimRadiusChanged = inputs.onGridAimRadiusChanged
+    val onStopPanorama = inputs.onStopPanorama
+    val onBurstModeChanged = inputs.onBurstModeChanged
+    val onVideoModeChanged = inputs.onVideoModeChanged
+    val onVideoDownscaleChanged = inputs.onVideoDownscaleChanged
+    val onVideoBitrateChanged = inputs.onVideoBitrateChanged
+    val onVideoFrameRateChanged = inputs.onVideoFrameRateChanged
+    val onCaptureGyroChanged = inputs.onCaptureGyroChanged
+    val onLiveStabilizationChanged = inputs.onLiveStabilizationChanged
+    val onVideoChromaDenoiseChanged = inputs.onVideoChromaDenoiseChanged
+    val onVideoChromaDenoiseStrengthChanged = inputs.onVideoChromaDenoiseStrengthChanged
+    val onVideoHotPixelRemovalChanged = inputs.onVideoHotPixelRemovalChanged
+    val onStabilizationSettingsChanged = inputs.onStabilizationSettingsChanged
+    val onVideoOisChanged = inputs.onVideoOisChanged
+    val onCheckLensFrameRates = inputs.onCheckLensFrameRates
+    val onStopVideo = inputs.onStopVideo
+    val viewfinder = inputs.viewfinder
     val cameraView = androidx.compose.ui.platform.LocalView.current
     val cameraHaptics = rememberCameraHaptics(enabled = !videoState.enabled && !videoState.busy)
     val recordingInProgress = videoState.phase == com.unspektrawesome.video.VideoPhase.STARTING ||
@@ -381,8 +730,11 @@ fun CameraScreen(
         onProcessingGuideStepChanged(CAMERA_PROCESSING_GUIDE_STEPS)
         onOpenGalleryGuide()
     }
+    // Set when Settings is opened from a lens's profile list, so it starts on the Lens Profiles page.
+    var settingsOnLensProfiles by rememberSaveable { mutableStateOf(false) }
     fun closeSettings() {
         settingsVisible = false
+        settingsOnLensProfiles = false
         if (processingGuideActive && processingGuideStep in 1..2) onProcessingGuideStepChanged(3)
     }
     var recoveryDismissed by remember(lensSessionRecovery, selectedLensId, preferences.activeLensProfileId) {
@@ -392,7 +744,8 @@ fun CameraScreen(
     val visibleFeedback = if (showLensFailureCard) CaptureFeedback(CaptureFeedbackKind.Error,
         "Camera ${lensSessionRecovery.lensName} failed to start", "Details") else captureFeedback
     val bannerFeedback = visibleFeedback?.takeIf { it.requiresAttention }
-    if (lensSessionRecovery != null && !settingsVisible && !recoveryDismissed) {
+    val lensRecoveryDialogVisible = lensSessionRecovery != null && !settingsVisible && !recoveryDismissed
+    if (lensRecoveryDialogVisible) {
         LensSessionRecoveryDialog(lensSessionRecovery,
             onCancel = onCancelLensSessionRetries,
             onRetry = onRetryLensSession,
@@ -413,6 +766,12 @@ fun CameraScreen(
         }
     }
     val spektra by spektraRepository.state.collectAsState()
+    // The editor's picture source. RAW stops the camera; leaving the editor always returns to the viewfinder.
+    val rawSource = rememberRawSourceState(spektraRepository)
+    val rawSourceActive = rawSource.raw
+    LaunchedEffect(rawSourceActive) { onRawSourceActive(rawSourceActive) }
+    DisposableEffect(Unit) { onDispose { onRawSourceActive(false) } }
+    LaunchedEffect(advancedSpektraVisible) { if (!advancedSpektraVisible && rawSource.raw) rawSource.live() }
     var showSpektraAeFeedback by remember { mutableStateOf(false) }
     val accessibilityManager = LocalAccessibilityManager.current
     LaunchedEffect(spektraAeFeedbackId) {
@@ -472,6 +831,32 @@ fun CameraScreen(
     val loupeOnTap = loupeSelected && preferences.loupeOnTap && cameraControls.autoFocus && loupeControlsFree
     // While focusing manually with the loupe, a tap chooses the point to magnify instead of metering.
     var loupeTargetRequest by remember { mutableStateOf<LoupeTargetRequest?>(null) }
+    // The look when the editor opened or was last saved as a profile. Leaving with a different look asks first.
+    var editorBaseline by rememberSaveable { mutableStateOf<String?>(null) }
+    LaunchedEffect(advancedSpektraVisible) {
+        editorBaseline = if (!advancedSpektraVisible) null
+            else editorBaseline ?: spektraRepository.state.value.params.toJsonObject().toString()
+    }
+    val editorBaselineParams = remember(editorBaseline) {
+        editorBaseline?.let { runCatching { SpektraFilmParams.fromJson(org.json.JSONObject(it)) }.getOrNull() }
+    }
+    var confirmLeaveEditor by rememberSaveable { mutableStateOf(false) }
+    // A swipe down closes the whole look drawer once leaving is confirmed; Back returns to the look cards.
+    var leaveClosesDrawer by rememberSaveable { mutableStateOf(false) }
+    fun leaveEditor(closeDrawer: Boolean = false) {
+        advancedSpektraVisible = false
+        if (closeDrawer) setSpektraVisible(false)
+        if (cameraGuide == CameraGuideStep.SAVE_PROFILE) onGuideStepChanged(CameraGuideStep.SETTINGS.ordinal)
+    }
+    fun requestLeaveEditor(closeDrawer: Boolean = false) {
+        if (editorBaselineParams != null && editorBaselineParams != spektra.params) {
+            leaveClosesDrawer = closeDrawer
+            confirmLeaveEditor = true
+        } else leaveEditor(closeDrawer)
+    }
+    if (confirmLeaveEditor) LeaveEditorDialog(rotation = controlRotationDegrees,
+        onDismiss = { confirmLeaveEditor = false },
+        onLeave = { confirmLeaveEditor = false; leaveEditor(leaveClosesDrawer) })
     if (resetLookConfirmationVisible) {
         ResetLookDialog(
             rotation = controlRotationDegrees,
@@ -813,10 +1198,7 @@ fun CameraScreen(
             settingsVisible -> closeSettings()
             actionsVisible -> actionsVisible = false
             videoFramingVisible -> videoFramingVisible = false
-            advancedSpektraVisible -> {
-                advancedSpektraVisible = false
-                if (cameraGuide == CameraGuideStep.SAVE_PROFILE) onGuideStepChanged(CameraGuideStep.SETTINGS.ordinal)
-            }
+            advancedSpektraVisible -> requestLeaveEditor()
             activeCameraParameter != null -> activeCameraParameter = null
             else -> setSpektraVisible(false)
         }
@@ -831,14 +1213,15 @@ fun CameraScreen(
         } else {
             when {
                 videoFramingVisible -> videoFramingVisible = false
-                spektraVisible || advancedSpektraVisible -> setSpektraVisible(false)
+                advancedSpektraVisible -> requestLeaveEditor(closeDrawer = true)
+                spektraVisible -> setSpektraVisible(false)
                 activeCameraParameter != null -> activeCameraParameter = null
                 else -> actionsVisible = true
             }
         }
     }
     val filmSwipeEnabled = !settingsVisible && !compositionToolsOpen && !resetLookConfirmationVisible && !panoramaState.busy
-    BoxWithConstraints(Modifier.fillMaxSize().background(Color.Black)
+    BoxWithConstraints(Modifier.fillMaxSize().background(CameraColors.Background)
         .traceLensInput("screen") { "pending=$pendingLensSelection busy=$lensChangeBusy" }
         .pointerInput(controlRotationDegrees, filmSwipeEnabled, filmSwipeThreshold) {
             if (!filmSwipeEnabled) return@pointerInput
@@ -867,14 +1250,14 @@ fun CameraScreen(
         CompositionLocalProvider(LocalCameraRotation provides controlRotationDegrees,
             LocalCameraWindowRotation provides controlRotationDegrees,
             LocalHapticFeedback provides cameraHaptics,
-            LocalCameraControlBackground provides CameraColors.Background.copy(alpha = preferences.controlOpacity.coerceIn(0f, 1f))) {
+            LocalCameraControlBackground provides CameraColors.PictureShade.copy(alpha = preferences.controlOpacity.coerceIn(0f, 1f))) {
             CameraPageTransition(settingsVisible, Modifier.fillMaxSize(), order = { if (it) 1 else 0 }) { showSettings ->
             if (showSettings) {
                 BackHandler { closeSettings() }
                 OrientedLookPanel(abs(controlRotationDegrees) == 90f, controlRotationDegrees, Modifier.fillMaxSize()) {
                 CompositionLocalProvider(LocalCameraRotation provides 0f) {
                 CameraSettingsScreen(cameras, preferences, rawImportCapabilities, onPreferencesChanged,
-                    burstState = burstState,
+                    burstState = burstState, openOnLensProfiles = settingsOnLensProfiles,
                     onAutoLensDiscovery = onAutoLensDiscovery, onCheckLensFrameRates = onCheckLensFrameRates,
                     locationStatus = locationStatus, onLocationEnabledChanged = onLocationEnabledChanged,
                     onDismiss = ::closeSettings, onCheckForUpdates = onCheckForUpdates,
@@ -933,16 +1316,23 @@ fun CameraScreen(
                 val fontScale = LocalDensity.current.fontScale.coerceIn(1f, 2f)
                 val quickMenuControlsAlpha by animateFloatAsState(if (actionsVisible) 0f else 1f,
                     tween(180), label = "Quick menu control visibility")
+                // Phones open the profile editor as a sheet of its own over the picture, with the camera controls
+                // put away. Large screens keep it in the controls panel.
+                val phoneEditor = !splitLayout && advancedSpektraVisible
+                val dockEditor = splitLayout && advancedSpektraVisible
+                val editorProgress by animateFloatAsState(if (phoneEditor) 1f else 0f,
+                    tween(280, easing = FastOutSlowInEasing), label = "Profile editor sheet")
+                val chromeAlpha = 1f - editorProgress
                 val filmExpansion by animateFloatAsState(
-                    if (spektraVisible || advancedSpektraVisible) 1f else 0f,
+                    if (spektraVisible || dockEditor) 1f else 0f,
                     tween(220, easing = LinearOutSlowInEasing), label = "Film panel expansion")
-                var lastOpenPageWasEditor by remember { mutableStateOf(advancedSpektraVisible) }
+                var lastOpenPageWasEditor by remember { mutableStateOf(dockEditor) }
                 SideEffect {
-                    if (spektraVisible || advancedSpektraVisible) {
-                        lastOpenPageWasEditor = advancedSpektraVisible
+                    if (spektraVisible || dockEditor) {
+                        lastOpenPageWasEditor = dockEditor
                     }
                 }
-                val showEditorPage = if (spektraVisible || advancedSpektraVisible) advancedSpektraVisible else lastOpenPageWasEditor
+                val showEditorPage = if (spektraVisible || dockEditor) dockEditor else lastOpenPageWasEditor
                 val sliderExpansion by animateFloatAsState(
                     if (activeCameraParameter != null) 1f else 0f,
                     tween(260, easing = FastOutSlowInEasing), label = "Manual slider expansion")
@@ -951,7 +1341,8 @@ fun CameraScreen(
                 val phoneValueCount = if (cameraControls.customAe) 8 else 7
                 val manualCardHeight = manualValueRowHeight()
                 val manualRows = manualValueRows(maxWidth - splitSideWidth * 2 - 8.dp, LocalDensity.current.fontScale, phoneValueCount)
-                val manualBaseHeight = 6.dp + manualCardHeight * manualRows + 6.dp * (manualRows - 1)
+                // Room above the values and a gap under them before the capture modes.
+                val manualBaseHeight = 6.dp + manualCardHeight * manualRows + 6.dp * (manualRows - 1) + 6.dp
                 var manualRulerHeight by remember { mutableStateOf(74.dp) }
                 val manualSliderHeight = manualRulerHeight + 16.dp
                 val manualHeight = manualBaseHeight + manualSliderHeight * sliderExpansion
@@ -960,8 +1351,10 @@ fun CameraScreen(
                 var lensControlsTop by remember(density) { mutableStateOf<Dp?>(null) }
                 var measuredActionsHeight by remember { mutableStateOf(80.dp) }
                 var modeRailHeight by remember { mutableStateOf(44.dp) }
+                // The mode row's own height, kept while a manual slider folds it away.
+                var restingModeRailHeight by remember { mutableStateOf(44.dp) }
                 var measuredSelectorHeight by remember(maxWidth, fontScale, controlRotationDegrees) { mutableStateOf(160.dp) }
-                var measuredEditorHeight by remember(maxWidth, fontScale, controlRotationDegrees) { mutableStateOf(268.dp) }
+                var measuredEditorHeight by remember(maxWidth, fontScale, controlRotationDegrees) { mutableStateOf(spektraEditorPreferredHeight(fontScale)) }
                 val actionsHeight = if (splitLayout) 0.dp else measuredActionsHeight
                 var feedbackHeight by remember(density) { mutableStateOf(maxOf(48.dp, with(density) { 32.sp.toDp() } + 16.dp)) }
                 val showLongShutterNotice = (!cameraControls.autoExposure && cameraControls.selectedExposureTimeNs > 1_000_000_000L ||
@@ -969,16 +1362,26 @@ fun CameraScreen(
                     !actionsVisible && !compositionToolsOpen
                 val showFocusPeaking = focusPeakingActive && hasCameraPermission && !startupLoading &&
                     !lensSwitching && !actionsVisible && !compositionToolsOpen
-                val captureLift = 8.dp
+                // Phones keep the shutter row a little above the bottom edge, within easy reach of the thumb.
+                val captureLift = if (splitLayout) 8.dp else 6.dp
                 // Height of the side control columns. Wide screens give them the height below the top toolbar.
                 val splitColumnHeight = when {
                     !splitLayout -> 0.dp
                     wideSplit -> (maxHeight - captureLift - SPLIT_TOOLBAR_HEIGHT).coerceAtLeast(0.dp)
                     else -> (maxHeight * .3f).coerceIn(minOf(240.dp, maxHeight * .5f), maxHeight * .5f)
                 }
-                val panelCapacity = if (splitLayout) (maxHeight * .55f - modeRailHeight - 8.dp).coerceAtLeast(0.dp)
+                // On phones the mode switch folds away as the look drawer opens. Its height is taken from the
+                // drawer's progress, so both move together from the first frame.
+                // A manual slider folds it away the same way, from the slider's own progress, so the growing slider
+                // and the shrinking row add up to a smooth change instead of bobbing the controls up and down.
+                val railFold = if (splitLayout) 0f
+                    else maxOf(if (activeCameraParameter == null) filmExpansion else 0f, sliderExpansion)
+                val railFolding = railFold > 0f
+                val modeRowHeight = if (!splitLayout && !recordingInProgress) restingModeRailHeight * (1f - railFold)
+                    else modeRailHeight
+                val panelCapacity = if (splitLayout) (maxHeight * .55f - modeRowHeight - 8.dp).coerceAtLeast(0.dp)
                     else CameraLayout.panelCapacity(maxWidth.value, maxHeight.value,
-                    animatedAspectRatio, (actionsHeight + modeRailHeight).value, captureLift.value).dp
+                    animatedAspectRatio, (actionsHeight + modeRowHeight).value, captureLift.value).dp
                 val panoramaAnimation = rememberPanoramaCaptureAnimation(panoramaState)
                 val panoramaCapture = panoramaAnimation.visible
                 val panoramaDock = panoramaCapture && panoramaAnimation.state.grid == null
@@ -988,13 +1391,16 @@ fun CameraScreen(
                 val manualPanelHeight = minOf(manualHeight, panelCapacity)
                 val visibleManualHeight = manualPanelHeight * (1f - filmExpansion) * (1f - panoramaAnimation.progress)
                 val dockWidth = if (splitLayout) maxWidth - splitSideWidth * 2 else maxWidth
-                val editorHeight = minOf(if (landscape) 268.dp * fontScale.coerceAtMost(1.4f) else measuredEditorHeight, panelCapacity)
+                val editorHeight = minOf(if (landscape) spektraEditorPreferredHeight(fontScale) else measuredEditorHeight, panelCapacity)
                 val selectorHeight = minOf(measuredSelectorHeight, panelCapacity)
+                // Page changes inside the open drawer resize smoothly. While the drawer opens or closes it takes
+                // its measured height at once, so a late measurement cannot make it grow and then settle back.
                 val animatedFilmHeight by animateDpAsState(
                     if (showEditorPage) editorHeight else selectorHeight,
-                    tween(280, easing = FastOutSlowInEasing), label = "Profile editor height")
+                    if (filmExpansion >= 1f) tween(280, easing = FastOutSlowInEasing) else snap(),
+                    label = "Profile editor height")
                 val filmHeight = minOf(animatedFilmHeight, panelCapacity)
-                val dockContentHeight = actionsHeight + modeRailHeight + visibleManualHeight + filmHeight * filmExpansion + panoramaDockHeight
+                val dockContentHeight = actionsHeight + modeRowHeight + visibleManualHeight + filmHeight * filmExpansion + panoramaDockHeight
                 val stackedSplit = splitLayout && !wideSplit
                 val splitRailRow = 0.dp
                 val dockHeight = when {
@@ -1003,7 +1409,12 @@ fun CameraScreen(
                     else -> maxOf(splitColumnHeight + splitRailRow, dockContentHeight + 8.dp)
                 }
                 val freeHeight = maxHeight - dockHeight - captureLift
-                val collapsedPreviewHeight = maxHeight - actionsHeight - modeRailHeight - minOf(manualBaseHeight, panelCapacity) - captureLift
+                // Measured with the mode row's resting height, so opening a manual slider, which folds the row away,
+                // does not move the picture.
+                val restingPanelCapacity = if (splitLayout) panelCapacity else CameraLayout.panelCapacity(maxWidth.value,
+                    maxHeight.value, animatedAspectRatio, (actionsHeight + restingModeRailHeight).value, captureLift.value).dp
+                val collapsedPreviewHeight = maxHeight - actionsHeight - restingModeRailHeight -
+                    minOf(manualBaseHeight, restingPanelCapacity) - captureLift
                 val previewBehindControls by animateFloatAsState(if (!splitLayout && preferences.extendTallCropPreview && !panoramaState.busy) 1f else 0f,
                     tween(PANORAMA_TRANSITION_MILLIS, easing = FastOutSlowInEasing), label = "Preview behind controls")
                 val extendPreview = !splitLayout && !panoramaState.busy && preferences.extendTallCropPreview &&
@@ -1017,29 +1428,76 @@ fun CameraScreen(
                 val splitPreviewTop = if (splitLayout) SPLIT_TOOLBAR_HEIGHT else 0.dp
                 // A tall frame grows down to the bottom edge of the screen, but stays below the band at the top kept
                 // free for the front camera.
-                val previewTop = splitPreviewTop
+                // On phones the window starts just under the top bar, unless a tall crop fills the screen.
+                val phoneFrameTop = if (splitLayout) 0.dp else (56.dp - (with(density) {
+                    systemInsets.getTop(this).toDp() } * .4f).coerceAtMost(18.dp) + 4.dp) * (1f - previewExtension)
+                val previewTop = splitPreviewTop + phoneFrameTop
                 val topBand = with(density) { cameraInsets.getTop(this).toDp() }
                 val previewWidth = maxWidth - splitPreviewInset * 2 + (screenWidth - maxWidth) * previewExtension
-                val previewHeight = freeHeight - splitPreviewTop + (collapsedPreviewHeight - freeHeight) * previewBehindControls +
+                val previewHeight = freeHeight - previewTop + (collapsedPreviewHeight - freeHeight) * previewBehindControls +
                     (screenHeight - topBand - collapsedPreviewHeight) * previewExtension
                 val panoramaSideSpace = if (panoramaSidePreview) (panoramaPreviewSize + 8.dp) * panoramaAnimation.progress else 0.dp
-                val viewport = CameraLayout.fittedViewfinder(CameraArea(
+                val layoutViewport = CameraLayout.fittedViewfinder(CameraArea(
                     (previewLeft + if (panoramaSidePreview && controlRotationDegrees == 90f) panoramaSideSpace else 0.dp).value, previewTop.value,
                     (previewWidth - panoramaSideSpace).coerceAtLeast(1.dp).value, previewHeight.value), animatedAspectRatio)
                     // A near-square screen keeps the picture at the top and gives the space below it to the controls.
                     // A tall frame that runs behind the controls also starts right under the camera band.
+                    // On phones the window hangs from the top bar, with any spare height left below it.
                     .let {
-                        if (stackedSplit) it.copy(top = previewTop.value)
+                        if (stackedSplit || !splitLayout) it.copy(top = previewTop.value)
                         else it.copy(top = it.top + (previewTop.value - it.top) * previewExtension)
                     }
+                // With the phone editor open the picture fills the screen from the top edge down to just behind the
+                // sheet's rounded corners, cropped to fill.
+                val fullWidth = screenWidth
+                val topInsetDp = with(density) { cameraInsets.getTop(this).toDp() }
+                val bottomInsetDp = with(density) { cameraInsets.getBottom(this).toDp() }
+                val leftInsetDp = with(density) { cameraInsets.getLeft(this, direction).toDp() }
+                val editorSheetHeight = (screenHeight * EDITOR_SHEET_FRACTION).coerceAtMost(screenHeight - 120.dp)
+                val editorSheetTop = maxHeight + bottomInsetDp - editorSheetHeight
+                val viewport = if (editorProgress == 0f) layoutViewport else {
+                    val editorArea = CameraArea(-leftInsetDp.value, -topInsetDp.value, fullWidth.value,
+                        (editorSheetTop + EDITOR_SHEET_OVERLAP + topInsetDp).value)
+                    fun mix(from: Float, to: Float) = from + (to - from) * editorProgress
+                    CameraArea(mix(layoutViewport.left, editorArea.left), mix(layoutViewport.top, editorArea.top),
+                        mix(layoutViewport.width, editorArea.width), mix(layoutViewport.height, editorArea.height))
+                }
+                // Where the uncropped picture sits. A sideways tools menu is centered on it, whatever frame is chosen.
+                val nativeViewport = run {
+                    val extension = if (!splitLayout && !panoramaState.busy && preferences.extendTallCropPreview &&
+                        maxWidth / viewfinderSurfaceAspectRatio > collapsedPreviewHeight + .5.dp) 1f else 0f
+                    val left = with(density) { -cameraInsets.getLeft(this, direction).toDp() } * extension + splitPreviewInset
+                    val width = maxWidth - splitPreviewInset * 2 + (screenWidth - maxWidth) * extension
+                    val height = freeHeight - previewTop + (collapsedPreviewHeight - freeHeight) * previewBehindControls +
+                        (screenHeight - topBand - collapsedPreviewHeight) * extension
+                    CameraLayout.fittedViewfinder(CameraArea(left.value, previewTop.value, width.coerceAtLeast(1.dp).value,
+                        height.coerceAtLeast(1.dp).value), viewfinderSurfaceAspectRatio)
+                        .let { it.copy(top = it.top + (previewTop.value - it.top) * extension) }
+                }
                 val splitPanelTop = if (stackedSplit) (viewport.top + viewport.height).dp + 8.dp else freeHeight
                 val viewfinderBottom = splitPanelTop
                 val sideColumnTop = if (stackedSplit) splitPanelTop + splitRailRow else maxHeight - captureLift - splitColumnHeight
                 val sideColumnHeight = (maxHeight - captureLift - sideColumnTop).coerceAtLeast(0.dp)
                 val drawnDockHeight = if (stackedSplit) (maxHeight - captureLift - splitPanelTop).coerceAtLeast(0.dp) else dockHeight
+                val pictureBehindDock = layoutViewport.top + layoutViewport.height > freeHeight.value + .5f
+                // Decided from where the picture and the drawer end up, not from their animations, so the grey
+                // labels do not flash white while the drawer closes and the picture returns.
+                // Opening a control card makes the control area taller a frame before the picture moves, so for a
+                // moment the picture seems to reach behind the controls. Only an overlap that lasts counts.
+                val settledBehindDock by androidx.compose.runtime.produceState(pictureBehindDock, pictureBehindDock) {
+                    if (pictureBehindDock) kotlinx.coroutines.delay(250)
+                    value = pictureBehindDock
+                }
                 val dockOverlap by animateFloatAsState(
-                    if (viewport.top + viewport.height > freeHeight.value + .5f) 1f else 0f,
+                    if (settledBehindDock) 1f else 0f,
                     tween(220, easing = LinearOutSlowInEasing), label = "Preview dock transparency")
+                // Decided from where the drawer ends up, so the labels do not flash white while it closes: a closing
+                // drawer still covers the picture until it has shrunk, so the closed controls' height is used.
+                val closedDockHeight = dockHeight - filmHeight * filmExpansion
+                val pictureBehindClosedDock = layoutViewport.top + layoutViewport.height >
+                    (maxHeight - closedDockHeight - captureLift).value + .5f
+                val controlsOverPicture = !splitLayout && settledBehindDock && pictureBehindDock && pictureBehindClosedDock &&
+                    !(spektraVisible || dockEditor)
                 // On phones the picture behind the controls gets a shade, as strong as the control opacity setting.
                 val phoneShade = if (splitLayout) 0f else dockOverlap * preferences.controlOpacity.coerceIn(0f, 1f)
                 val systemBottom = systemInsets.getBottom(density)
@@ -1052,8 +1510,9 @@ fun CameraScreen(
                         viewfinder()
                     }
                 }
-                CameraViewport(Modifier.offset(viewport.left.dp, viewport.top.dp).wrapContentSize(Alignment.TopStart, unbounded = true)
-                    .size(viewport.width.dp, viewport.height.dp).testTag("Camera viewport")
+                // The picture's guides, touch targets and overlays step aside while the phone editor is open.
+                if (editorProgress < 1f) CameraViewport(Modifier.offset(viewport.left.dp, viewport.top.dp).wrapContentSize(Alignment.TopStart, unbounded = true)
+                    .size(viewport.width.dp, viewport.height.dp).graphicsLayer { alpha = chromeAlpha }.testTag("Camera viewport")
                     .cameraModeGestures(captureMode, controlRotationDegrees, modeSwipeEnabled, preferences.modeSwipeEnabled, changeCaptureMode)) {
                     CompositionGuides(preferences.compositionGrid, preferences.horizonEnabled && !actionsVisible,
                         deviceRotationDegrees, visible = !panoramaCapture && panoramaState.grid == null)
@@ -1116,6 +1575,8 @@ fun CameraScreen(
                     LensSwitchLoadingOverlay(
                         lensSwitching || startupLoading,
                         coverPreview = startupLoading,
+                        // The lens recovery dialog shows its own progress ring.
+                        showSpinner = !lensRecoveryDialogVisible,
                     )
                     Box(Modifier.fillMaxSize().graphicsLayer { alpha = shutterFlash.value * .5f }.background(Color.Black))
                     CameraModeOverlay(captureMode, controlRotationDegrees, enabled = !panoramaCapture)
@@ -1154,8 +1615,9 @@ fun CameraScreen(
                     { if (it.lensRole == LensRole.MAIN) 0 else 1 },
                     { it.relativeZoom?.let { zoom -> abs(zoom - 1f) } ?: Float.MAX_VALUE },
                 )) else frontCamera
-                CameraDock(
-                    Modifier.align(Alignment.BottomCenter).offset(y = -captureLift).width(dockWidth).height(drawnDockHeight).testTag("Camera dock")
+                if (editorProgress < 1f) CameraDock(
+                    Modifier.align(Alignment.BottomCenter).offset(y = -captureLift).width(dockWidth).height(drawnDockHeight)
+                        .graphicsLayer { alpha = chromeAlpha }.testTag("Camera dock")
                         // The shade carries on below the controls to the bottom of the screen, so no strip of
                         // picture between the controls and the screen edge is left unshaded.
                         .then(if (phoneShade > 0f) Modifier.drawBehind {
@@ -1165,9 +1627,34 @@ fun CameraScreen(
                                 1f to Color.Black.copy(alpha = phoneShade), endY = size.height),
                                 size = androidx.compose.ui.geometry.Size(size.width, size.height + below))
                         } else Modifier)
+                        // Phones put the controls on the same paper as the look drawer, down to the screen edge,
+                        // leaving the drawer's rounded top corners clear while it opens. With the drawer closed the
+                        // paper also fills the spare space between the picture and the controls.
+                        .then(if (splitLayout) Modifier.background(remember(dockOverlap) { CameraColors.viewfinderDockBackground(dockOverlap) })
+                            else Modifier.drawBehind {
+                                val fill = 1f - dockOverlap
+                                if (fill > 0f) {
+                                    val gap = (maxHeight - captureLift - drawnDockHeight - (viewport.top + viewport.height).dp)
+                                        .coerceAtLeast(0.dp).toPx()
+                                    val top = 26.dp.toPx() * filmExpansion - gap * (1f - filmExpansion)
+                                    val below = (captureLift + 96.dp).toPx()
+                                    drawRect(CameraColors.Sheet.copy(alpha = fill), Offset(0f, top),
+                                        androidx.compose.ui.geometry.Size(size.width, size.height - top + below))
+                                }
+                            })
+                        // On phones the open look drawer's sheet runs on under the controls to the screen edge,
+                        // drawn over the controls' own background so the band below them matches.
+                        // It starts below the sheet's rounded top corners.
+                        .then(if (!splitLayout && filmExpansion > 0f) Modifier.drawBehind {
+                            val top = 26.dp.toPx()
+                            val below = (captureLift + 96.dp).toPx()
+                            drawRect(CameraColors.Sheet.copy(alpha = filmExpansion), Offset(0f, top),
+                                androidx.compose.ui.geometry.Size(size.width, size.height - top + below))
+                        } else Modifier)
                         .clip(androidx.compose.ui.graphics.RectangleShape)
-                        .background(remember(dockOverlap) { CameraColors.viewfinderDockBackground(dockOverlap) })
                         .pointerInput(Unit) { detectTapGestures(onTap = {}) },
+                    // The open look drawer's sheet lies under the phone controls, so they read as on paper.
+                    overPicture = controlsOverPicture,
                 ) {
                     // The free space shows the last photo, and makes way while looks and processing are open.
                     if (stackedSplit) LastPhotoPreview(lastPhotoUri, {
@@ -1181,16 +1668,25 @@ fun CameraScreen(
                         Modifier.fillMaxWidth().height(panoramaDockHeight).graphicsLayer {
                             alpha = panoramaAnimation.progress
                             translationY = 12.dp.toPx() * (1f - panoramaAnimation.progress)
-                        })
+                        }, cardWidth = viewport.width.dp)
                     if (spektraVisible || advancedSpektraVisible || filmExpansion > 0f) Box(
                         Modifier.fillMaxWidth().height(filmHeight * filmExpansion).clipToBounds()
-                            .graphicsLayer { alpha = filmExpansion }
-                            // Over the picture the film menu keeps the controls' own shade instead of adding a darker layer.
-                            .background(remember(dockOverlap) { CameraColors.viewfinderDockBackground(dockOverlap) }),
+                            // The phone sheet slides open solid; fading it as a layer would make the card shadows
+                            // and the selected glow pop in only when the fade ends.
+                            .then(if (splitLayout) Modifier.graphicsLayer { alpha = filmExpansion } else Modifier)
+                            // On phones the look drawer is a paper sheet with a grab handle, even over the picture.
+                            // Large screens keep the controls' own shade.
+                            .then(if (splitLayout) Modifier.background(remember(dockOverlap) { CameraColors.viewfinderDockBackground(dockOverlap) })
+                                else Modifier.paperRaised(LookSheetShape, CameraColors.Sheet, 0.dp, OverPicture.SOLID)
+                                    .drawBehind {
+                                        val grab = androidx.compose.ui.geometry.Size(32.dp.toPx(), 4.dp.toPx())
+                                        drawRoundRect(CameraColors.Track, Offset((size.width - grab.width) / 2, 8.dp.toPx()), grab,
+                                            androidx.compose.ui.geometry.CornerRadius(grab.height / 2))
+                                    }.padding(top = LookSheetHandleSpace)),
                     ) {
-                        // Over the picture the film menu's text gets the same white, outlined look as the other controls.
+                        // Over the picture the large-screen film menu's text gets the white, outlined look of the other controls.
                         androidx.compose.runtime.CompositionLocalProvider(
-                            com.unspektrawesome.language.LocalTextOverPicture provides (phoneShade > 0f)) {
+                            com.unspektrawesome.language.LocalTextOverPicture provides (splitLayout && phoneShade > 0f)) {
                         CameraPageTransition(showEditorPage, Modifier.fillMaxSize(), order = { if (it) 1 else 0 }) { showEditor ->
                         if (showEditor) {
                             OrientedLookPanel(landscape, controlRotationDegrees,
@@ -1211,11 +1707,15 @@ fun CameraScreen(
                                     onContentHeightChanged = { if (!landscape) measuredEditorHeight = it })
                             }
                         } else SpektraLookSelector(spektra, spektraRepository,
-                            { if (advancedSpektraVisible) advancedSpektraVisible = false else setSpektraVisible(false) },
+                            { if (advancedSpektraVisible) requestLeaveEditor() else setSpektraVisible(false) },
                             { openProfileEditor() },
                             Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
                                 .wrapContentHeight(Alignment.Top, unbounded = true)
-                                .onSizeChanged { measuredSelectorHeight = with(density) { it.height.toDp() } },
+                                .onSizeChanged {
+                                    // On phones the sheet's grab handle sits above the cards, so the drawer opens that much
+                                    // taller and the page dots under the cards stay in view without scrolling.
+                                    measuredSelectorHeight = with(density) { it.height.toDp() } + if (splitLayout) 0.dp else LookSheetHandleSpace
+                                },
                              rotationDegrees = controlRotationDegrees, customSelectionRequest = customSelectionRequest,
                              processingSelectionRequest = processingSelectionRequest,
                              sensorAeActive = cameraControls.customAe || panoramaState.enabled, videoState = videoState,
@@ -1278,11 +1778,20 @@ fun CameraScreen(
                                 onHighlights = { value -> spektraRepository.updateParams { it.copy(inputHighlights = value) } })
                         }
                     }
-                    AnimatedVisibility(splitLayout || activeCameraParameter == null,
+                    AnimatedVisibility(!recordingInProgress,
                         Modifier.onSizeChanged { modeRailHeight = with(density) { it.height.toDp() } },
                         enter = fadeIn(tween(200)) + expandVertically(tween(260, easing = FastOutSlowInEasing)),
                         exit = fadeOut(tween(160)) + shrinkVertically(tween(260, easing = FastOutSlowInEasing))) {
-                        CameraModeRail(captureMode, modeSwipeEnabled, changeCaptureMode)
+                        // Phones leave a band of air between the mode switch and the shutter row.
+                        Box(Modifier.then(if (railFolding) Modifier.layout { measurable, constraints ->
+                                val placeable = measurable.measure(constraints)
+                                val height = (placeable.height * (1f - railFold)).roundToInt()
+                                layout(placeable.width, height) { placeable.place(0, 0) }
+                            }.clipToBounds().graphicsLayer { alpha = 1f - railFold } else Modifier)
+                            .onSizeChanged { restingModeRailHeight = with(density) { it.height.toDp() } }
+                            .padding(bottom = if (splitLayout) 0.dp else 18.dp)) {
+                            CameraModeRail(captureMode, modeSwipeEnabled, changeCaptureMode)
+                        }
                     }
                     Spacer(Modifier.height(actionsHeight))
                 }
@@ -1290,6 +1799,7 @@ fun CameraScreen(
                     val recordingLock = preferences.recordingLock.resolve(cameraControls.manualExposureSupported,
                         cameraControls.customAe)
                     val captureActions: @Composable (CaptureActionsLayout, Modifier) -> Unit = { actionsLayout, actionsModifier ->
+                    androidx.compose.runtime.CompositionLocalProvider(LocalControlsOverPicture provides (controlsOverPicture)) {
                     CaptureActions(viewfinderSpektraEnabled, !hardwareShutterReady, lastPhotoUri, {
                         if (processingGuideActive && processingGuideStep == 3) openGalleryGuide()
                         else onOpenGallery()
@@ -1315,6 +1825,9 @@ fun CameraScreen(
                         overlayFraction = dockOverlap,
                         thumbnailFeedback = visibleFeedback?.takeUnless { it.requiresAttention },
                         mode = captureMode,
+                        burst = burstState.takeIf { it.enabled },
+                        finishPulse = panoramaState.recording && panoramaState.grid == null &&
+                            panoramaState.guide == com.unspektrawesome.panorama.PanoramaGuide.LIMIT,
                         recording = panoramaState.recording || videoState.phase == com.unspektrawesome.video.VideoPhase.RECORDING,
                         panoramaAuto = if (!panoramaState.busy && activeCameraParameter == null) ({ modifier ->
                             PanoramaAutoButton(cameraControls.autoExposure && cameraControls.autoFocus && cameraControls.autoWhiteBalance,
@@ -1335,7 +1848,13 @@ fun CameraScreen(
                             actionsLayout != CaptureActionsLayout.SHUTTER_STACK && !videoState.busy && !panoramaState.busy)
                             ({ onControlsLockChanged(!controlsLocked) }) else null,
                         selfieButton = preferences.selfieButton,
+                        retryCountdown = lensSessionRecovery?.takeIf { lensRecoveryDialogVisible && it.busy }?.let {
+                            if (it.phase == com.unspektrawesome.preview.LensSessionRecoveryPhase.WAITING)
+                                it.retryInSeconds * 1000f / com.unspektrawesome.preview.LensSessionRecovery.RETRY_DELAY_MS
+                            else -1f
+                        },
                         onGuideTarget = { name, bounds -> guideTargets[name] = bounds })
+                    }
                     }
                     if (splitLayout) {
                         captureActions(if (wideSplit) CaptureActionsLayout.SHUTTER_SIDE else CaptureActionsLayout.SHUTTER_STACK,
@@ -1344,13 +1863,14 @@ fun CameraScreen(
                         captureActions(CaptureActionsLayout.LENS_SIDE, Modifier.align(Alignment.BottomStart)
                             .offset(y = -captureLift).width(splitSideWidth).padding(bottom = 12.dp)
                             .onSizeChanged { splitLensActionsHeight = with(density) { it.height.toDp() } })
-                    } else captureActions(CaptureActionsLayout.ROW, Modifier.align(Alignment.BottomCenter)
-                        .offset(y = -captureLift).fillMaxWidth()
+                    } else if (editorProgress < 1f) captureActions(CaptureActionsLayout.ROW, Modifier.align(Alignment.BottomCenter)
+                        .offset(y = -captureLift).fillMaxWidth().graphicsLayer { alpha = chromeAlpha }
                         .wrapContentHeight(Alignment.Bottom, unbounded = true)
                         .onSizeChanged { measuredActionsHeight = with(density) { it.height.toDp() } })
                 val bannerTop = minOf(64.dp, (viewfinderBottom - feedbackHeight - 8.dp).coerceAtLeast(0.dp))
-                Box(Modifier.align(Alignment.TopCenter).offset(y = bannerTop)
-                    .fillMaxWidth().heightIn(max = viewfinderBottom.coerceAtLeast(48.dp)).padding(horizontal = 16.dp)) {
+                if (editorProgress < 1f) Box(Modifier.align(Alignment.TopCenter).offset(y = bannerTop)
+                    .fillMaxWidth().heightIn(max = viewfinderBottom.coerceAtLeast(48.dp)).padding(horizontal = 16.dp)
+                    .graphicsLayer { alpha = chromeAlpha }) {
                     AnimatedVisibility(visible = bannerFeedback != null,
                         modifier = Modifier.align(Alignment.TopCenter).widthIn(max = 400.dp).fillMaxWidth(),
                         enter = fadeIn(tween(180)), exit = fadeOut(tween(180))) {
@@ -1371,9 +1891,15 @@ fun CameraScreen(
                 // the front camera that sits in the middle of that band.
                 val phoneTopLift = if (splitLayout) 0.dp
                     else (with(density) { systemInsets.getTop(this).toDp() } * .4f).coerceAtMost(18.dp)
+                // Bottom of the top bar when it sits around the front camera hole, ending with the menu arrow.
+                val cameraHolePresent = !splitLayout && rememberCameraHole() != null
+                val holeBarBottom = guideTargets["tools"]?.takeIf { cameraHolePresent }
+                    ?.let { with(density) { (it.bottom - guideOrigin.y).toDp() } }
+                if (editorProgress < 1f) Box(Modifier.fillMaxSize().graphicsLayer { alpha = chromeAlpha }) {
                 CameraPreviewOverlays(viewport, viewfinderBottom, controlRotationDegrees, railHeight,
                     // On phones held upright, the recording status sits just under the top bar.
-                    topBarBottom = if (splitLayout) null else 56.dp - phoneTopLift,
+                    topBarBottom = if (splitLayout) null else holeBarBottom ?: (56.dp - phoneTopLift),
+                    pinnedUnderTopBar = holeBarBottom != null,
                     exposure = null, highlights = null,
                     lensArea = if (wideSplit) CameraArea(0f, sideColumnTop.value,
                         splitSideWidth.value, (sideColumnHeight - splitLensActionsHeight - 12.dp).coerceAtLeast(0.dp).value) else null,
@@ -1385,8 +1911,7 @@ fun CameraScreen(
                     idleGrid = panoramaState.grid?.takeUnless { panoramaState.busy },
                     gridRotation = deviceRotationDegrees,
                     video = {
-                        if (burstState.enabled) BurstCaptureIndicator(burstState)
-                        else Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        if (!burstState.enabled) Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             if (!actionsVisible) VideoOutputIndicator(videoState, Modifier.onSizeChanged {
                                 videoOutputHeight = with(density) { it.height.toDp() }
                             }, ::toggleVideoFraming)
@@ -1418,7 +1943,11 @@ fun CameraScreen(
                                 selectedLensId, { pendingLensSelection = it }, preferences = preferences, glass = true,
                                 // The lens buttons step aside while the tools menu is open.
                                 visible = !actionsVisible,
-                                onDefaultProfile = { onPreferencesChanged(com.unspektrawesome.settings.LensProfiles.setDefault(preferences, it)) })
+                                onDefaultProfile = { onPreferencesChanged(com.unspektrawesome.settings.LensProfiles.setLensDefault(preferences, it)) },
+                                onOpenLensProfiles = {
+                                    settingsOnLensProfiles = true
+                                    settingsVisible = true
+                                })
                             }
                         }
                     },
@@ -1453,6 +1982,7 @@ fun CameraScreen(
                             onDisable = { onPreferencesChanged(preferences.copy(histogramEnabled = false)) })
                         }
                     }) else null)
+                }
                 if (panoramaSidePreview) PanoramaPreviewDock(panoramaAnimation.state, controlRotationDegrees,
                     Modifier.offset(x = if (controlRotationDegrees == 90f) 0.dp else chromeWidth - panoramaPreviewSize * panoramaAnimation.progress)
                         .size(panoramaPreviewSize * panoramaAnimation.progress, freeHeight).graphicsLayer {
@@ -1469,19 +1999,43 @@ fun CameraScreen(
                 // On phones the tools menu reaches almost to both edges of the screen.
                 val menuSides = if (landscape && videoState.busy) maxOf(24.dp,
                     maxOf(viewport.left.dp, chromeWidth - (viewport.left + viewport.width).dp) +
-                        videoOutputHeight + 18.dp) else if (splitLayout) 24.dp else 8.dp
+                        videoOutputHeight + 18.dp) else if (splitLayout) 24.dp else 10.dp
+                // The tile whose choices are open, kept while the menu is closed and reopened.
+                var quickTool by rememberSaveable { mutableStateOf<QuickTool?>(null) }
                 AnimatedVisibility(visible = actionsVisible, enter = fadeIn(tween(240)), exit = fadeOut(tween(200))) {
                     BackHandler(actionsVisible) { actionsVisible = false }
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         Box(Modifier.matchParentSize().clickable(interactionSource = null, indication = null) { actionsVisible = false })
+                        val centerOnPicture = !splitLayout
+                        // The menu keeps clear of the toolbar and, upright, of the controls at the bottom.
+                        val pictureMenuTop = menuTop
+                        val pictureMenuBottom = if (landscape) menuTop else quickMenuBottom
                         Box(Modifier
-                            .align(if (landscape) Alignment.Center else Alignment.TopCenter)
-                            // Turned sideways, the menu sits in the middle of the whole screen, over the controls.
+                            .align(Alignment.Center)
+                            // On phones the menu is centered on the uncropped picture in every orientation,
+                            // whatever frame is chosen, moved only as far as needed to stay within its limits.
+                            .then(if (centerOnPicture) Modifier.layout { measurable, constraints ->
+                                val width = constraints.maxWidth
+                                val height = constraints.maxHeight
+                                val top = pictureMenuTop.roundToPx()
+                                val bottom = height - pictureMenuBottom.roundToPx()
+                                val placeable = measurable.measure(constraints.copy(minHeight = 0,
+                                    maxHeight = (bottom - top).coerceAtLeast(0)))
+                                layout(width, height) {
+                                    val x = ((nativeViewport.left + nativeViewport.width / 2).dp.roundToPx() - placeable.width / 2)
+                                        .coerceIn(0, (width - placeable.width).coerceAtLeast(0))
+                                    // Centered on the picture, within reach of a thumb when the phone is held in one hand.
+                                    val y = ((nativeViewport.top + nativeViewport.height / 2).dp.roundToPx() - placeable.height / 2)
+                                        .coerceIn(top, (bottom - placeable.height).coerceAtLeast(top))
+                                    placeable.place(x, y)
+                                }
+                            } else Modifier)
+                            // Turned sideways on a large screen, the menu sits in the middle of the whole screen.
                             // The camera area leaves out different bands at the top and bottom of the screen,
                             // so the smaller side gets the difference.
                             .padding(start = menuSides, end = menuSides,
-                                top = menuTop + if (landscape) (screenBottomBand - screenTopBand).coerceAtLeast(0.dp) else 0.dp,
-                                bottom = if (landscape) menuTop + (screenTopBand - screenBottomBand).coerceAtLeast(0.dp)
+                                top = if (centerOnPicture) 0.dp else menuTop + if (landscape) (screenBottomBand - screenTopBand).coerceAtLeast(0.dp) else 0.dp,
+                                bottom = if (centerOnPicture) 0.dp else if (landscape) menuTop + (screenTopBand - screenBottomBand).coerceAtLeast(0.dp)
                                     else quickMenuBottom)) {
                             RotatingCameraPanel(controlRotationDegrees, maxWidth = if (splitLayout) minOf(640.dp, chromeWidth * .9f)
                                 else chromeWidth - menuSides * 2) {
@@ -1517,52 +2071,26 @@ fun CameraScreen(
                                             ?: AppLanguage.text(preferences.videoCrop.landscapeVideoCrop().label())
                                         "$frame · ${videoSize.width} × ${videoSize.height}"
                                     } else null)
-                                    // Framing and view options first, then what is saved.
-                                    val framing: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit = {
-                                        if (panoramaState.enabled) PanoramaMenuControls(panoramaState, onPanoramaExportLater, onPanoramaProjection)
-                                        else if (videoState.enabled) {
-                                            VideoFramingControls(preferences, videoState, onPreferencesChanged, onVideoDownscaleChanged,
-                                                onClose = {}, embedded = true)
-                                        } else PhoneToolsPhotoFrame(preferences, null, onPreferencesChanged) {
-                                            actionsVisible = false
-                                            customCropRequest++
-                                        }
-                                        PhoneToolsView(preferences, onPreferencesChanged)
-                                    }
-                                    val capture: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit = {
-                                        if (videoState.enabled && !panoramaState.enabled) VideoMenuControls(videoState, onVideoBitrateChanged,
-                                            onVideoFrameRateChanged, onCaptureGyroChanged, onVideoOisChanged,
-                                            onLiveStabilizationChanged, onStabilizationSettingsChanged, compact = true)
-                                        else if (!panoramaState.enabled) {
-                                            PhoneToolsSection("Capture")
-                                            if (burstState.enabled) CameraBurstHistoryMenuRow(preferences.burstPreShutterSeconds) { seconds ->
-                                                onPreferencesChanged(preferences.copy(burstPreShutterSeconds = seconds))
-                                            } else CameraPhotoFormatMenuRow(preferences.saveOriginalDng) { keepRaw ->
-                                                onPreferencesChanged(preferences.copy(saveOriginalDng = keepRaw))
-                                            }
-                                            Spacer(Modifier.height(6.dp))
-                                            CameraTimerMenuRow(preferences.shutterTimerSeconds) { seconds ->
-                                                onPreferencesChanged(preferences.copy(shutterTimerSeconds = seconds))
-                                            }
-                                        }
-                                    }
                                     Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState(), overscrollEffect = null)
-                                        .testTag("Camera quick menu body")) {
-                                        // Large screens have room to show both halves side by side.
-                                        if (splitLayout && !panoramaState.enabled) Row(Modifier.fillMaxWidth()) {
-                                            Column(Modifier.weight(1f), content = framing)
-                                            Column(Modifier.weight(1f), content = capture)
-                                        } else {
-                                            framing()
-                                            capture()
-                                        }
-                                        PhoneToolsFooter({
-                                            actionsVisible = false
-                                            resetLookConfirmationVisible = true
-                                        }, {
-                                            actionsVisible = false
-                                            settingsVisible = true
-                                        })
+                                        .padding(bottom = 6.dp).testTag("Camera quick menu body")) {
+                                        // Large screens have room for every tile in one row.
+                                        CameraQuickTools(preferences, videoState, burstState, panoramaState, splitLayout,
+                                            quickTool, { quickTool = it }, onPreferencesChanged,
+                                            onCustomCrop = {
+                                                actionsVisible = false
+                                                customCropRequest++
+                                            },
+                                            onVideoDownscaleChanged, onVideoBitrateChanged, onVideoFrameRateChanged,
+                                            onCaptureGyroChanged, onVideoOisChanged, onLiveStabilizationChanged,
+                                            onStabilizationSettingsChanged, onPanoramaExportLater, onPanoramaProjection,
+                                            onResetLook = {
+                                                actionsVisible = false
+                                                resetLookConfirmationVisible = true
+                                            },
+                                            onAllSettings = {
+                                                actionsVisible = false
+                                                settingsVisible = true
+                                            })
                                     }
                                 }
                                 }
@@ -1574,9 +2102,12 @@ fun CameraScreen(
                     menuTop, menuSides, menuBottom, onPreferencesChanged, onVideoDownscaleChanged, { videoFramingVisible = false })
                 val compositionPreferences = if (videoState.enabled) preferences.copy(
                     photoCrop = preferences.videoCrop, selectedPhotoCropId = preferences.selectedVideoCropId) else preferences
-                AnimatedVisibility(!panoramaCapture, Modifier.fillMaxSize(),
+                AnimatedVisibility(!panoramaCapture && !phoneEditor, Modifier.fillMaxSize(),
                     enter = fadeIn(tween(200)), exit = fadeOut(tween(160))) {
+                    // The top bar sits over the picture when the frame reaches up behind it.
+                    val topBarOverPicture = !splitLayout && viewport.top.dp < 56.dp - phoneTopLift
                     Box(Modifier.fillMaxSize()) {
+                        androidx.compose.runtime.CompositionLocalProvider(LocalControlsOverPicture provides topBarOverPicture) {
                         CameraCompositionToolbar(compositionPreferences, { updated ->
                             onPreferencesChanged(if (videoState.enabled) updated.copy(
                                 photoCrop = preferences.photoCrop, selectedPhotoCropId = preferences.selectedPhotoCropId,
@@ -1599,7 +2130,7 @@ fun CameraScreen(
                             captureBusy = (captureBusy && !cameraSettling) || panoramaState.busy,
                             videoMode = videoState.enabled, cropEnabled = !videoState.busy && !panoramaState.busy,
                             onVideoCrop = ::toggleVideoFraming, panelTop = menuTop, panelSides = menuSides, panelBottom = menuBottom,
-                            textCells = true, textCellsMaxWidth = if (splitLayout) 600.dp else 420.dp, topLift = phoneTopLift,
+                            textCells = true, textCellsMaxWidth = if (splitLayout) 600.dp else 420.dp, topLift = phoneTopLift, cameraHole = !splitLayout,
                             // It shows the chosen engine straight away, without waiting for the camera to confirm it.
                             // A lens that cannot use Unspektra AE shows the engine it runs, and the switch is disabled.
                             aeCustom = (if (settledControls.manualExposureSupported)
@@ -1613,8 +2144,43 @@ fun CameraScreen(
                                     else com.unspektrawesome.camera.exposure.AeEngine.SPEKTRA))
                             },
                             customCropRequest = customCropRequest)
+                        }
                     }
                 }
+                if (advancedSpektraVisible) RawSourceOverlay(rawSource, spektra.params,
+                    topInset = if (splitLayout) 12.dp else maxOf(40.dp, topInsetDp + 4.dp),
+                    bottomInset = if (splitLayout) 0.dp else EDITOR_SHEET_OVERLAP,
+                    modifier = Modifier.offset(viewport.left.dp, viewport.top.dp).wrapContentSize(Alignment.TopStart, unbounded = true)
+                        .size(viewport.width.dp, viewport.height.dp).graphicsLayer { alpha = if (splitLayout) 1f else editorProgress })
+                if (!splitLayout && (advancedSpektraVisible || editorProgress > 0f)) {
+                    // Runs from the screen's left to right edge and down under the navigation bar.
+                    val sheetWidth = fullWidth
+                    Box(Modifier.align(Alignment.BottomStart).offset(x = -leftInsetDp, y = bottomInsetDp)
+                        .wrapContentSize(Alignment.BottomStart, unbounded = true)
+                        .requiredSize(sheetWidth, editorSheetHeight)
+                        .graphicsLayer { translationY = editorSheetHeight.toPx() * (1f - editorProgress) }
+                        .onGloballyPositioned { guideTargets["editor"] = it.boundsInRoot() }) {
+                        SpektraAdjustmentTray(spektra, spektraRepository, {
+                            advancedSpektraVisible = false
+                            if (cameraGuide == CameraGuideStep.SAVE_PROFILE) onGuideStepChanged(CameraGuideStep.SETTINGS.ordinal)
+                        }, landscape = false, menuRotationDegrees = 0f, modifier = Modifier.fillMaxSize(), onSaved = {
+                            advancedSpektraVisible = false
+                            setSpektraVisible(true)
+                            customSelectionRequest++
+                            if (cameraGuide == CameraGuideStep.SAVE_PROFILE) onGuideStepChanged(CameraGuideStep.SETTINGS.ordinal)
+                        }, onSaveBounds = { guideTargets["save"] = it },
+                            sensorAeActive = cameraControls.customAe || panoramaState.enabled,
+                            manualExposureOnly = panoramaState.enabled, videoMode = videoState.enabled,
+                            sheet = true, bottomInset = bottomInsetDp)
+                    }
+                }
+                if (advancedSpektraVisible) RawSourcePicker(rawSource, bottomInset = bottomInsetDp,
+                    modifier = Modifier.offset(-leftInsetDp, -topInsetDp).wrapContentSize(Alignment.TopStart, unbounded = true)
+                        .requiredSize(fullWidth, screenHeight))
+                if (advancedSpektraVisible) RawSourceBar(rawSource,
+                    topInset = if (splitLayout) 12.dp else maxOf(40.dp, topInsetDp + 4.dp),
+                    modifier = Modifier.offset(viewport.left.dp, viewport.top.dp).wrapContentSize(Alignment.TopStart, unbounded = true)
+                        .size(viewport.width.dp, viewport.height.dp).graphicsLayer { alpha = if (splitLayout) 1f else editorProgress })
                 if (!hasCameraPermission) PermissionPrompt(onRequestCameraPermission)
                 val visibleVideoGuide = videoGuide.takeIf { hasCameraPermission && !startupLoading && !lensSwitching &&
                     !captureBusy && !videoState.busy && !settingsVisible && !advancedSpektraVisible &&
@@ -1721,8 +2287,9 @@ private fun phoneManualValues(
     val canLock = !manualOnly && controls.customAe
     fun exposureValue(parameter: CameraParameter, label: String, value: String, auto: Boolean, slow: Boolean = false): ManualValue {
         val priority = controls.isPriorityLocked(parameter)
+        val (mode, modeColor) = manualValueMode(auto, priority)
         // A value set by hand stays lime while its slider is closed. A priority lock is blue instead.
-        return ManualValue(parameter, label, value,
+        return ManualValue(parameter, label, value, mode = mode, modeColor = modeColor,
             valueColor = when {
                 slow -> CameraColors.SlowShutter
                 priority -> CameraColors.ExposurePriority
@@ -1754,12 +2321,14 @@ private fun phoneManualValues(
         exposureValue(CameraParameter.SHUTTER, "S", formatFineShutter(controls.selectedExposureTimeNs), controls.shutterAuto,
             slow = controls.selectedExposureTimeNs > shutterWarningThresholdNs),
         ManualValue(CameraParameter.FOCUS, "F", focusText,
+            mode = manualValueMode(controls.autoFocus).first, modeColor = manualValueMode(controls.autoFocus).second,
             valueColor = if (controls.autoFocus) CameraColors.Text else CameraColors.Accent,
             labelColor = if (controls.autoFocus) null else CameraColors.Accent,
             enabled = controls.manualFocusSupported || controls.autoFocus,
             reset = if (!manualOnly && !controls.autoFocus) ({ onAutoFocus(); Unit }) else null,
             resetDescription = "Return to Auto"),
         ManualValue(CameraParameter.WHITE_BALANCE, "WB", if (controls.autoWhiteBalance || kelvin == null) "AWB" else "${kelvin}K",
+            mode = manualValueMode(controls.autoWhiteBalance).first, modeColor = manualValueMode(controls.autoWhiteBalance).second,
             valueColor = if (!controls.autoWhiteBalance && kelvin != null) CameraColors.Accent else CameraColors.Text,
             labelColor = if (!controls.autoWhiteBalance && kelvin != null) CameraColors.Accent else null,
             enabled = controls.manualWhiteBalanceSupported || controls.autoWhiteBalance,
@@ -1805,7 +2374,7 @@ private fun ManualCameraPanel(
     val sideways = abs(rotation) == 90f
     val cardFontScale = LocalDensity.current.fontScale.coerceIn(1f, 2f)
     val controlBackground = LocalCameraControlBackground.current
-    Column(modifier.verticalScroll(rememberScrollState()).padding(horizontal = if (compactValues != null) 4.dp else 12.dp)) {
+    Column(modifier.verticalScroll(rememberScrollState()).padding(horizontal = if (compactValues != null) 10.dp else 12.dp)) {
         if (compactValues != null) ManualValueRow(compactValues, active, onSelect, onClose,
             Modifier.padding(top = 6.dp), enabled = enabled)
         else BoxWithConstraints(Modifier.fillMaxWidth().padding(top = 6.dp)) {
@@ -1893,6 +2462,8 @@ private fun ManualCameraPanel(
         if (sliderExpansion > 0f) Box(Modifier.fillMaxWidth().height(sliderHeight * sliderExpansion)
             .padding(top = 4.dp).clipToBounds()
             .graphicsLayer { alpha = sliderExpansion }
+            // On phones the ruler sits on its own raised panel under the values.
+            .then(if (compactValues != null) Modifier.padding(top = 4.dp).paperRaised(RoundedCornerShape(14.dp), overPicture = OverPicture.CLEAR) else Modifier)
             .testTag("Manual control ruler").padding(horizontal = if (compactValues != null) 0.dp else 8.dp, vertical = 6.dp)) {
             if (supported) slider() else Text("Manual adjustment is unavailable on this lens.", color = Muted, fontSize = 13.sp, modifier = Modifier.padding(vertical = 16.dp))
         }
@@ -1900,7 +2471,7 @@ private fun ManualCameraPanel(
 }
 
 @Composable
-private fun BoxScope.LensSwitchLoadingOverlay(visible: Boolean, coverPreview: Boolean = false) {
+private fun BoxScope.LensSwitchLoadingOverlay(visible: Boolean, coverPreview: Boolean = false, showSpinner: Boolean = true) {
     AnimatedVisibility(
         visible = visible,
         modifier = Modifier.fillMaxSize(),
@@ -1912,7 +2483,7 @@ private fun BoxScope.LensSwitchLoadingOverlay(visible: Boolean, coverPreview: Bo
                 if (coverPreview) CameraColors.Background else Color.Black.copy(alpha = 0.12f)),
             contentAlignment = Alignment.Center,
         ) {
-            LensSwitchSpinner()
+            if (showSpinner) LensSwitchSpinner()
         }
     }
 }
@@ -2018,9 +2589,9 @@ private fun BoxScope.PermissionPrompt(onRequest: () -> Unit) {
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Text("Camera access is required for the RAW viewfinder", color = Color.White)
+            Text("Camera access is required for the RAW viewfinder", color = CameraColors.Text)
             Button(onClick = onRequest, colors = ButtonDefaults.buttonColors(containerColor = Accent)) {
-                Text("Allow camera", color = Color.Black)
+                Text("Allow camera", color = CameraColors.OnAccent)
             }
         }
     }
@@ -2334,7 +2905,10 @@ internal fun CameraParameterSlider(
                 layoutLabels = layoutLabels,
                 labels = values.map(Int::toString),
                 index = closestIndex(values.map(Int::toLong), controls.iso.toLong()),
-                majorTickInterval = 4,
+                majorTickInterval = 3,
+                // Full stops and both ends of the lens's range are labelled.
+                majorAt = { it == 0 || it == values.lastIndex || isFullIsoStop(values[it]) },
+                endMark = "MAX",
                 leadingAction = if (manualOnly) SliderLeadingAction.NONE else SliderLeadingAction.AUTO,
                 autoActive = controls.isoAuto,
                 focusScale = false,
@@ -2359,6 +2933,13 @@ internal fun CameraParameterSlider(
             val changeFocus: (Float) -> Unit = {
                 onFocusDistanceChanged(FocusScale.distance(it / marks.lastIndex, controls.minimumFocusDistance))
             }
+            // Distances are only shown when the lens reports them in real units.
+            val distances = controls.focusDistanceCalibration > 0
+            val distanceMarks = remember(controls.minimumFocusDistance, distances) {
+                if (!distances) emptyList() else FocusScale.marks(controls.minimumFocusDistance)
+                    .map { (meters, at) -> at * marks.lastIndex to formatFocusDistance(meters) }
+            }
+            val approximate = controls.focusDistanceCalibration == 1
             ParameterRuler(
                 layoutLabels = layoutLabels,
                 labels = marks,
@@ -2371,6 +2952,12 @@ internal fun CameraParameterSlider(
                 onLeadingAction = { onAutoFocus() },
                 fractionalIndex = position,
                 onPositionChanged = changeFocus,
+                scaleMarks = distanceMarks,
+                positionLabel = if (!distances || controls.autoFocus) null else ({ at ->
+                    val diopters = FocusScale.distance(at / marks.lastIndex, controls.minimumFocusDistance)
+                    if (FocusScale.isInfinity(diopters)) "∞"
+                    else (if (approximate) "≈" else "") + formatFocusDistance(1f / diopters)
+                }),
                 controlRotationDegrees = controlRotationDegrees,
                 modifier = modifier,
                 vertical = vertical,
@@ -2481,6 +3068,12 @@ private fun ParameterRuler(
     majorOffset: Int = 0,
     // A quick swipe keeps the scale moving and slowing down after the finger lifts, to reach the ends faster.
     momentum: Boolean = false,
+    // Picks the labelled ticks in place of [majorTickInterval].
+    majorAt: ((Int) -> Boolean)? = null,
+    // Extra labels at fractional positions, such as focus distances.
+    scaleMarks: List<Pair<Float, String>> = emptyList(),
+    // A short word after the last tick, such as MAX.
+    endMark: String? = null,
 ) {
     if (labels.isEmpty()) return
     val leadingAction = if (compact) SliderLeadingAction.NONE else leadingAction
@@ -2489,6 +3082,10 @@ private fun ParameterRuler(
     val density = LocalDensity.current
     val view = LocalView.current
     val controlBackground = LocalCameraControlBackground.current
+    // Ticks and numbers are ink on the plain band and white over the picture.
+    val tickInk = controlInk(CameraColors.Text)
+    val rulerMuted = controlInk(Muted)
+    val flagBackdrop = if (LocalControlsOverPicture.current) CameraColors.PictureShade else CameraColors.Background
     val rulerTypeface = CameraTypography.loadNativeReadout(LocalContext.current)
     val rulerMeasurePaint = remember(rulerTypeface) { Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = rulerTypeface } }
     val dragThresholdPx = with(density) { 5.dp.toPx() }
@@ -2715,7 +3312,7 @@ private fun ParameterRuler(
                     if (y < rulerStartY || y > rulerEndY) continue
                     val major = i % majorTickInterval == 0 || i == 0 || i == labels.lastIndex
                     drawLine(
-                        color = if (temperatureScale) scaleColor(i.toFloat()) else Color.White.copy(alpha = if (major) 0.68f else 0.44f),
+                        color = if (temperatureScale) scaleColor(i.toFloat()) else tickInk.copy(alpha = if (major) 0.68f else 0.44f),
                         start = androidx.compose.ui.geometry.Offset(if (major) tickStartX else minorTickStartX, y),
                         end = androidx.compose.ui.geometry.Offset(tickEndX, y),
                         strokeWidth = if (major) 1.1.dp.toPx() else 0.8.dp.toPx(),
@@ -2729,7 +3326,7 @@ private fun ParameterRuler(
                             labels[i],
                             labelX,
                             y,
-                            if (temperatureScale) scaleColor(i.toFloat()) else Muted,
+                            if (temperatureScale) scaleColor(i.toFloat()) else rulerMuted,
                             (size.width * 0.055f).coerceIn(9.sp.toPx(), 11.sp.toPx()),
                         )
                     }
@@ -2765,7 +3362,7 @@ private fun ParameterRuler(
                     if (leadingAction == SliderLeadingAction.AUTO) "A" else "↺",
                     actionX,
                     actionY,
-                    if (leadingAction == SliderLeadingAction.AUTO && autoActive) Color.Black else Accent,
+                    if (leadingAction == SliderLeadingAction.AUTO && autoActive) CameraColors.OnAccent else Accent,
                     (actionRadius * 0.95f).coerceIn(10.sp.toPx(), 13.sp.toPx()),
                 )
                 return@Canvas
@@ -2776,6 +3373,20 @@ private fun ParameterRuler(
                 val labelY = labelHeight / 2f + 2.dp.toPx()
                 val tickTop = labelHeight + 12.dp.toPx()
                 val tickBottom = tickTop + 16.dp.toPx()
+                val labelGap = 8.dp.toPx()
+                val marker = positionColor?.invoke(position) ?: selectionColor
+                // The current value rides on the needle in a flag; scale numbers make room for it.
+                val flagExtent = labelExtent(activeLabel, nearbyTextSize)
+                val flagHalfWidth = flagExtent.x / 2 + 6.dp.toPx()
+                fun clearOfFlag(x: Float, halfWidth: Float) = abs(x - centerX) >= flagHalfWidth + halfWidth + 4.dp.toPx()
+                fun isMajor(i: Int) = majorAt?.invoke(i)
+                    // With distance marks, they are the long ticks and the regular ones stay short.
+                    ?: if (focusScale && scaleMarks.isNotEmpty()) i == 0 || i == labels.lastIndex
+                    else Math.floorMod(i - majorOffset, majorTickInterval) == 0
+                // The scale's last number always shows, so the lens's top value is never hidden by a neighbour.
+                val lastX = centerX + (labels.lastIndex - position) * spacingPx
+                val lastHalfWidth = labelExtent(labels.last(), nearbyTextSize).x / 2
+                val lastLabelled = !focusScale && isMajor(labels.lastIndex) && lastX <= size.width && clearOfFlag(lastX, lastHalfWidth)
                 val first = (position - centerX / spacingPx).toInt().coerceAtLeast(0)
                 val last = (position + centerX / spacingPx + 2).toInt().coerceAtMost(labels.lastIndex)
                 var previousLabelEnd = -Float.MAX_VALUE
@@ -2783,24 +3394,61 @@ private fun ParameterRuler(
                     if (i % tickStride != 0 && i != labels.lastIndex) continue
                     val x = centerX + (i - position) * spacingPx
                     if (x < 0f || x > size.width) continue
-                    val major = Math.floorMod(i - majorOffset, majorTickInterval) == 0
+                    val major = isMajor(i)
                     val top = if (major) tickTop else tickBottom - 7.dp.toPx()
-                    drawLine(if (temperatureScale) scaleColor(i.toFloat()) else Color.White.copy(alpha = if (major) .72f else .38f),
+                    drawLine(if (temperatureScale) scaleColor(i.toFloat()) else tickInk.copy(alpha = if (major) .72f else .38f),
                         Offset(x, top), Offset(x, tickBottom), if (major) 1.2.dp.toPx() else .9.dp.toPx(), StrokeCap.Round)
                     if (focusScale) {
-                        if (i == 0) drawFocusFlower(x, labelY)
-                        if (i == labels.lastIndex) drawFocusMountain(x, labelY, animatedRotation)
+                        if (clearOfFlag(x, 8.dp.toPx())) {
+                            if (i == 0) drawFocusFlower(x, labelY)
+                            if (i == labels.lastIndex) drawFocusMountain(x, labelY, animatedRotation)
+                        }
                     } else if (major) {
                         val halfWidth = labelExtent(labels[i], nearbyTextSize).x / 2
-                        if (x - halfWidth >= previousLabelEnd) {
+                        val beforeLast = i == labels.lastIndex || !lastLabelled || x + halfWidth + labelGap <= lastX - lastHalfWidth
+                        if (x - halfWidth >= previousLabelEnd && beforeLast && clearOfFlag(x, halfWidth)) {
                             drawRulerText(labels[i], x, labelY,
-                                labelColor?.invoke(i) ?: if (temperatureScale) scaleColor(i.toFloat()) else CameraColors.Text.copy(alpha = .72f),
+                                labelColor?.invoke(i) ?: if (temperatureScale) scaleColor(i.toFloat()) else rulerMuted,
                                 nearbyTextSize, animatedRotation)
-                            previousLabelEnd = x + halfWidth + 10.dp.toPx()
+                            previousLabelEnd = x + halfWidth + labelGap
                         }
                     }
                 }
-                val marker = positionColor?.invoke(position) ?: selectionColor
+                if (focusScale && scaleMarks.isNotEmpty()) {
+                    // Distances between the near and far symbols, skipping any that would crowd their neighbours.
+                    val iconHalfWidth = 9.dp.toPx()
+                    val nearX = centerX - position * spacingPx
+                    var markEnd = nearX + iconHalfWidth + labelGap
+                    for ((at, text) in scaleMarks) {
+                        val x = centerX + (at - position) * spacingPx
+                        val halfWidth = labelExtent(text, nearbyTextSize).x / 2
+                        if (x - halfWidth < maxOf(markEnd, 0f) || x + halfWidth > minOf(lastX - iconHalfWidth - labelGap, size.width)) continue
+                        if (!clearOfFlag(x, halfWidth)) continue
+                        drawLine(tickInk.copy(alpha = .72f), Offset(x, tickTop), Offset(x, tickBottom), 1.2.dp.toPx(), StrokeCap.Round)
+                        drawRulerText(text, x, labelY, rulerMuted, nearbyTextSize, animatedRotation)
+                        markEnd = x + halfWidth + labelGap
+                    }
+                }
+                if (endMark != null && lastX + 4.dp.toPx() < size.width) {
+                    val markSize = 8.sp.toPx()
+                    val markHalfWidth = labelExtent(endMark, markSize).x / 2
+                    drawRulerText(endMark, lastX + 5.dp.toPx() + markHalfWidth, (tickTop + tickBottom) / 2, rulerMuted, markSize, animatedRotation)
+                }
+                val flagFilled = !autoActive
+                rotate(animatedRotation, Offset(centerX, labelY)) {
+                    val rotatedHalfWidth = labelExtent(activeLabel, nearbyTextSize, rotate = false).x / 2 + 6.dp.toPx()
+                    val rotatedHalfHeight = labelExtent(activeLabel, nearbyTextSize, rotate = false).y / 2 + 2.dp.toPx()
+                    val topLeft = Offset(centerX - rotatedHalfWidth, labelY - rotatedHalfHeight)
+                    val flagSize = Size(rotatedHalfWidth * 2, rotatedHalfHeight * 2)
+                    val radius = CornerRadius(6.dp.toPx())
+                    if (flagFilled) drawRoundRect(marker, topLeft, flagSize, radius)
+                    else {
+                        drawRoundRect(flagBackdrop.copy(alpha = .7f), topLeft, flagSize, radius)
+                        drawRoundRect(CameraColors.MenuBorder, topLeft, flagSize, radius, style = Stroke(1.dp.toPx()))
+                    }
+                }
+                drawRulerText(activeLabel, centerX, labelY, if (flagFilled) { if (marker == CameraColors.Accent) CameraColors.OnAccent else Color(0xFF1B1B1B) } else tickInk,
+                    nearbyTextSize, animatedRotation)
                 val pointer = androidx.compose.ui.graphics.Path().apply {
                     moveTo(centerX - 4.dp.toPx(), tickTop - 7.dp.toPx())
                     lineTo(centerX + 4.dp.toPx(), tickTop - 7.dp.toPx())
@@ -2855,7 +3503,7 @@ private fun ParameterRuler(
                 val halfHeight = if (major) tickHalfHeight else tickHalfHeight * .4f
                 drawLine(
                     color = if (temperatureScale) scaleColor(i.toFloat())
-                        else CameraColors.Text.copy(alpha = if (major) .85f else .35f),
+                        else tickInk.copy(alpha = if (major) .85f else .35f),
                     start = Offset(x, tickCenterY - halfHeight),
                     end = Offset(x, tickCenterY + halfHeight),
                     strokeWidth = if (major) 1.2.dp.toPx() else .8.dp.toPx(),
@@ -2868,7 +3516,7 @@ private fun ParameterRuler(
                     val halfWidth = labelExtent(labels[i], nearbyTextSize).x / 2
                     if (x - halfWidth >= previousLabelEnd && x + halfWidth <= size.width - 2.dp.toPx()) {
                         drawRulerText(labels[i], x, labelY,
-                            if (temperatureScale) scaleColor(i.toFloat()) else Muted,
+                            if (temperatureScale) scaleColor(i.toFloat()) else rulerMuted,
                             nearbyTextSize, animatedRotation)
                         previousLabelEnd = x + halfWidth + 12.dp.toPx()
                     }
@@ -3001,12 +3649,24 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawFocusMountain(
     }
 }
 
-internal fun isoStops(min: Int, max: Int): List<Int> {
-    val standard = listOf(
-        25, 50, 100, 125, 160, 200, 250, 320, 400, 500, 640, 800, 1000,
-        1250, 1600, 2000, 2500, 3200, 6400, 12800, 25600, 51200, 102400,
-    )
-    return (listOf(min) + standard.filter { it in min..max } + max).distinct().sorted()
+// Third-stop ISO values, so every step on the ruler is the same exposure change across the whole range.
+private val isoThirdStops = listOf(
+    25, 32, 40, 50, 64, 80, 100, 125, 160, 200, 250, 320, 400, 500, 640, 800, 1000,
+    1250, 1600, 2000, 2500, 3200, 4000, 5000, 6400, 8000, 10000, 12800, 16000, 20000,
+    25600, 32000, 40000, 51200, 64000, 80000, 102400,
+)
+private val isoFullStops = setOf(25, 50, 100, 200, 400, 800, 1600, 3200, 6400, 12800, 25600, 51200, 102400)
+
+internal fun isoStops(min: Int, max: Int): List<Int> =
+    (listOf(min) + isoThirdStops.filter { it in min..max } + max).distinct().sorted()
+
+internal fun isFullIsoStop(iso: Int): Boolean = iso in isoFullStops
+
+/** A focus distance in centimeters below one meter, in meters from there on. */
+internal fun formatFocusDistance(meters: Float): String = when {
+    meters < .995f -> String.format(Locale.ROOT, "%d cm", (meters * 100f).roundToInt())
+    meters >= 9.95f || abs(meters - meters.roundToInt()) < .05f -> String.format(Locale.ROOT, "%d m", meters.roundToInt())
+    else -> String.format(Locale.ROOT, "%.1f m", meters)
 }
 
 internal fun shutterStops(min: Long, max: Long): List<ShutterStop> {
@@ -3200,23 +3860,30 @@ fun UnspektrawesomeTheme(rotation: Float = 0f, content: @Composable () -> Unit) 
         else com.unspektrawesome.settings.AppDisplaySize.standardDensity(context)
             ?.let { androidx.compose.ui.unit.Density(it * displaySize.percent / 100f, systemDensity.fontScale) } ?: systemDensity
     }
+    val view = androidx.compose.ui.platform.LocalView.current
+    // The window behind the app gets the Paper background, with light status and navigation bar icons.
+    if (!view.isInEditMode) androidx.compose.runtime.SideEffect {
+        var host = view.context
+        while (host is android.content.ContextWrapper && host !is android.app.Activity) host = host.baseContext
+        (host as? android.app.Activity)?.window?.let { window ->
+            window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(CameraColors.Background.toArgb()))
+            androidx.core.view.WindowCompat.getInsetsController(window, view).apply {
+                isAppearanceLightStatusBars = false
+                isAppearanceLightNavigationBars = false
+            }
+        }
+    }
+    val colors = androidx.compose.material3.darkColorScheme(
+        primary = Accent, onPrimary = CameraColors.OnAccent, surface = CameraColors.Sheet,
+        surfaceVariant = CameraColors.Surface, surfaceContainer = CameraColors.Surface,
+        surfaceContainerHigh = CameraColors.Surface, surfaceContainerHighest = CameraColors.Surface,
+        onSurface = CameraColors.Text, onSurfaceVariant = CameraColors.Muted, secondary = Accent,
+        onSecondary = CameraColors.OnAccent, outline = CameraColors.Muted, background = CameraColors.Background,
+        onBackground = CameraColors.Text,
+    )
     MaterialTheme(
         typography = CameraTypography.Body,
-        colorScheme = androidx.compose.material3.darkColorScheme(
-            primary = Accent,
-            onPrimary = Color.Black,
-            surface = CameraColors.Tray.copy(alpha = 1f),
-            surfaceVariant = CameraColors.Surface,
-            surfaceContainer = CameraColors.Surface,
-            surfaceContainerHigh = CameraColors.Surface,
-            surfaceContainerHighest = CameraColors.Surface,
-            onSurface = Color.White,
-            onSurfaceVariant = CameraColors.Muted,
-            secondary = Accent,
-            onSecondary = Color.Black,
-            outline = CameraColors.Muted,
-            background = Color.Black,
-        ),
+        colorScheme = colors,
         content = { CompositionLocalProvider(androidx.compose.foundation.LocalIndication provides CameraPressIndication,
             androidx.compose.material3.LocalRippleConfiguration provides null, LocalCameraBackdropWindows provides backdropWindows,
             LocalCameraWindowRotation provides rotation, LocalDensity provides density, LocalAppDensity provides density) {
@@ -3227,3 +3894,12 @@ fun UnspektrawesomeTheme(rotation: Float = 0f, content: @Composable () -> Unit) 
 
 // Space the top toolbar keeps free above the side control columns of a wide screen.
 private val SPLIT_TOOLBAR_HEIGHT = 64.dp
+/** Gap between the screen edges and the rounded viewfinder window. */
+private val LookSheetShape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp)
+
+/** Room at the top of the phone look drawer for its grab handle. */
+private val LookSheetHandleSpace = 12.dp
+
+/** Share of the screen height the phone profile editor sheet takes, and how far it covers the picture. */
+private const val EDITOR_SHEET_FRACTION = .5344f
+private val EDITOR_SHEET_OVERLAP = 20.dp

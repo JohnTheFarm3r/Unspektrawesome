@@ -202,7 +202,7 @@ internal fun GalleryVideo(photo: GalleryPhoto, active: Boolean, initialPosition:
                 }
                 .languageSemantics { language -> contentDescription = language.text(if (controlsVisible) "Hide controls" else "Show controls") })
             if (!frameReady && !error && active) MediaSpinner(size = 24.dp, track = Diagram.Border)
-            if (error) Column(Modifier.clip(Diagram.ControlShape).background(Color(0xE60A0A0A))
+            if (error) Column(Modifier.clip(Diagram.ControlShape).background(Diagram.tone(Color(0xE60A0A0A)))
                 .border(1.dp, Diagram.Border, Diagram.ControlShape).padding(horizontal = 16.dp, vertical = 12.dp),
                 horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Unable to play video", color = CameraColors.Text, fontSize = 12.5.sp, lineHeight = 17.sp)
@@ -222,7 +222,7 @@ internal fun GalleryVideo(photo: GalleryPhoto, active: Boolean, initialPosition:
                 val playback: @Composable (Modifier) -> Unit = { playbackModifier ->
                 Row(playbackModifier.widthIn(max = 600.dp).fillMaxWidth()
                     .padding(horizontal = 4.dp).testTag("Video controls").clip(shape)
-                    .background(Color(0xD90C0C0C)).border(1.dp, Diagram.Border, shape)
+                    .background(Diagram.tone(Color(0xD90C0C0C))).border(1.dp, Diagram.Border, shape)
                     .padding(start = 2.dp, end = 10.dp, top = 2.dp, bottom = 2.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Box(Modifier.size(48.dp).testTag("Video play pause")

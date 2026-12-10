@@ -67,6 +67,9 @@ struct HanatosSpectraLutInfo {
 const ProfileCurveSet *filmProfileCurves(int32_t index);
 const ProfileCurveSet *paperProfileCurves(int32_t index);
 const HanatosSpectraLutInfo &hanatosSpectraLutInfo();
+const HanatosSpectraLutInfo &arcticSpectraLutInfo();
+const float *arcticInputToSceneXyzMatrices();
+const float *arcticSceneWhiteXy();
 const float *inputMeterXyzMatrices();
 const uint32_t *colorTransferKinds();
 const float *colorTransferParams();

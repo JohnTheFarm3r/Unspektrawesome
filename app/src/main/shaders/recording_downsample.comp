@@ -15,11 +15,21 @@ layout(local_size_x = 8, local_size_y = 8) in;
 layout(set = 0, binding = 2, rgba16f) uniform writeonly image2D recordingOutput;
 #endif
 
-vec4 recordingCell(ivec2 cell, ivec2 red, ivec2 green)
+// Sensor sites per cell side: 2 reads every Bayer quad, a larger cell step averages a block of quads.
+int recordingCellStep()
 {
 #ifdef UNSPEKTRA_RAW_CELL_INPUT
-    ivec2 position = clamp(cell / 2, ivec2(0), textureSize(rawCellImage, 0) - 1);
-    return texelFetch(rawCellImage, position, 0);
+    return rawCellStep();
+#else
+    return 2;
+#endif
+}
+
+// Reads the cell whose block starts at sensor position cell.
+vec4 recordingCell(ivec2 cell, int step, ivec2 red, ivec2 green)
+{
+#ifdef UNSPEKTRA_RAW_CELL_INPUT
+    return texelFetch(rawCellImage, rawCellClamp(cell / step, step), 0);
 #else
     vec4 sensor = vec4(rawInteger(cell + red), rawInteger(cell + green),
         rawInteger(cell + (green ^ ivec2(1))), rawInteger(cell + (red ^ ivec2(1))));
@@ -31,7 +41,8 @@ vec4 recordingCell(ivec2 cell, ivec2 red, ivec2 green)
 #ifdef UNSPEKTRA_RAW_CELL_INPUT
 float recordingPlane(vec2 center, int channel)
 {
-    vec2 uv = (center + 0.5) / vec2(textureSize(rawCellImage, 0));
+    vec4 range = vec4(rawCellRange(2));
+    vec2 uv = (clamp(center, range.xy, range.zw) + 0.5) / vec2(textureSize(rawCellImage, 0));
     return textureLod(rawCellImage, uv, 0.0)[channel];
 }
 #endif
@@ -57,8 +68,11 @@ void main()
     // Reconstruct each Bayer plane at its own sample positions, widening the
     // tent with the reduction ratio before discarding any sensor samples.
     vec2 radius = max(vec2(2.0), footprint);
-    ivec2 first = (ivec2(floor((center - radius - 1.5) * 0.5)) + 1) * 2;
-    ivec2 end = ivec2(ceil((center + radius - 0.5) * 0.5)) * 2;
+    int step = recordingCellStep();
+    // A cell's samples of one plane lie at the mean position of the quads it averages.
+    float shift = float(step / 2 - 1);
+    ivec2 first = ivec2(floor((center - radius - shift - 1.5) / float(step))) + 1;
+    ivec2 end = ivec2(ceil((center + radius - shift - 0.5) / float(step)));
     int cfa = UNSPEKTRA_INPUT_CFA;
     ivec2 red = ivec2(cfa & 1, cfa >> 1);
     ivec2 green = ivec2(red.y == 0 ? 1 - red.x : red.x, 0);
@@ -68,12 +82,12 @@ void main()
     vec4 weights = vec4(0.0);
     float clipped = 0.0;
 #ifdef UNSPEKTRA_RECORDING_TILE
-    sum = recordingTile(outputPosition, radius, offsetX, offsetY, red, green, clipped);
+    sum = recordingTile(outputPosition, radius, step, offsetX, offsetY, red, green, clipped);
     weights = vec4(1.0);
     if (any(greaterThanEqual(outputPosition, rawParams.dimensions.zw))) return;
 #else
 #ifdef UNSPEKTRA_RAW_CELL_INPUT
-    if (previewTextureShading && rawColor.reserved1.z <= 0.5 && all(lessThanEqual(radius, vec2(2.0)))) {
+    if (previewTextureShading && rawColor.reserved1.z <= 0.5 && step == 2 && all(lessThanEqual(radius, vec2(2.0)))) {
         sum = vec4(
             recordingPlane((center - vec2(offsetX.r, offsetY.r)) * 0.5, 0),
             recordingPlane((center - vec2(offsetX.g, offsetY.g)) * 0.5, 1),
@@ -83,12 +97,12 @@ void main()
     } else
 #endif
     {
-        for (int y = first.y; y < end.y; y += 2) {
-            vec4 wy = max(vec4(0.0), 1.0 - abs(float(y) + offsetY - center.y) / radius.y);
-            for (int x = first.x; x < end.x; x += 2) {
-                vec4 wx = max(vec4(0.0), 1.0 - abs(float(x) + offsetX - center.x) / radius.x);
+        for (int y = first.y; y < end.y; ++y) {
+            vec4 wy = max(vec4(0.0), 1.0 - abs(float(y * step) + shift + offsetY - center.y) / radius.y);
+            for (int x = first.x; x < end.x; ++x) {
+                vec4 wx = max(vec4(0.0), 1.0 - abs(float(x * step) + shift + offsetX - center.x) / radius.x);
                 vec4 weight = wx * wy;
-                vec4 value = recordingCell(ivec2(x, y), red, green);
+                vec4 value = recordingCell(ivec2(x, y) * step, step, red, green);
                 sum += value * weight;
                 weights += weight;
                 if (rawColor.reserved1.z > 0.5 &&

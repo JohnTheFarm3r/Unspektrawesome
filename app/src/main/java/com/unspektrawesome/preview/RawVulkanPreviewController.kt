@@ -46,6 +46,8 @@ import com.unspektrawesome.settings.RawLevelCalibration
 import com.unspektrawesome.settings.rawLevelCalibration
 import com.unspektrawesome.settings.CfaOverride
 import com.unspektrawesome.settings.cfaOverride
+import com.unspektrawesome.gallery.croppedRaw16
+import com.unspektrawesome.gallery.rawRegion
 import com.unspektrawesome.settings.rawEdgeCrop
 import com.unspektrawesome.settings.rawLayoutOverride
 import com.unspektrawesome.settings.RawLayoutOverride
@@ -176,6 +178,8 @@ data class CameraControlState(
     val manualFocusSupported: Boolean = false,
     val minimumFocusDistance: Float = 0f,
     val hyperfocalDistance: Float = 0f,
+    /** Whether focus distances are in real units: 0 uncalibrated, 1 approximate, 2 calibrated. */
+    val focusDistanceCalibration: Int = 0,
     val autoFocus: Boolean = true,
     val focusDistance: Float = 0f,
     val manualWhiteBalanceSupported: Boolean = false,
@@ -212,6 +216,7 @@ data class CameraControlState(
             hyperfocalDistance = state.hyperfocalDistance,
             autoFocus = state.autoFocus,
             focusDistance = state.focusDistance,
+            focusDistanceCalibration = state.focusDistanceCalibration,
             manualWhiteBalanceSupported = state.manualWhiteBalanceSupported,
             autoWhiteBalance = state.autoWhiteBalance,
             whiteBalanceTemperatureKelvin = state.whiteBalanceTemperatureKelvin,
@@ -257,6 +262,7 @@ class RawVulkanPreviewController(
     }
     private var captureRenderer: VulkanRenderer? = null
     private val mergeRing = MultiFrameRing(context.applicationContext)
+    private val processingYield = ProcessingGpuYield()
     private val mergeProcessor = Executors.newSingleThreadExecutor { task ->
         Thread({
             android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
@@ -1701,12 +1707,25 @@ class RawVulkanPreviewController(
         return synchronized(lock) { startCaptureLocked(request) }
     }
 
-    /** Multi-frame merge settings come from the active lens profile. */
-    private fun mergeRingSettings(owner: ActiveSession): MultiFrameRing.Settings {
+    /**
+     * Multi-frame merge settings of the active lens profile. A global frame count asks for no more frames than the
+     * lens delivers in one second, so slower lenses merge as many as they can.
+     */
+    private fun photoMergeSettings(owner: ActiveSession): LensCaptureSettings {
         val capture = configuredPreferences.lensCaptureSettings()
+        if (!configuredPreferences.globalMergeEnabled) return capture
+        val measured = owner.measuredFramesPerSecond.takeIf { it > 0 } ?: Int.MAX_VALUE
+        val lensFrames = minOf(owner.plan.framesPerSecond, measured).coerceAtLeast(MultiFrameSelection.MIN_FRAMES)
+        return capture.copy(mergeFrames = capture.mergeFrames.coerceAtMost(lensFrames))
+    }
+
+    private fun mergeRingSettings(owner: ActiveSession): MultiFrameRing.Settings {
+        val capture = photoMergeSettings(owner)
         val photoMode = !mutableVideoState.value.enabled && !burstRecorder.status.value.enabled && !panoramaState.value.enabled
         return if (capture.mergeEnabled && photoMode && active === owner && owner.acceptsFrames)
-            MultiFrameRing.Settings(true, capture.mergeFrames) else MultiFrameRing.Settings.DISABLED
+            MultiFrameRing.Settings(true, capture.mergeFrames, owner.camera.sensorMetadata,
+                configuredPreferences.rawLevelCalibration())
+        else MultiFrameRing.Settings.DISABLED
     }
 
     /** Merges the buffered viewfinder frames that end with the frame shown at the shutter press. */
@@ -1725,10 +1744,18 @@ class RawVulkanPreviewController(
         val frames = mergeRing.snapshot(merge.mergeFrames)
         val expectedOutput = request.owner.key.rawLayoutOverride.output(request.captureOutput)
         val reference = frames.firstOrNull()
-        val selection = if (reference != null && reference.output == expectedOutput &&
+        // Packed frames keep codes up to their format's range, which must reach the photo's white level.
+        val levelsFit = reference != null && (RawShaderParameters.whiteLevel(request.owner.camera.sensorMetadata,
+            reference.metadata, request.rawLevels) ?: Int.MAX_VALUE) <= reference.largestCode
+        val selection = if (reference != null && reference.source == expectedOutput && levelsFit &&
             SystemClock.elapsedRealtime() - reference.receivedAtMs <= STALE_MERGE_FRAME_MS)
             MultiFrameSelection.select(frames.map { it.candidate() }, merge.mergeFrames)
-        else MultiFrameSelection.Selection(0, if (reference == null) "empty" else if (reference.output != expectedOutput) "output" else "stale")
+        else MultiFrameSelection.Selection(0, when {
+            reference == null -> "empty"
+            reference.source != expectedOutput -> "output"
+            !levelsFit -> "levels"
+            else -> "stale"
+        })
         val usable = selection.count
         if (selection.reason != null) InternalLogRecorder.event("MultiFrame", "selection buffered=${frames.size} usable=$usable " +
             "dropped=${mergeRing.dropped} stopped_by=${selection.reason}")
@@ -1781,21 +1808,34 @@ class RawVulkanPreviewController(
         val reference = frames[0]
         val startedAt = SystemClock.elapsedRealtime()
         val owned = runCatching {
-            val prepared = preparePersistedCapture(request, reference.metadata, reference.output, reference.rowBytes, log = true)
-            val width = reference.output.size.width
-            val height = reference.output.size.height
+            val prepared = preparePersistedCapture(request, reference.metadata, reference.source,
+                MultiFrameRing.packedRowBytes(reference.source.size.width, reference.source.format), log = true)
+            if (reference.output != reference.source) {
+                // The frames are kept packed: the photo reads them in that layout.
+                prepared.raw.putInt(RawShaderParameters.LAYOUT_INFO_OFFSET, reference.rowBytes)
+                prepared.raw.putInt(RawShaderParameters.LAYOUT_INFO_OFFSET + 4, reference.output.format.ordinal)
+            }
+            val frameWidth = reference.output.size.width
+            val frameHeight = reference.output.size.height
+            // Only the photo's RAW crop is merged; the rest of the frame would be cut away afterwards.
+            val region = com.unspektrawesome.burst.MergeRegion.region(prepared.rawRegion(), frameWidth, frameHeight,
+                reference.rowBytes, com.unspektrawesome.vulkan.params.RawMosaic(prepared.raw).blockSize)
+            val width = region.width()
+            val height = region.height()
             val outputBytes = width * height * 2
             val target = request.rawBuffer?.pixels?.also {
-                check(it.capacity() == outputBytes) { "RAW frame size changed during capture" }
+                check(it.capacity() == frameWidth * frameHeight * 2) { "RAW frame size changed during capture" }
             } ?: directBuffer(outputBytes)
             target.clear()
+            target.limit(outputBytes)
             val whites = FloatArray(4) { prepared.raw.getFloat(RawShaderParameters.WHITE_LEVEL_OFFSET + it * 4) }
             val outputScale = com.unspektrawesome.burst.MultiFrameMerge.outputScale(whites.max())
-            val effective = runCatching { mergeFrames(prepared, frames, request.merge.mergeMotion, outputScale, target) }
+            val effective = runCatching { mergeFrames(prepared, frames, region, request.merge.mergeMotion, outputScale, target) }
                 .onFailure { InternalLogRecorder.error("MultiFrame", "merge_failed capturedAt=${request.capturedAtMillis}", it) }
                 .getOrDefault(0f)
             val merged = effective > 0f
-            val capture = prepared.copy(metadata = prepared.metadata.copy(merge = com.unspektrawesome.capture.MergeShotMetadata(
+            val described = if (merged && (width != frameWidth || height != frameHeight)) prepared.croppedRaw16(region) else prepared
+            val capture = described.copy(metadata = prepared.metadata.copy(merge = com.unspektrawesome.capture.MergeShotMetadata(
                 request.merge.mergeFrames, request.merge.mergeMotion,
                 merged = if (merged) frames.size else 1, averagePerPixel = if (merged) effective else 1f)))
             if (merged) {
@@ -1813,12 +1853,17 @@ class RawVulkanPreviewController(
                     color.getFloat(RawColorShaderParameters.NOISE_PROFILE_S_OFFSET) / effective)
                 color.putFloat(RawColorShaderParameters.NOISE_PROFILE_O_OFFSET,
                     color.getFloat(RawColorShaderParameters.NOISE_PROFILE_O_OFFSET) / effective)
+                color.putFloat(RawColorShaderParameters.SHADOW_NOISE_S_OFFSET,
+                    color.getFloat(RawColorShaderParameters.SHADOW_NOISE_S_OFFSET) / effective)
+                color.putFloat(RawColorShaderParameters.SHADOW_NOISE_O_OFFSET,
+                    color.getFloat(RawColorShaderParameters.SHADOW_NOISE_O_OFFSET) / effective)
             }
             // When the merge is unavailable the photo falls back to the frame shown at the shutter press.
             val pixels = if (merged) target else reference.pixels
             InternalLogRecorder.event("MultiFrame", "capture capturedAt=${request.capturedAtMillis} frames=${frames.size} " +
                 "merged=$merged effective=${"%.2f".format(java.util.Locale.ROOT, effective)} " +
-                "format=${reference.output.format} ${reference.output.size} elapsed_ms=${SystemClock.elapsedRealtime() - startedAt}")
+                "format=${reference.output.format} ${reference.output.size} area=${width}x$height " +
+                "elapsed_ms=${SystemClock.elapsedRealtime() - startedAt}")
             if (request.processLater) {
                 val buffer = requireNotNull(request.rawBuffer)
                 if (!merged) {
@@ -1860,8 +1905,8 @@ class RawVulkanPreviewController(
         }
     }
 
-    private fun mergeFrames(capture: PersistedCapture, frames: List<MultiFrameRing.Frame>, motion: Float,
-        outputScale: Int, target: ByteBuffer): Float {
+    private fun mergeFrames(capture: PersistedCapture, frames: List<MultiFrameRing.Frame>, region: com.unspektrawesome.camera.Rect2d,
+        motion: Float, outputScale: Int, target: ByteBuffer): Float {
         val raw = capture.raw
         val reference = frames[0]
         val candidates = frames.map { it.candidate() }
@@ -1872,7 +1917,7 @@ class RawVulkanPreviewController(
             reference.metadata.noiseProfile(), reference.metadata.sensitivityIso ?: 100)
         return com.unspektrawesome.burst.MultiFrameMerge.merge(
             Array(frames.size) { frames[it].pixels }, scales,
-            reference.output.size.width, reference.output.size.height, reference.rowBytes, reference.output.format.ordinal,
+            region.left, region.top, region.width(), region.height(), reference.rowBytes, reference.output.format.ordinal,
             raw.getInt(RawShaderParameters.REMOSAIC_OFFSET), raw.getInt(RawShaderParameters.REMOSAIC_OFFSET + 4),
             raw.getInt(RawShaderParameters.REMOSAIC_OFFSET + 8), raw.getInt(RawShaderParameters.REMOSAIC_OFFSET + 12),
             black, raw.getFloat(RawShaderParameters.WHITE_LEVEL_OFFSET),
@@ -1951,7 +1996,7 @@ class RawVulkanPreviewController(
                     ?.focalLength?.equivalent(owner.camera) ?: owner.camera.equivalentFocalLengthMm,
                 lensProfile = configuredPreferences.lensProfiles.firstOrNull { it.id == configuredPreferences.activeLensProfileId }
                     ?.let { com.unspektrawesome.capture.LensProfileShotMetadata.from(it, owner.key.rawLayoutOverride.output(captureOutput)) },
-                merge = configuredPreferences.lensCaptureSettings(),
+                merge = photoMergeSettings(owner),
             )
         }.getOrElse { error ->
             publishCaptureErrorLocked(
@@ -2037,6 +2082,23 @@ class RawVulkanPreviewController(
         }
     } }
 
+    // Stops the camera and viewfinder rendering while the look editor shows a saved RAW instead of the viewfinder.
+    private var editorSuspended = false
+
+    fun setEditorSuspended(suspended: Boolean) { commands.submit {
+        synchronized(lock) {
+            if (closed || editorSuspended == suspended) return@synchronized
+            editorSuspended = suspended
+            InternalLogRecorder.event("Preview", "editor_suspended=$suspended")
+            if (suspended) cancelSessionRecoveryLocked()
+            else {
+                lastCameraFrameAtMs = SystemClock.elapsedRealtime()
+                lastRenderCompletedAtMs = lastCameraFrameAtMs
+            }
+            reconcileLocked()
+        }
+    } }
+
     fun configure(camera: CameraDescriptor?, preferences: CameraPreferences) { commands.submit { configureOnWorker(camera, preferences) } }
 
     /** Photo OIS of the active lens profile. It has no effect in a video profile, which keeps the running session's value. */
@@ -2056,7 +2118,11 @@ class RawVulkanPreviewController(
         val captureModeSwitch = previousProfile != null && nextProfile != null && previousProfile.mode != nextProfile.mode &&
             previousProfile.routeId == nextProfile.routeId && configuredCamera?.route == camera?.route
         val profileChanged = configuredPreferences.activeLensProfileId != preferences.activeLensProfileId && !captureModeSwitch
-        val nextSessionProfileId = if (captureModeSwitch) sessionLensProfileId else preferences.activeLensProfileId
+        // A session kept across a photo/video switch stays with the profile that opened it until the profile
+        // really changes, so later setting changes, such as the grid, do not reopen the camera.
+        val sameProfile = configuredPreferences.activeLensProfileId == preferences.activeLensProfileId
+        val nextSessionProfileId = if (captureModeSwitch || sameProfile) sessionLensProfileId ?: preferences.activeLensProfileId
+            else preferences.activeLensProfileId
         if (configuredCamera?.route != camera?.route || profileChanged ||
             configuredPreferences.rawPreviewStreams[configuredCamera?.route?.routeId] !=
                 preferences.rawPreviewStreams[camera?.route?.routeId]) {
@@ -2242,7 +2308,30 @@ class RawVulkanPreviewController(
         publishLocked(RawPreviewPhase.WAITING_FOR_SURFACE, "Waiting for viewfinder surface")
     }
 
-    override fun onResume(owner: LifecycleOwner) { commands.submit { onResumeOnWorker() } }
+    // A short interruption, such as a helper window that Android opens and closes at once when a camera grip
+    // is plugged in, keeps the camera running. Leaving the screen stops it at once.
+    private val lifecycleHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private var pauseDeferred = false
+    private val deferredPause = Runnable { flushDeferredPause() }
+
+    private fun flushDeferredPause() {
+        if (!pauseDeferred) return
+        pauseDeferred = false
+        lifecycleHandler.removeCallbacks(deferredPause)
+        commands.submit { onPauseOnWorker() }
+    }
+
+    override fun onResume(owner: LifecycleOwner) {
+        if (pauseDeferred) {
+            pauseDeferred = false
+            lifecycleHandler.removeCallbacks(deferredPause)
+            InternalLogRecorder.event("Preview", "short_pause_skipped")
+            return
+        }
+        commands.submit { onResumeOnWorker() }
+    }
+
+    override fun onStop(owner: LifecycleOwner) { flushDeferredPause() }
 
     private fun onResumeOnWorker() = synchronized(lock) {
         if (closed) return@synchronized
@@ -2272,7 +2361,11 @@ class RawVulkanPreviewController(
         scheduleReconcileLocked()
     }
 
-    override fun onPause(owner: LifecycleOwner) { commands.submit { onPauseOnWorker() } }
+    override fun onPause(owner: LifecycleOwner) {
+        if (pauseDeferred) return
+        pauseDeferred = true
+        lifecycleHandler.postDelayed(deferredPause, SHORT_PAUSE_GRACE_MS)
+    }
 
     private fun onPauseOnWorker() = synchronized(lock) {
         if (closed) return@synchronized
@@ -2288,6 +2381,7 @@ class RawVulkanPreviewController(
     }
 
     override fun onDestroy(owner: LifecycleOwner) {
+        flushDeferredPause()
         close()
     }
 
@@ -2746,7 +2840,7 @@ class RawVulkanPreviewController(
     private fun reconcileLocked() {
         if (closed) return
         if (discoverySuspended) { stopActiveLocked(); return }
-        if (updateSuspended) {
+        if (updateSuspended || editorSuspended) {
             stopActiveLocked()
             publishLocked(RawPreviewPhase.PAUSED, "RAW preview is paused")
             return
@@ -2869,6 +2963,7 @@ class RawVulkanPreviewController(
 
                 override fun shouldProcessFrame(sensorTimestampNs: Long): Boolean {
                     lastCameraFrameAtMs = SystemClock.elapsedRealtime()
+                    owner.measureFrameRate(sensorTimestampNs)
                     // The ISP stream feeds the viewfinder; RAW frames are kept only for capture features.
                     if (ispRendering(owner)) return active === owner && owner.acceptsFrames &&
                         (mergeRingSettings(owner).enabled || burstRecorder.status.value.enabled ||
@@ -2903,6 +2998,14 @@ class RawVulkanPreviewController(
                     }
                     if (ispRendering(owner)) return
                     val metadata = frame.metadata
+                    // Photo processing gets some frames' GPU time when the viewfinder alone fills the GPU.
+                    // Recordings keep every frame.
+                    val recording = previewFrames.preserveFrameOrder ||
+                        mutableVideoState.value.phase in setOf(VideoPhase.STARTING, VideoPhase.RECORDING)
+                    if (!recording && processingYield.skip()) {
+                        synchronized(lock) { owner.samples.remove(metadata.sensorTimestampNs) }
+                        return
+                    }
                     val sample = synchronized(lock) {
                         val state = mutableVideoState.value
                         if (state.phase == VideoPhase.RECORDING) videoRecorder?.frameReceived(metadata.sensorTimestampNs)
@@ -3362,7 +3465,8 @@ class RawVulkanPreviewController(
                     SensorExposure(metadata.sensitivityIso, metadata.exposureTimeNs), metadata.sensorTimestampNs,
                     metadata.exposureControlGeneration, bounds, compensation, configuredPreferences.aeBalance(),
                     mutableCameraControls.value.isoMin, owner.camera.equivalentFocalLengthMm,
-                    frameRequestedIso = frameIso, recording = recording)
+                    frameRequestedIso = frameIso, recording = recording,
+                    frameRequestedTimeNs = metadata.requestedExposureTimeNs)
                 if (next != null) owner.session.setSensorExposure(next.iso, next.timeNs, owner.exposureController.generation)
                 val now = SystemClock.elapsedRealtime()
                 val lumaPerRawGreen = highlights?.centerGreen?.takeIf { it > 1e-4 }?.let { 0.184 * Math.pow(2.0, -averageEv) / it }
@@ -3390,6 +3494,7 @@ class RawVulkanPreviewController(
                         "post_raw_boost=$boost effective_iso=$frameIso iso_ceiling=${owner.rawIsoCeiling} " +
                         "compensation_ev=$compensation balance=${configuredPreferences.aeBalance()} " +
                         "frame_request_iso=${metadata.requestedSensitivityIso} result_iso=${metadata.sensitivityIso} " +
+                        "frame_request_exposure_ns=${metadata.requestedExposureTimeNs} " +
                         "result_exposure_ns=${metadata.exposureTimeNs} result_duration_ns=${metadata.frameDurationNs} " +
                         "next=${next?.let { "${it.iso}/${it.timeNs}" }} holding=${requested.iso}/${requested.timeNs} " +
                         "error_ev=${owner.exposureController.correctionEv} limited=${owner.exposureController.limited} " +
@@ -3570,7 +3675,8 @@ class RawVulkanPreviewController(
                         requireNotNull(configuredColor).getOrThrow(),
                         focusPeakingStrength = peakingStrength?.shaderValue ?: 0f,
                         exposureZebraEnabled = configuredPreferences.exposureZebraEnabled,
-                        previewHighlightRecovery = configuredPreferences.previewHighlightRecovery,
+                        // The viewfinder follows the photo export's highlight recovery switch.
+                        previewHighlightRecovery = previewState.params.exportHighlightRecovery,
                         videoMode = video.enabled,
                         videoChromaDenoise = video.chromaDenoise,
                         videoChromaDenoiseStrength = video.chromaDenoiseStrength,
@@ -3681,10 +3787,12 @@ class RawVulkanPreviewController(
                         )
                         val hintStartedNs = performanceHints.beginFrame(hintTargetNs, recordingAttached,
                             gpuReorderDepth = sample.count - 1)
-                        val frameTimingOutput = timingOutput ?: performanceOutput.takeIf { performanceHints.measuresGpu }
+                        // The viewfinder's GPU time is always measured, so photo processing can be given room.
+                        val frameTimingOutput = timingOutput ?: performanceOutput
                         val ispPlanes = isp?.let { prepareIspParameters(owner, it) }
                         currentRenderer.setFocusLoupe(loupeValues ?: FocusLoupeRequest.DISABLED)
                         currentRenderer.setGpuPerformanceAllowed(video.enabled)
+                        currentRenderer.setFrameBudgetNs(hintTargetNs)
                         val rendered = currentRenderer.render(
                             directHardware, copiedBytes,
                             rawParameterBuffer, rawColorParameterBuffer, geometryParameterBuffer,
@@ -3703,10 +3811,11 @@ class RawVulkanPreviewController(
                             ispPlaneBytes = ispPlanes,
                             ispParameters = if (isp != null) ispShaderParameters.buffer else null,
                         )
-                        if (rendered) performanceHints.endFrame(hintStartedNs,
-                            if (frameTimingOutput != null) performanceOutput.getLong(32) else 0L,
-                            if (frameTimingOutput != null) performanceOutput.getDouble(0) else -1.0)
-                        else performanceHints.close()
+                        if (rendered) {
+                            performanceHints.endFrame(hintStartedNs, performanceOutput.getLong(32), performanceOutput.getDouble(0))
+                            processingYield.record(performanceOutput.getDouble(0), hintTargetNs,
+                                synchronized(lock) { mergingShots > 0 || mutableCaptureStatus.value.phase == RawCapturePhase.SAVING })
+                        } else performanceHints.close()
                         if (loupeRequest != null) {
                             val result = if (loupeValues != null) currentRenderer.focusLoupeResult() else FloatArray(FocusLoupeResult.SIZE)
                             result?.let { publishFocusLoupe(it, loupeGeometry, focusLoupeFocalPixels(owner, loupeGeometry)) }
@@ -3905,8 +4014,20 @@ class RawVulkanPreviewController(
 
     /** Fills the ISP shader parameters and returns copied planes when the hardware image cannot be sampled. */
     private fun prepareIspParameters(owner: ActiveSession, frame: com.unspektrawesome.camera.session.IspHardwareFrame): ByteBuffer? {
-        val yuv = frame.format == android.graphics.ImageFormat.YUV_420_888
-        ispShaderParameters.setSource(frame.width, frame.height, fullRange = true, rangeFromBuffer = !yuv)
+        val tenBit = frame.tenBit()
+        val yuv = frame.format == android.graphics.ImageFormat.YUV_420_888 || tenBit
+        // 10-bit camera frames report their range and curve; without a data space they are full-range HLG.
+        val dataSpace = frame.dataSpace
+        val known = tenBit && dataSpace != 0 && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU
+        val fullRange = !known || android.hardware.DataSpace.getRange(dataSpace) != android.hardware.DataSpace.RANGE_LIMITED
+        // A 10-bit frame that reports the app's own contrast curve is decoded through that curve;
+        // otherwise the camera applied its HLG curve.
+        val ownCurve = frame.captureResult?.get(android.hardware.camera2.CaptureResult.TONEMAP_MODE) ==
+            android.hardware.camera2.CameraMetadata.TONEMAP_MODE_CONTRAST_CURVE
+        val hlg = tenBit && !ownCurve &&
+            (!known || android.hardware.DataSpace.getTransfer(dataSpace) == android.hardware.DataSpace.TRANSFER_HLG)
+        ispShaderParameters.setSource(frame.width, frame.height, fullRange = fullRange, rangeFromBuffer = !yuv,
+            sixteenBit = tenBit, hlg = hlg, bt2020Matrix = tenBit)
         val boost = frame.captureResult?.get(android.hardware.camera2.CaptureResult.CONTROL_POST_RAW_SENSITIVITY_BOOST)
         // Match the RAW viewfinder, which never sees the digital gain the ISP adds after RAW.
         ispShaderParameters.setExposureGain(if (boost != null && boost > 0) 100f / boost else 1f)
@@ -3918,6 +4039,7 @@ class RawVulkanPreviewController(
             val sample = points?.let { values -> (0 until values.size / 2).filter { it % maxOf(1, values.size / 16) == 0 || it == values.size / 2 - 1 }
                 .joinToString(" ") { "%.3f:%.3f".format(java.util.Locale.ROOT, values[it * 2], values[it * 2 + 1]) } }
             InternalLogRecorder.event("IspViewfinder", "route=${owner.camera.route.routeId} format=${frame.format} " +
+                "data_space=$dataSpace full_range=$fullRange hlg=$hlg " +
                 "tonemap_mode=${frame.captureResult?.get(android.hardware.camera2.CaptureResult.TONEMAP_MODE)} " +
                 "points=${curve?.getPointCount(1)} boost=$boost curve=$sample")
         }
@@ -4164,7 +4286,22 @@ class RawVulkanPreviewController(
         @Volatile var ispRejected: Boolean = false,
         @Volatile var ispCopyPlanes: Boolean = false,
         var ispFailures: Int = 0,
-    )
+        /** Whole frames per second the camera delivers, measured once from the first frames; 0 until known. */
+        @Volatile var measuredFramesPerSecond: Int = 0,
+        val sensorGapsNs: MutableList<Long> = mutableListOf(),
+        var previousSensorNs: Long = 0L,
+    ) {
+        fun measureFrameRate(sensorNs: Long) {
+            if (measuredFramesPerSecond > 0) return
+            if (previousSensorNs != 0L && sensorNs > previousSensorNs) sensorGapsNs += sensorNs - previousSensorNs
+            previousSensorNs = sensorNs
+            if (sensorGapsNs.size < 15) return
+            val gap = sensorGapsNs.sorted()[sensorGapsNs.size / 2]
+            // Cameras run slightly below their nominal rate, such as 29.9 frames per second at 30.
+            measuredFramesPerSecond = kotlin.math.floor(1e9 / gap * 1.03).toInt().coerceAtLeast(1)
+            sensorGapsNs.clear()
+        }
+    }
 
     private data class PreviewGeometry(
         val owner: ActiveSession,
@@ -4200,6 +4337,7 @@ class RawVulkanPreviewController(
 
     private companion object {
         const val STATUS_PUBLISH_INTERVAL_MS = 1_000L
+        const val SHORT_PAUSE_GRACE_MS = 500L
         const val NANOSECONDS_TO_SECONDS = 1e-9
         const val MERGE_COPY_WAIT_MS = 120L
         const val STALE_MERGE_FRAME_MS = 1_000L

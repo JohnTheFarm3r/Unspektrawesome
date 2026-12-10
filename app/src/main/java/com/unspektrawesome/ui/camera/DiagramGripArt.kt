@@ -96,19 +96,19 @@ internal fun DiagramPen.photographyGrip(x: Dp, y: Dp, scale: Float, lit: Set<Gri
     // Phone
     val phone = {
         val side = Path().apply { m(118f, 56f); l(118f, 49f); l(300f, 49f); q(316f, 49f, 316f, 66f); l(316f, 70f); q(316f, 56f, 302f, 56f); close() }
-        drawPath(side, Color(0xFF151515))
-        roundRect(100f, 56f, 216f, 104f, 14f, Diagram.Ink, 1.5f, Color(0xFF0C0C0C))
+        drawPath(side, Diagram.tone(Color(0xFF151515)))
+        roundRect(100f, 56f, 216f, 104f, 14f, Diagram.Ink, 1.5f, Diagram.tone(Color(0xFF0C0C0C)))
         drawPath(Path().apply { m(118f, 49f); l(300f, 49f); q(316f, 49f, 316f, 66f) }, Diagram.Ink, style = stroke(1.5f))
         listOf(Triple(GripPart.VolumeUp, 146f, 15f), Triple(GripPart.VolumeDown, 161f, 15f), Triple(GripPart.Power, 186f, 10f),
             Triple(GripPart.CameraKey, 206f, 12f)).forEach { (part, kx, kw) ->
             roundRect(kx, 45.5f, kw, 4f, 2f, color(part), 1.2f,
-                if (part in lit) CameraColors.Accent.copy(alpha = .18f) else Color(0xFF0C0C0C))
+                if (part in lit) CameraColors.Accent.copy(alpha = .18f) else Diagram.tone(Color(0xFF0C0C0C)))
         }
         drawPath(Path().apply { m(122f, 64f); l(129f, 64f); q(133f, 64f, 133f, 68f); l(133f, 148f); q(133f, 152f, 129f, 152f); l(122f, 152f) },
             Diagram.Line, style = stroke(1f))
-        circleAt(268f, 106f, 40f, Diagram.Ink, 1.5f, Color(0xFF101010))
-        circleAt(268f, 106f, 37.5f, Color(0xFF4A4A4A), 1f, dash = floatArrayOf(1f, 2.2f))
-        circleAt(268f, 106f, 33f, Color(0xFF3A3A3A), 1f, Color(0xFF070707))
+        circleAt(268f, 106f, 40f, Diagram.Ink, 1.5f, Diagram.tone(Color(0xFF101010)))
+        circleAt(268f, 106f, 37.5f, Diagram.tone(Color(0xFF4A4A4A)), 1f, dash = floatArrayOf(1f, 2.2f))
+        circleAt(268f, 106f, 33f, Diagram.tone(Color(0xFF3A3A3A)), 1f, Diagram.tone(Color(0xFF070707)))
         listOf(Triple(256f, 92f, 10f), Triple(284f, 96f, 8f), Triple(254f, 121f, 7.5f), Triple(281f, 122f, 11.5f)).forEach { (cx, cy, r) ->
             circleAt(cx, cy, r, Diagram.Ink)
             circleAt(cx, cy, r * .5f, Diagram.Line)
@@ -128,43 +128,43 @@ internal fun DiagramPen.photographyGrip(x: Dp, y: Dp, scale: Float, lit: Set<Gri
         m(38f, 22f); l(104f, 22f); q(114f, 22f, 116f, 30f); l(122f, 50f); l(122f, 150f); q(122f, 170f, 102f, 170f)
         l(40f, 170f); q(20f, 170f, 20f, 150f); l(20f, 50f); l(26f, 30f); q(28f, 22f, 38f, 22f); close()
     }
-    drawPath(silhouette, Color(0xFF0E0E0E))
+    drawPath(silhouette, Diagram.tone(Color(0xFF0E0E0E)))
     drawPath(Path().apply { m(38f, 22f); l(104f, 22f); q(114f, 22f, 116f, 30f); l(122f, 50f); l(20f, 50f); l(26f, 30f); q(28f, 22f, 38f, 22f); close() },
-        Color(0xFF171717))
+        Diagram.tone(Color(0xFF171717)))
     val front = Path().apply { m(20f, 50f); l(122f, 50f); l(122f, 150f); q(122f, 170f, 102f, 170f); l(40f, 170f); q(20f, 170f, 20f, 150f); close() }
     clipPath(front) {
         // Fine diamond texture of the grip rubber.
         var offset = -120f
         while (offset < 120f) {
-            drawLine(Color(0xFF2C2C2C), p(20f + offset, 50f), p(20f + offset + 120f, 170f), .6.dp.toPx())
-            drawLine(Color(0xFF2C2C2C), p(122f - offset, 50f), p(122f - offset - 120f, 170f), .6.dp.toPx())
+            drawLine(Diagram.tone(Color(0xFF2C2C2C)), p(20f + offset, 50f), p(20f + offset + 120f, 170f), .6.dp.toPx())
+            drawLine(Diagram.tone(Color(0xFF2C2C2C)), p(122f - offset, 50f), p(122f - offset - 120f, 170f), .6.dp.toPx())
             offset += 6f * 1.414f
         }
     }
-    segment(27f, 58f, 27f, 152f, Color(0xFF232323))
-    segment(115f, 58f, 115f, 152f, Color(0xFF232323))
-    segment(20f, 50f, 122f, 50f, Color(0xFF3A3A3A))
+    segment(27f, 58f, 27f, 152f, Diagram.tone(Color(0xFF232323)))
+    segment(115f, 58f, 115f, 152f, Diagram.tone(Color(0xFF232323)))
+    segment(20f, 50f, 122f, 50f, Diagram.tone(Color(0xFF3A3A3A)))
     drawPath(silhouette, Diagram.Ink, style = stroke(1.5f))
 
     // USB-C plug where the grip enters the phone
     val usbOn = GripPart.Usb in lit
     val usb = if (usbOn) CameraColors.Accent else Diagram.Hint
     val usbDash = if (usbOn) null else floatArrayOf(2.5f, 2f)
-    segment(100f, 64f, 100f, 152f, Color(0xFF3A3A3A), dash = floatArrayOf(3f, 3f))
-    roundRect(88f, 102f, 14f, 12f, 3f, usb, 1f, Color(0xFF0E0E0E), usbDash)
-    roundRect(102f, 104.5f, 8f, 7f, 2f, usb, 1f, if (usbOn) CameraColors.Accent.copy(alpha = .2f) else Color(0xFF0E0E0E), usbDash)
+    segment(100f, 64f, 100f, 152f, Diagram.tone(Color(0xFF3A3A3A)), dash = floatArrayOf(3f, 3f))
+    roundRect(88f, 102f, 14f, 12f, 3f, usb, 1f, Diagram.tone(Color(0xFF0E0E0E)), usbDash)
+    roundRect(102f, 104.5f, 8f, 7f, 2f, usb, 1f, if (usbOn) CameraColors.Accent.copy(alpha = .2f) else Diagram.tone(Color(0xFF0E0E0E)), usbDash)
 
     // Status light
-    circleAt(34f, 40f, 3.2f, Diagram.Line, fill = Color(0xFF0B0B0B))
+    circleAt(34f, 40f, 3.2f, Diagram.Line, fill = Diagram.tone(Color(0xFF0B0B0B)))
     drawCircle(color(GripPart.Light), 1.4f * unit, p(34f, 40f))
 
     // Zoom lever around the shutter, with a tab that rocks left and right
     val zoom = color(GripPart.Zoom)
     val tab = Path().apply { m(51f, 28f); l(49.5f, 19.5f); q(49.5f, 17f, 52f, 17f); l(64f, 17f); q(66.5f, 17f, 66.5f, 19.5f); l(65f, 28f) }
-    drawPath(tab, Color(0xFF121212))
+    drawPath(tab, Diagram.tone(Color(0xFF121212)))
     drawPath(tab, zoom, style = stroke(1.3f))
     segment(54f, 20.5f, 62f, 20.5f, Diagram.Line)
-    drawOvalAt(58f, 35f, 14f, 9f, zoom, 1.3f, Color(0xFF121212))
+    drawOvalAt(58f, 35f, 14f, 9f, zoom, 1.3f, Diagram.tone(Color(0xFF121212)))
     if (GripPart.Zoom in lit) {
         val arrows = Path().apply {
             m(46f, 17.5f); l(40f, 17.5f); m(42.2f, 15.3f); l(40f, 17.5f); l(42.2f, 19.7f)
@@ -177,26 +177,26 @@ internal fun DiagramPen.photographyGrip(x: Dp, y: Dp, scale: Float, lit: Set<Gri
     val shutterOn = GripPart.Shutter in lit
     val shutter = color(GripPart.Shutter)
     val shutterRim = rim(58f, 33f, 36.5f, 8.5f, 5.5f)
-    drawPath(shutterRim, Color(0xFF101010))
+    drawPath(shutterRim, Diagram.tone(Color(0xFF101010)))
     drawPath(shutterRim, shutter, style = stroke(1.3f))
-    drawOvalAt(58f, 33f, 8.5f, 5.5f, shutter, 1.5f, if (shutterOn) CameraColors.Accent.copy(alpha = .16f) else Color(0xFF1A1A1A))
+    drawOvalAt(58f, 33f, 8.5f, 5.5f, shutter, 1.5f, if (shutterOn) CameraColors.Accent.copy(alpha = .16f) else Diagram.tone(Color(0xFF1A1A1A)))
     drawOvalAt(58f, 33f, 4.8f, 3f, if (shutterOn) CameraColors.Accent else Diagram.Line, 1f)
 
     // Knurled dial
     val dialOn = GripPart.Dial in lit
     val dial = color(GripPart.Dial)
     val dialRim = rim(88f, 30f, 37f, 12f, 7.5f)
-    drawPath(dialRim, Color(0xFF0F0F0F))
+    drawPath(dialRim, Diagram.tone(Color(0xFF0F0F0F)))
     drawPath(dialRim, dial, style = stroke(1.3f))
     var knurl = 77.4f
     while (knurl < 99f) {
         val top = 30f + 7.5f * sqrt((1f - ((knurl - 88f) / 12f).let { it * it }).coerceAtLeast(0f))
-        segment(knurl, top + .9f, knurl, top + 6.3f, if (dialOn) CameraColors.Accent.copy(alpha = .55f) else Color(0xFF4A4A4A), .8f)
+        segment(knurl, top + .9f, knurl, top + 6.3f, if (dialOn) CameraColors.Accent.copy(alpha = .55f) else Diagram.tone(Color(0xFF4A4A4A)), .8f)
         knurl += 2.1f
     }
-    drawOvalAt(88f, 30f, 12f, 7.5f, dial, 1.5f, Color(0xFF161616))
-    drawOvalAt(88f, 30f, 7.5f, 4.6f, Color(0xFF2E2E2E), 1f)
-    drawOvalAt(88f, 30f, 3.5f, 2.1f, Color(0xFF3A3A3A), 1f)
+    drawOvalAt(88f, 30f, 12f, 7.5f, dial, 1.5f, Diagram.tone(Color(0xFF161616)))
+    drawOvalAt(88f, 30f, 7.5f, 4.6f, Diagram.tone(Color(0xFF2E2E2E)), 1f)
+    drawOvalAt(88f, 30f, 3.5f, 2.1f, Diagram.tone(Color(0xFF3A3A3A)), 1f)
     if (dialOn) {
         val turn = Path().apply {
             m(73f, 41f); q(88f, 55f, 103f, 41f)
@@ -209,10 +209,10 @@ internal fun DiagramPen.photographyGrip(x: Dp, y: Dp, scale: Float, lit: Set<Gri
     // Extra button on the top edge near the phone
     val record = color(GripPart.Record)
     val recordRim = rim(109f, 37f, 39.5f, 4.5f, 2.8f)
-    drawPath(recordRim, Color(0xFF0F0F0F))
+    drawPath(recordRim, Diagram.tone(Color(0xFF0F0F0F)))
     drawPath(recordRim, record, style = stroke(1.2f))
     drawOvalAt(109f, 37f, 4.5f, 2.8f, record, 1.3f,
-        if (GripPart.Record in lit) CameraColors.Accent.copy(alpha = .16f) else Color(0xFF1A1A1A))
+        if (GripPart.Record in lit) CameraColors.Accent.copy(alpha = .16f) else Diagram.tone(Color(0xFF1A1A1A)))
 }
 
 /** Small outline icon of a photography grip, used where an accessory is named. */

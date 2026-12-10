@@ -24,6 +24,7 @@ enum class RgbToRawMethod : int32_t {
   Hanatos2025 = 0,
   Mallett2019 = 1,
   Hanatos2026 = 2,
+  Arctic2026 = 3,
 };
 
 enum class AutoExposureMethod : int32_t {
@@ -126,7 +127,7 @@ struct RenderParams {
   ProcessMode process = ProcessMode::PrintSimulation;
   bool scanNegativeInvert = false;
   RenderOutputMode renderOutput = RenderOutputMode::FinalPreview;
-  RgbToRawMethod rgbToRawMethod = RgbToRawMethod::Hanatos2026;
+  RgbToRawMethod rgbToRawMethod = RgbToRawMethod::Arctic2026;
   ColorSpace inputColorSpace = ColorSpace::ArriLogC4;
   ColorSpace outputColorSpace = ColorSpace::Rec709Gamma24;
   OutputRole outputRole = OutputRole::DisplaySdr;

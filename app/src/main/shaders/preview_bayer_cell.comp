@@ -21,6 +21,7 @@ vec4 previewCell(ivec2 grid, int step)
     ivec2 size = (dimensions + step - 1) / step;
     grid = clamp(grid, ivec2(0), size - 1);
 #ifdef UNSPEKTRA_RAW_CELL_INPUT
+    grid = rawCellClamp(grid, step);
     return textureLod(rawCellImage, (vec2(grid) + 0.5) /
         vec2(textureSize(rawCellImage, 0)), 0.0);
 #else

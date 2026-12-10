@@ -23,27 +23,30 @@ uint recordingClippedChannels(vec4 value, vec4 weight)
         (uint(value.a >= 0.98 && weight.a > 0.0) << 3);
 }
 
-vec4 recordingTile(ivec2 outputPosition, vec2 radius, vec4 offsetX, vec4 offsetY,
+vec4 recordingTile(ivec2 outputPosition, vec2 radius, int step, vec4 offsetX, vec4 offsetY,
                    ivec2 red, ivec2 green, out float clipped)
 {
+    // Rows and columns count cells; a cell's samples of one plane lie at the mean of its quads.
+    float pitch = float(step);
+    float shift = float(step / 2 - 1);
     ivec2 outputFirst = ivec2(gl_WorkGroupID.xy) * 8;
     ivec2 outputLast = outputFirst + 7;
     ivec2 sourceFirst = min(geometryUnrotatePosition(outputFirst), geometryUnrotatePosition(outputLast));
     vec2 corner0 = geometrySourceUv(outputFirst) * vec2(rawParams.dimensions.xy);
     vec2 corner1 = geometrySourceUv(outputLast) * vec2(rawParams.dimensions.xy);
-    int firstY = int(floor((min(corner0.y, corner1.y) - radius.y - 1.5) * 0.5)) + 1;
-    int endY = int(ceil((max(corner0.y, corner1.y) + radius.y - 0.5) * 0.5));
+    int firstY = int(floor((min(corner0.y, corner1.y) - radius.y - shift - 1.5) / pitch)) + 1;
+    int endY = int(ceil((max(corner0.y, corner1.y) + radius.y - shift - 0.5) / pitch));
     int rows = endY - firstY;
     int lane = int(gl_LocalInvocationIndex);
     int column = lane % 8;
     ivec2 pointX = recordingOutputPosition(sourceFirst + ivec2(column, 0));
     float centerX = geometrySourceUv(pointX).x * float(rawParams.dimensions.x);
-    int firstX = int(floor((centerX - radius.x - 1.5) * 0.5)) + 1;
-    int endX = int(ceil((centerX + radius.x - 0.5) * 0.5));
+    int firstX = int(floor((centerX - radius.x - shift - 1.5) / pitch)) + 1;
+    int endX = int(ceil((centerX + radius.x - shift - 0.5) / pitch));
     ivec2 local = geometryUnrotatePosition(outputPosition) - sourceFirst;
     float centerY = geometrySourceUv(outputPosition).y * float(rawParams.dimensions.y);
-    int startY = int(floor((centerY - radius.y - 1.5) * 0.5)) + 1;
-    int stopY = int(ceil((centerY + radius.y - 0.5) * 0.5));
+    int startY = int(floor((centerY - radius.y - shift - 1.5) / pitch)) + 1;
+    int stopY = int(ceil((centerY + radius.y - shift - 0.5) / pitch));
     vec4 sum = vec4(0.0);
     vec4 totalY = vec4(0.0);
     clipped = 0.0;
@@ -58,8 +61,8 @@ vec4 recordingTile(ivec2 outputPosition, vec2 radius, vec4 offsetX, vec4 offsetY
             vec4 totalX = vec4(0.0);
             uint mask = 0u;
             for (int x = firstX; x < endX; ++x) {
-                vec4 weight = max(vec4(0.0), 1.0 - abs(float(x * 2) + offsetX - centerX) / radius.x);
-                vec4 value = recordingCell(ivec2(x, firstY + batch + row) * 2, red, green);
+                vec4 weight = max(vec4(0.0), 1.0 - abs(float(x * step) + shift + offsetX - centerX) / radius.x);
+                vec4 value = recordingCell(ivec2(x, firstY + batch + row) * step, step, red, green);
                 sumX += value * weight;
                 totalX += weight;
                 if (rawColor.reserved1.z > 0.5) mask |= recordingClippedChannels(value, weight);
@@ -72,7 +75,7 @@ vec4 recordingTile(ivec2 outputPosition, vec2 radius, vec4 offsetX, vec4 offsetY
         int to = min(stopY, firstY + batch + count);
         for (int y = from; y < to; ++y) {
             int index = (y - firstY - batch) * recordingRowStride + local.x;
-            vec4 weight = max(vec4(0.0), 1.0 - abs(float(y * 2) + offsetY - centerY) / radius.y);
+            vec4 weight = max(vec4(0.0), 1.0 - abs(float(y * step) + shift + offsetY - centerY) / radius.y);
             sum += recordingRows[index] * weight;
             totalY += weight;
             if (rawColor.reserved1.z > 0.5) {

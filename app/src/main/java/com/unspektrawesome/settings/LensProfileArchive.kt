@@ -14,7 +14,11 @@ import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
 
-data class ImportedLensProfile(val profile: LensProfile, val startup: Boolean = false)
+/** [savedMode] is the capture mode recorded in the backup, or null for backups made before photo and video were split. */
+data class ImportedLensProfile(val profile: LensProfile, val startup: Boolean = false,
+    val savedMode: LensProfileMode? = profile.mode) {
+    fun modeOr(fallback: LensProfileMode): LensProfileMode = savedMode ?: fallback
+}
 
 data class LensProfileBackup(val profiles: List<ImportedLensProfile>, val dcps: Map<String, ByteArray>)
 
@@ -131,7 +135,10 @@ object LensProfileArchive {
         }
         val startup = json.optString("startupProfile").takeIf { it.isNotBlank() }
         require(startup == null || profiles.any { it.id == startup }) { "The startup lens profile is missing from this backup." }
-        return LensProfileBackup(profiles.map { ImportedLensProfile(it, it.id == startup) }, dcps)
+        return LensProfileBackup(profiles.mapIndexed { index, profile ->
+            val recorded = LensProfileMode.entries.any { it.name == array.getJSONObject(index).optString("mode") }
+            ImportedLensProfile(profile, profile.id == startup, profile.mode.takeIf { recorded })
+        }, dcps)
     }
 
     private fun digest(bytes: ByteArray) = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }

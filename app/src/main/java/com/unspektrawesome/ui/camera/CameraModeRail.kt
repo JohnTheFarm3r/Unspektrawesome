@@ -6,7 +6,12 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -31,6 +36,10 @@ import com.unspektrawesome.language.languageSemantics
 import com.unspektrawesome.language.LanguageText as Text
 import kotlin.math.roundToInt
 
+/**
+ * The capture modes as a segmented switch: a recessed track with the chosen mode raised out of it. The segments share
+ * the width equally, and the track scrolls only when long translated names do not fit.
+ */
 @Composable
 internal fun CameraModeRail(
     mode: CaptureMode,
@@ -41,45 +50,37 @@ internal fun CameraModeRail(
     val renderer = LocalAppLanguage.current.renderer
     val labels = CaptureMode.entries.map { renderer.text(it.label) }
     val density = LocalDensity.current
-    val textStyle = TextStyle(fontFamily = CameraTypography.Readout, fontSize = 11.sp,
-        lineHeight = 16.sp, letterSpacing = .4.sp)
+    val textStyle = TextStyle(fontSize = 10.sp, lineHeight = 13.sp, letterSpacing = .8.sp, fontWeight = FontWeight.Bold)
     val measurer = rememberTextMeasurer()
     val sizes = labels.map { measurer.measure(it, textStyle, softWrap = false, maxLines = 1).size }
-    val labelWidths = sizes.map { size ->
-        with(density) { size.width.toDp() + 24.dp }.coerceAtLeast(48.dp)
-    }
-    val widths = labelWidths.mapIndexed { index, width -> maxOf(width, labelWidths[labelWidths.lastIndex - index]) }
-    val height = with(density) { sizes.maxOf { it.height }.toDp() + 16.dp }
-        .coerceAtLeast(44.dp)
+    val needed = sizes.map { size -> with(density) { size.width.toDp() + 16.dp } }
+    val trackHeight = with(density) { sizes.maxOf { it.height }.toDp() + 21.dp }.coerceAtLeast(34.dp)
     val scroll = rememberScrollState()
-    BoxWithConstraints(modifier.fillMaxWidth().height(height).padding(horizontal = 12.dp)
+    val track = RoundedCornerShape(50)
+    Box(modifier.fillMaxWidth().height(trackHeight + 10.dp).padding(horizontal = 14.dp, vertical = 5.dp)
         .testTag("Capture mode rail")) {
-        val gap = 4.dp
-        val extra = ((maxWidth - widths.fold(0.dp) { sum, width -> sum + width } - gap * (widths.size - 1)) / widths.size)
-            .coerceAtLeast(0.dp)
-        val cells = widths.map { it + extra }
-        val viewportWidth = maxWidth
-        LaunchedEffect(mode, labels, cells, viewportWidth, scroll.maxValue) {
-            val center = cells.take(mode.ordinal).fold(0.dp) { sum, width -> sum + width } +
-                gap * mode.ordinal + cells[mode.ordinal] / 2
-            val offset = with(density) { (center - viewportWidth / 2).toPx().roundToInt() }
-            scroll.animateScrollTo(offset.coerceIn(0, scroll.maxValue))
-        }
-        androidx.compose.foundation.layout.Row(Modifier.horizontalScroll(scroll, overscrollEffect = null).selectableGroup(),
-            horizontalArrangement = Arrangement.spacedBy(gap), verticalAlignment = Alignment.CenterVertically) {
-            CaptureMode.entries.forEachIndexed { index, candidate ->
-                val selected = candidate == mode
-                val color = if (selected) CameraColors.Accent else CameraColors.Text
-                Box(Modifier.width(cells[index]).height(height)
-                    .selectable(selected, enabled = enabled, role = Role.Tab, onClick = { onSelect(candidate) })
-                    .testTag("Capture mode ${candidate.name}")
-                    .languageSemantics { language -> contentDescription = language.text(candidate.label) },
-                    contentAlignment = Alignment.Center) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        BoxWithConstraints(Modifier.fillMaxSize().paperWell(track).padding(3.dp)) {
+            val equal = maxWidth / labels.size
+            val cells = needed.map { maxOf(it, equal) }
+            val viewportWidth = maxWidth
+            LaunchedEffect(mode, labels, cells, viewportWidth, scroll.maxValue) {
+                val center = cells.take(mode.ordinal).fold(0.dp) { sum, width -> sum + width } + cells[mode.ordinal] / 2
+                val offset = with(density) { (center - viewportWidth / 2).toPx().roundToInt() }
+                scroll.animateScrollTo(offset.coerceIn(0, scroll.maxValue))
+            }
+            Row(Modifier.fillMaxHeight().horizontalScroll(scroll, overscrollEffect = null).selectableGroup(),
+                verticalAlignment = Alignment.CenterVertically) {
+                CaptureMode.entries.forEachIndexed { index, candidate ->
+                    val selected = candidate == mode
+                    val color = if (selected) CameraColors.Text else CameraColors.Faint
+                    Box(Modifier.width(cells[index]).fillMaxHeight()
+                        .then(if (selected) Modifier.paperRaised(track, CameraColors.MenuSelectedCard, 1.dp, OverPicture.SOLID) else Modifier)
+                        .clip(track)
+                        .selectable(selected, enabled = enabled, role = Role.Tab, onClick = { onSelect(candidate) })
+                        .testTag("Capture mode ${candidate.name}")
+                        .languageSemantics { language -> contentDescription = language.text(candidate.label) },
+                        contentAlignment = Alignment.Center) {
                         OutlinedCameraText(candidate.label, color.copy(alpha = if (enabled) 1f else .45f), textStyle)
-                        Spacer(Modifier.height(5.dp))
-                        Box(Modifier.width(18.dp).height(1.dp).then(if (selected)
-                            Modifier.background(CameraColors.Accent.copy(alpha = if (enabled) 1f else .45f)) else Modifier))
                     }
                 }
             }

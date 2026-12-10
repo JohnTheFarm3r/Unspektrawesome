@@ -15,6 +15,8 @@ internal object RawFrameCompression {
     }
     external fun encode(source: ByteBuffer, width: Int, height: Int, stride: Int, format: Int, block: Int): Long
     external fun copy(source: ByteBuffer, destination: ByteBuffer, width: Int, height: Int, stride: Int, format: Int)
+    /** Packs a plane of two-byte samples as RAW10 or RAW12 rows ([format] is the RawFormat ordinal). */
+    external fun pack(source: ByteBuffer, destination: ByteBuffer, width: Int, height: Int, stride: Int, format: Int)
     external fun payload(handle: Long, preview: Boolean): ByteBuffer
     external fun release(handle: Long)
     /** Frees the tile buffers kept between frames for compressing RAW frames. */

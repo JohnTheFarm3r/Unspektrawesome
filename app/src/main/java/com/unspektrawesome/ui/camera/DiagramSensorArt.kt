@@ -41,11 +41,11 @@ import com.unspektrawesome.language.languageSemantics
 
 /** Colours of the sensor drawings. */
 internal object SensorArt {
-    val Dim = Color(0xFF6A6A6A)
-    val Soft = Color(0xFFCFCFCF)
-    val Detail = Color(0xFF8C8C8C)
-    val Fill = Color(0xFF050505)
-    val AccentFill = CameraColors.Accent.copy(alpha = .07f)
+    val Dim: Color get() = Diagram.tone(Color(0xFF6A6A6A))
+    val Soft: Color get() = Diagram.tone(Color(0xFFCFCFCF))
+    val Detail: Color get() = Diagram.tone(Color(0xFF8C8C8C))
+    val Fill: Color get() = Diagram.tone(Color(0xFF050505))
+    val AccentFill: Color get() = CameraColors.Accent.copy(alpha = .07f)
 }
 
 /**
@@ -70,7 +70,7 @@ internal fun sensorArtFit(width: Int, height: Int, maxWidth: Dp, maxHeight: Dp):
 @Composable
 internal fun SensorArtTag(text: String, modifier: Modifier = Modifier, active: Boolean = false, translate: Boolean = true,
     dashed: Boolean = false) {
-    val border = if (active) CameraColors.Accent else Color(0xFF3A3A3A)
+    val border = if (active) CameraColors.Accent else Diagram.tone(Color(0xFF3A3A3A))
     Box(modifier.heightIn(min = 18.dp)
         .drawBehind {
             drawRoundRect(border, cornerRadius = CornerRadius(4.dp.toPx()), style = Stroke(1.dp.toPx(),
@@ -178,8 +178,8 @@ internal fun SensorArtSwitchRow(
 @Composable
 private fun SensorArtSwitchVisual(checked: Boolean, enabled: Boolean) {
     val position by animateDpAsState(if (checked) 17.dp else 3.dp, label = "Sensor art switch")
-    Box(Modifier.size(34.dp, 20.dp).alpha(if (enabled) 1f else .4f).clip(CircleShape).background(Color(0xFF141414))
-        .border(1.dp, if (checked) CameraColors.Accent else Color(0xFF3A3A3A), CircleShape)) {
+    Box(Modifier.size(34.dp, 20.dp).alpha(if (enabled) 1f else .4f).clip(CircleShape).background(Diagram.tone(Color(0xFF141414)))
+        .border(1.dp, if (checked) CameraColors.Accent else Diagram.tone(Color(0xFF3A3A3A)), CircleShape)) {
         Box(Modifier.align(Alignment.CenterStart).offset { IntOffset(position.roundToPx(), 0) }.size(12.dp)
             .background(if (checked) CameraColors.Accent else Diagram.Hint, CircleShape))
     }
@@ -197,12 +197,12 @@ internal fun SensorArtQuietAction(label: String, modifier: Modifier = Modifier, 
 
 /** Thin outlined group for one entry of a list, dashed while the entry is incomplete. */
 internal fun Modifier.sensorArtGroup(ready: Boolean): Modifier = drawBehind {
-    drawRoundRect(if (ready) Diagram.Border else Color(0xFF3A3A3A), cornerRadius = CornerRadius(8.dp.toPx()),
+    drawRoundRect(if (ready) Diagram.Border else Diagram.tone(Color(0xFF3A3A3A)), cornerRadius = CornerRadius(8.dp.toPx()),
         style = Stroke(1.dp.toPx(), pathEffect = if (ready) null else PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 3.dp.toPx()))))
 }
 
 /** Hatched square pattern for the sensor's skipped edge or black range, drawn with the diagram pen. */
 internal fun DiagramPen.sensorHatch(x: Dp, y: Dp, w: Dp, h: Dp, active: Boolean) {
     if (w.value <= 0f || h.value <= 0f) return
-    hatch(x, y, w, h, if (active) CameraColors.Accent.copy(alpha = .6f) else Color.White.copy(alpha = .35f), 4.dp)
+    hatch(x, y, w, h, if (active) CameraColors.Accent.copy(alpha = .6f) else Diagram.tone(Color.White.copy(alpha = .35f)), 4.dp)
 }

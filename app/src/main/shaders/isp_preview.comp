@@ -53,6 +53,10 @@ layout(set = 0, binding = 2, rgba16f) uniform writeonly image2D previewOutput;
 
 const int ISP_FULL_RANGE = 1;
 const int ISP_DRIVER_RGB = 2;
+const int ISP_SIXTEEN_BIT = 8;
+const int ISP_HLG = 16;
+const int ISP_BT2020 = 32;
+const float HLG_REFERENCE_GAIN = 3.7737;
 
 #ifndef UNSPEKTRA_ISP_IMAGE_INPUT
 float ispByte(int offset)
@@ -61,14 +65,26 @@ float ispByte(int offset)
     return float((word >> uint((offset & 3) * 8)) & 0xFFu) / 255.0;
 }
 
+// P010 keeps ten significant bits at the top of each little-endian 16-bit sample.
+float ispSample10(int offset)
+{
+    uint word = ispPlanes.words[offset >> 2];
+    return float(((word >> uint((offset & 2) * 8)) & 0xFFFFu) >> 6u) / 1023.0;
+}
+
+float ispPlaneValue(int offset)
+{
+    return (isp.source.z & ISP_SIXTEEN_BIT) != 0 ? ispSample10(offset) : ispByte(offset);
+}
+
 // Y, Cb and Cr in the same channel order the YCbCr sampler returns: G = Y, B = Cb, R = Cr.
 vec3 ispPlaneSample(ivec2 position)
 {
     ivec2 full = clamp(position, ivec2(0), isp.source.xy - 1);
     ivec2 chroma = clamp(position >> 1, ivec2(0), (isp.source.xy >> 1) - 1);
-    float y = ispByte(isp.planeY.x + full.y * isp.planeY.y + full.x * isp.planeY.z);
-    float cb = ispByte(isp.planeU.x + chroma.y * isp.planeU.y + chroma.x * isp.planeU.z);
-    float cr = ispByte(isp.planeV.x + chroma.y * isp.planeV.y + chroma.x * isp.planeV.z);
+    float y = ispPlaneValue(isp.planeY.x + full.y * isp.planeY.y + full.x * isp.planeY.z);
+    float cb = ispPlaneValue(isp.planeU.x + chroma.y * isp.planeU.y + chroma.x * isp.planeU.z);
+    float cr = ispPlaneValue(isp.planeV.x + chroma.y * isp.planeV.y + chroma.x * isp.planeV.z);
     return vec3(cr, y, cb);
 }
 
@@ -94,17 +110,39 @@ vec3 ispEncodedRgb(vec3 sampled)
     float y = sampled.g;
     float cb = sampled.b;
     float cr = sampled.r;
+    bool tenBit = (isp.source.z & (ISP_SIXTEEN_BIT | ISP_HLG)) != 0;
     if ((isp.source.z & ISP_FULL_RANGE) != 0) {
         cb -= 0.5;
         cr -= 0.5;
+    } else if (tenBit) {
+        y = (y * 1023.0 - 64.0) / 876.0;
+        cb = (cb * 1023.0 - 512.0) / 896.0;
+        cr = (cr * 1023.0 - 512.0) / 896.0;
     } else {
         y = (y * 255.0 - 16.0) / 219.0;
         cb = (cb * 255.0 - 128.0) / 224.0;
         cr = (cr * 255.0 - 128.0) / 224.0;
     }
+    if ((isp.source.z & (ISP_HLG | ISP_BT2020)) != 0) {
+        return clamp(vec3(y + 1.4746 * cr, y - 0.164553 * cb - 0.571353 * cr, y + 1.8814 * cb),
+                     vec3(0.0), vec3(1.0));
+    }
     return clamp(vec3(y + 1.402 * cr, y - 0.344136 * cb - 0.714136 * cr, y + 1.772 * cb),
                  vec3(0.0), vec3(1.0));
 }
+
+// BT.2100 HLG inverse OETF: scene-linear light with 1.0 at the top of the HLG signal.
+vec3 hlgLinear(vec3 encoded)
+{
+    const float a = 0.17883277;
+    const float b = 0.28466892;
+    const float c = 0.55991073;
+    vec3 value = clamp(encoded, vec3(0.0), vec3(1.0));
+    vec3 low = value * value / 3.0;
+    vec3 high = (exp((value - c) / a) + b) / 12.0;
+    return mix(low, high, step(vec3(0.5), value));
+}
+
 
 // Invert the tone curve the ISP applied, sampled at 8-bit output codes. Components are
 // selected with constant swizzles because older Adreno compilers mishandle dynamic ones.
@@ -165,7 +203,11 @@ void main()
 #endif
     vec2 sourceUv = geometrySourceUv(outputPosition);
     vec3 encoded = ispEncodedRgb(ispSample(sourceUv));
-    vec3 working = ispLinear(encoded) * isp.exposure.x;
+    // HLG reference white (75% signal, BT.2408) lands at 1.0 like the top of the 8-bit curve;
+    // brighter HLG highlights stay above 1.0. Camera HLG frames measured against RAW carry
+    // BT.709 primaries, so the colours need no primaries conversion.
+    vec3 linear = (isp.source.z & ISP_HLG) != 0 ? hlgLinear(encoded) * HLG_REFERENCE_GAIN : ispLinear(encoded);
+    vec3 working = linear * isp.exposure.x;
 #ifdef UNSPEKTRA_SENSOR_METER
     meterOutput.pixels[samplePosition.y * meterRegion.samples.x + samplePosition.x] = vec4(working, 1.0);
 #else

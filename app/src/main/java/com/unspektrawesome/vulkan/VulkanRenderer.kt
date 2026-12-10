@@ -28,6 +28,16 @@ class VulkanRenderer(cachePath: String = "") : AutoCloseable {
         withHandle { nativeSetGpuPerformanceAllowed(it, allowed) }
     }
 
+    private var frameBudgetNs = -1L
+
+    /** Time one camera frame may take, so the renderer can move work off helpers that fall behind. */
+    @Synchronized
+    internal fun setFrameBudgetNs(budgetNs: Long) {
+        if (frameBudgetNs == budgetNs) return
+        frameBudgetNs = budgetNs
+        withHandle { nativeSetFrameBudgetNs(it, budgetNs) }
+    }
+
     @Synchronized
     fun setVideoSurface(surface: Surface?, width: Int = 0, height: Int = 0, fullRange: Boolean = false): Boolean = withHandle {
         nativeSetVideoSurface(it, surface, width, height, fullRange)
@@ -212,6 +222,33 @@ class VulkanRenderer(cachePath: String = "") : AutoCloseable {
             false, true, true, gpuPauseMillis.coerceIn(0, 20))
     }
 
+    /**
+     * Look editor: develops a 16-bit RAW mosaic once and keeps the result on the GPU, so [editorGrade] only has to
+     * run the film look. [editorRelease] frees it.
+     */
+    @Synchronized
+    fun editorDevelop(packedRawBytes: ByteBuffer, rawParameters: ByteBuffer, rawColorParameters: ByteBuffer,
+        geometryParameters: ByteBuffer, lensShadingMap: ByteBuffer?): Boolean = withHandle { current ->
+        nativeEditorDevelop(current, packedRawBytes, rawParameters, rawColorParameters, geometryParameters, lensShadingMap)
+    }
+
+    /**
+     * Renders the part of the developed photo given as fractions of its size into [bitmap], scaled to fit it.
+     * [preview] uses the viewfinder's quicker film path; otherwise the film look matches a saved photo.
+     */
+    @Synchronized
+    fun editorGrade(spektraFilmParameters: ByteBuffer, spektraTimeSeconds: Double, bitmap: android.graphics.Bitmap,
+        preview: Boolean, viewX: Float = 0f, viewY: Float = 0f, viewWidth: Float = 1f, viewHeight: Float = 1f): Boolean =
+        withHandle { current ->
+        require(bitmap.isMutable && bitmap.config == android.graphics.Bitmap.Config.ARGB_8888)
+        nativeEditorGrade(current, spektraFilmParameters, spektraTimeSeconds, bitmap, viewX, viewY, viewWidth, viewHeight, preview)
+    }
+
+    @Synchronized
+    fun editorRelease() {
+        if (handle != 0L) nativeEditorRelease(handle)
+    }
+
     @Synchronized
     fun diagnostics(): String = if (handle == 0L) {
         "Renderer is released"
@@ -242,6 +279,7 @@ class VulkanRenderer(cachePath: String = "") : AutoCloseable {
     private external fun nativeSetSurface(handle: Long, surface: Surface?): Boolean
     private external fun nativeSetGpuPerformanceActive(handle: Long, active: Boolean)
     private external fun nativeSetGpuPerformanceAllowed(handle: Long, allowed: Boolean)
+    private external fun nativeSetFrameBudgetNs(handle: Long, budgetNs: Long)
     private external fun nativeSetVideoSurface(handle: Long, surface: Surface?, width: Int, height: Int, fullRange: Boolean): Boolean
     private external fun nativeVideoFrames(handle: Long): Long
     private external fun nativePresentedFrames(handle: Long): Long
@@ -277,6 +315,11 @@ class VulkanRenderer(cachePath: String = "") : AutoCloseable {
         ispParameters: ByteBuffer?,
     ): Boolean
     private external fun nativeGetDiagnosticString(handle: Long): String
+    private external fun nativeEditorDevelop(handle: Long, packedRawBytes: ByteBuffer, rawParameters: ByteBuffer,
+        rawColorParameters: ByteBuffer, geometryParameters: ByteBuffer, lensShadingMap: ByteBuffer?): Boolean
+    private external fun nativeEditorGrade(handle: Long, spektraFilmParameters: ByteBuffer, spektraTimeSeconds: Double,
+        bitmap: android.graphics.Bitmap, viewX: Float, viewY: Float, viewWidth: Float, viewHeight: Float, preview: Boolean): Boolean
+    private external fun nativeEditorRelease(handle: Long)
     private external fun nativeCaptureAmaze(
         handle: Long,
         hardwareBuffer: HardwareBuffer?,

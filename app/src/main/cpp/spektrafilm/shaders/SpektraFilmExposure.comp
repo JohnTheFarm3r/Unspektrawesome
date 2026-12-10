@@ -263,6 +263,18 @@ vec3 previewFilmLogExposure(vec3 decoded) {
 }
 #endif
 
+// Noise can leave a single pixel with a channel at or below zero. The film reads that channel as
+// unexposed and prints the pixel black. Move such a color toward its own gray, keeping its
+// brightness, until every channel holds a small share of it.
+vec3 filmInputInGamut(vec3 rgb) {
+  const float gray = max(dot(rgb, vec3(0.2126, 0.7152, 0.0722)), 0.0);
+  const float floorValue = 0.02 * gray;
+  const float lowest = min(rgb.r, min(rgb.g, rgb.b));
+  if (lowest >= floorValue) return rgb;
+  if (gray <= 0.0) return vec3(0.0);
+  return vec3(gray) + (rgb - vec3(gray)) * ((gray - floorValue) / (gray - lowest));
+}
+
 #if defined(SPEKTRA_FOUR_STAGE_LUT)
 // The automatic exposure value is read once per workgroup instead of once per pixel.
 shared float groupAutoExposureEv;
@@ -307,7 +319,7 @@ void main() {
 #else
   const vec4 source = loadSourcePixel(sourceIndex);
 #endif
-  const vec3 decoded = decodeInputRgb(source.rgb, colorSpace);
+  const vec3 decoded = filmInputInGamut(decodeInputRgb(source.rgb, colorSpace));
 #if defined(SPEKTRA_FOUR_STAGE_LUT)
 #if defined(SPEKTRA_COMPOSED_PREVIEW_COLOR)
   const float size = float(params._pad0);

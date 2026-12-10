@@ -623,7 +623,25 @@ void main() {
         b += dg;
     }
 
-    vec3 rgb = max(vec3(fromDomain(r), fromDomain(g), fromDomain(b)), vec3(0.0)) / amzBalance();
+    vec3 detailed = vec3(fromDomain(r), fromDomain(g), fromDomain(b));
+    // In the deep shadows of high-ISO photos a single sample is mostly noise. Following it at full
+    // resolution turns noise dips below black into black dots. Where the local signal is within a few
+    // noise deviations of black, blend toward a plain 3x3 average of each color instead.
+    vec3 sum = vec3(0.0), weight = vec3(0.0);
+    for (int y = -1; y <= 1; ++y)
+        for (int x = -1; x <= 1; ++x) {
+            float k = B3[x + 1] * B3[y + 1];
+            int c = colorAt(p + ivec2(x, y));
+            sum[c] += k * fromDomain(C(p, x, y));
+            weight[c] += k;
+        }
+    vec3 averaged = sum / max(weight, vec3(1e-6));
+    float signal = max(averaged.g / (amzUnbalancedInput() ? 1.0 : max(rawColor.whiteBalanceExposure.y, 1e-3)), 0.0);
+    float noiseS = max(rawColor.reserved2.y, rawColor.colorMatrix0.w);
+    float noiseO = max(rawColor.reserved2.z, rawColor.colorMatrix1.w);
+    float sigma = sqrt(max(noiseS * signal + noiseO, 1e-12));
+    detailed = mix(averaged, detailed, smoothstep(2.0, 6.0, signal / sigma));
+    vec3 rgb = max(detailed, vec3(0.0)) / amzBalance();
     if (amzUnbalancedInput()) rgb = min(rgb, vec3(1.0));
     if (any(isnan(rgb)) || any(isinf(rgb))) rgb = vec3(0.0);
     imageStore(outputImage, target, vec4(rgb, 1.0));

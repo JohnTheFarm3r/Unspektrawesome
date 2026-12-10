@@ -180,7 +180,7 @@ internal fun BurstViewer(uri: Uri, onDismiss: () -> Unit, onExported: () -> Unit
             val backWidth = with(density) { measurer.measure(AppLanguage.text("Back"),
                 LocalTextStyle.current.copy(fontSize = 14.sp)).size.width.toDp() } + 40.dp
             val back: @Composable () -> Unit = {
-                val ink = if (exporting) Color(0xFF6A6A6A) else CameraColors.Text
+                val ink = if (exporting) Diagram.tone(Color(0xFF6A6A6A)) else CameraColors.Text
                 Row(Modifier.heightIn(min = 44.dp).clip(Diagram.ControlShape).clickable(enabled = !exporting,
                     role = Role.Button, onClick = ::goBack).languageSemantics { language -> contentDescription = language.text("Back") }
                     .padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically,
@@ -228,7 +228,7 @@ internal fun BurstViewer(uri: Uri, onDismiss: () -> Unit, onExported: () -> Unit
                 val ratio = frame.width.toFloat() / frame.height.coerceAtLeast(1)
                 val width = minOf(maxWidth, maxHeight * ratio)
                 Box(Modifier.size(width, width / ratio).drawBehind {
-                    listOf(12.dp to Color(0xFF262626), 8.dp to Color(0xFF2E2E2E), 4.dp to Color(0xFF3A3A3A)).forEach { (shift, color) ->
+                    listOf(12.dp to Diagram.tone(Color(0xFF262626)), 8.dp to Diagram.tone(Color(0xFF2E2E2E)), 4.dp to Diagram.tone(Color(0xFF3A3A3A))).forEach { (shift, color) ->
                         drawRect(color, Offset(shift.toPx(), -shift.toPx()), size, style = Stroke(1.dp.toPx()))
                     }
                 }.background(CameraColors.Background).border(1.dp, MediaArt.SoftInk, RoundedCornerShape(2.dp))) {
@@ -245,7 +245,7 @@ internal fun BurstViewer(uri: Uri, onDismiss: () -> Unit, onExported: () -> Unit
             // Shown over the preview so the controls below never move.
             if (nativeLoading || count > 0 && prepared < count) {
                 Row(Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp).padding(horizontal = 12.dp).widthIn(max = 320.dp).fillMaxWidth().heightIn(min = 34.dp).clip(Diagram.ControlShape)
-                    .background(Color.Black.copy(alpha = .7f)).border(1.dp, Diagram.Border, Diagram.ControlShape)
+                    .background(Diagram.tone(Color.Black.copy(alpha = .7f))).border(1.dp, Diagram.Border, Diagram.ControlShape)
                     .padding(horizontal = 12.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     MediaSpinner(size = 14.dp, track = Diagram.Border)
@@ -365,12 +365,12 @@ private fun BurstAction(label: String, icon: GallerySymbol, modifier: Modifier, 
     val lit = active || primary
     val color = when {
         lit && !enabled -> CameraColors.Accent.copy(alpha = .55f)
-        !enabled -> Color(0xFF6A6A6A)
+        !enabled -> Diagram.tone(Color(0xFF6A6A6A))
         lit -> CameraColors.Accent
         else -> CameraColors.Text
     }
     Row(modifier.heightIn(min = 44.dp).clip(shape)
-        .background(if (lit) CameraColors.Accent.copy(alpha = .06f) else Color.Black.copy(alpha = .7f))
+        .background(if (lit) CameraColors.Accent.copy(alpha = .06f) else Diagram.tone(Color.Black.copy(alpha = .7f)))
         .border(1.dp, if (lit) CameraColors.Accent.copy(alpha = if (enabled) 1f else .45f) else Diagram.Border, shape)
         .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
         .languageSemantics { language ->
@@ -413,7 +413,7 @@ private fun BurstFilmstrip(session: BurstViewSession, dispatcher: kotlinx.corout
             val shape = RoundedCornerShape(4.dp)
             val highlighted = if (selecting) frame in selectedFrames else frame == selected
             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Box(Modifier.size(44.dp).clip(shape).background(Color(0xFF141414))
+                Box(Modifier.size(44.dp).clip(shape).background(Diagram.tone(Color(0xFF141414)))
                     .clickable(enabled = enabled, role = if (selecting) Role.Checkbox else Role.Button) { onSelect(frame) }.testTag("Burst thumbnail $frame")
                     .languageSemantics { language ->
                         contentDescription = language.format("{value1} / {size}", mapOf("value1" to frame + 1, "size" to session.reader.count))

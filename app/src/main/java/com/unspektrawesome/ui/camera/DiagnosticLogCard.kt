@@ -69,7 +69,7 @@ internal fun DiagnosticLogCard() {
         }
         LogRow(2) {
             Text("Automatic logs: {path}", arguments = mapOf("path" to InternalLogRecorder.automaticLogPath()),
-                color = Color(0xFFCFCFCF), fontSize = 11.5.sp, lineHeight = 16.sp)
+                color = Diagram.tone(Color(0xFFCFCFCF)), fontSize = 11.5.sp, lineHeight = 16.sp)
         }
         LogRow(3) {
             LogText("Session logs are saved while the app runs. Startup reports include previous crash details when Android makes them available. Older automatic logs are removed to limit storage use.")
@@ -114,7 +114,7 @@ private fun LogRow(number: Int, divider: Boolean = true, content: @Composable Co
 
 @Composable
 private fun LogText(text: String) {
-    Text(text, color = Color(0xFF8C8C8C), fontSize = 11.sp, lineHeight = 15.sp)
+    Text(text, color = Diagram.tone(Color(0xFF8C8C8C)), fontSize = 11.sp, lineHeight = 15.sp)
 }
 
 /** How a report travels: the app writes session logs to a folder on the phone, and only you share or save them. */
@@ -128,7 +128,7 @@ internal fun DiagnosticLogStage() {
         DiagramDrawing {
             // The phone running the app.
             box(14.dp, 38.dp, 50.dp, 92.dp, 9.dp)
-            box(20.dp, 46.dp, 38.dp, 76.dp, 4.dp, Color(0xFF3A3A3A), 1.dp)
+            box(20.dp, 46.dp, 38.dp, 76.dp, 4.dp, Diagram.tone(Color(0xFF3A3A3A)), 1.dp)
             listOf(24, 16, 21, 12, 18).forEachIndexed { index, width ->
                 line(26.dp, (58 + index * 8).dp, (26 + width).dp, (58 + index * 8).dp, Diagram.Line, 1.dp)
             }
@@ -136,7 +136,7 @@ internal fun DiagnosticLogStage() {
             arrow(66.dp, 76.dp, 86.dp, 76.dp, CameraColors.Accent)
             // Session logs filling up to the limit.
             box(90.dp, 52.dp, 92.dp, 46.dp)
-            box(98.dp, 80.dp, 76.dp, 6.dp, 3.dp, Color(0xFF3A3A3A), 1.dp)
+            box(98.dp, 80.dp, 76.dp, 6.dp, 3.dp, Diagram.tone(Color(0xFF3A3A3A)), 1.dp)
             if (fraction > 0f) rect(98.dp, 80.dp, (76f * fraction).coerceAtLeast(3f).dp, 6.dp, CameraColors.Accent)
             arrow(184.dp, 76.dp, 206.dp, 76.dp, CameraColors.Accent)
             // Folder on the phone.
@@ -147,14 +147,14 @@ internal fun DiagnosticLogStage() {
             box(104.dp, 140.dp, 76.dp, 22.dp, 11.dp, Diagram.Ink, 1.2.dp)
             box(186.dp, 140.dp, 66.dp, 22.dp, 11.dp, Diagram.Ink, 1.2.dp)
             // Nothing goes to the cloud.
-            line(300.dp, 102.dp, 300.dp, 128.dp, Color(0xFF6A6A6A), 1.dp, dashed = true)
-            box(283.dp, 140.dp, 36.dp, 20.dp, 10.dp, Color(0xFF6A6A6A), 1.dp, dashed = true)
-            circle(298.dp, 140.dp, 8.dp, Color(0xFF6A6A6A), 1.dp, dashed = true)
-            line(278.dp, 166.dp, 318.dp, 130.dp, Color(0xFFCFCFCF))
+            line(300.dp, 102.dp, 300.dp, 128.dp, Diagram.tone(Color(0xFF6A6A6A)), 1.dp, dashed = true)
+            box(283.dp, 140.dp, 36.dp, 20.dp, 10.dp, Diagram.tone(Color(0xFF6A6A6A)), 1.dp, dashed = true)
+            circle(298.dp, 140.dp, 8.dp, Diagram.tone(Color(0xFF6A6A6A)), 1.dp, dashed = true)
+            line(278.dp, 166.dp, 318.dp, 130.dp, Diagram.tone(Color(0xFFCFCFCF)))
             // Photos stay out of reports.
-            box(14.dp, 176.dp, 18.dp, 14.dp, 2.dp, Color(0xFF6A6A6A), 1.dp)
-            polyline(listOf(16.dp to 188.dp, 21.dp to 183.dp, 25.dp to 186.dp, 28.dp to 183.dp, 31.dp to 186.dp), Color(0xFF6A6A6A), 1.dp)
-            line(12.dp, 192.dp, 34.dp, 174.dp, Color(0xFFCFCFCF))
+            box(14.dp, 176.dp, 18.dp, 14.dp, 2.dp, Diagram.tone(Color(0xFF6A6A6A)), 1.dp)
+            polyline(listOf(16.dp to 188.dp, 21.dp to 183.dp, 25.dp to 186.dp, 28.dp to 183.dp, 31.dp to 186.dp), Diagram.tone(Color(0xFF6A6A6A)), 1.dp)
+            line(12.dp, 192.dp, 34.dp, 174.dp, Diagram.tone(Color(0xFFCFCFCF)))
         }
         DiagramLabel("App", null, Modifier.at(12.dp, 12.dp), maxWidth = 70.dp)
         Column(Modifier.at(90.dp, 12.dp).widthIn(max = 116.dp)) {
@@ -165,11 +165,11 @@ internal fun DiagnosticLogStage() {
         }
         Column(Modifier.at(212.dp, 12.dp).widthIn(max = 116.dp)) {
             DiagramLabel("Automatic logs", null)
-            Text("On your phone", color = Color(0xFF8C8C8C), fontSize = 11.sp, lineHeight = 14.sp, maxLines = 1,
+            Text("On your phone", color = Diagram.tone(Color(0xFF8C8C8C)), fontSize = 11.sp, lineHeight = 14.sp, maxLines = 1,
                 overflow = TextOverflow.Ellipsis)
         }
         StageText("Session logs", 98.dp, 60.dp, 80.dp, CameraColors.Text, 9.5f, FontWeight.Medium)
-        Text(InternalLogRecorder.automaticLogPath(), translate = false, color = Color(0xFFCFCFCF), fontSize = 7.5.sp,
+        Text(InternalLogRecorder.automaticLogPath(), translate = false, color = Diagram.tone(Color(0xFFCFCFCF)), fontSize = 7.5.sp,
             lineHeight = 10.sp, fontFamily = Diagram.Mono, maxLines = 3, overflow = TextOverflow.Ellipsis,
             modifier = Modifier.at(216.dp, 66.dp).width(102.dp))
         StageText("Share logs", 104.dp, 145.dp, 76.dp, CameraColors.Text, 9f, align = TextAlign.Center)

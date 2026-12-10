@@ -48,6 +48,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.BlendMode
@@ -85,7 +87,7 @@ internal enum class CameraGlyph { Settings, Manual, Gallery, Flip, Grid, Timer, 
 internal val LocalCameraRotation = compositionLocalOf { 0f }
 
 @Composable
-internal fun CameraGlyphIcon(glyph: CameraGlyph, modifier: Modifier = Modifier, color: Color = Color.White, shadow: Boolean = false) {
+internal fun CameraGlyphIcon(glyph: CameraGlyph, modifier: Modifier = Modifier, color: Color = CameraColors.Text, shadow: Boolean = false) {
     val drawable = when (glyph) {
         CameraGlyph.Settings -> com.unspektrawesome.R.drawable.ic_sleek_settings
         CameraGlyph.Manual -> com.unspektrawesome.R.drawable.ic_sleek_sliders_horizontal
@@ -95,14 +97,15 @@ internal fun CameraGlyphIcon(glyph: CameraGlyph, modifier: Modifier = Modifier, 
         CameraGlyph.Timer -> com.unspektrawesome.R.drawable.ic_sleek_timer
         CameraGlyph.Chevron -> com.unspektrawesome.R.drawable.ic_sleek_chevron_right
     }
-    if (shadow) ShadowedCameraIcon(drawable, modifier.size(20.dp), color) else CameraIcon(drawable, modifier.size(20.dp), color)
+    if (shadow) ShadowedCameraIcon(drawable, modifier.size(20.dp), color) else CameraIcon(drawable, modifier.size(20.dp), controlInk(color))
 }
 
 @Composable
 internal fun CameraRoundAction(description: String, glyph: CameraGlyph, onClick: () -> Unit, modifier: Modifier = Modifier, active: Boolean = false, enabled: Boolean = true) {
-    Box(modifier.size(48.dp).previewControlSurface(CircleShape, selected = active)
+    Box(modifier.size(48.dp).paperRaised(CircleShape, overPicture = OverPicture.SOLID)
+        .then(if (active) Modifier.border(1.5.dp, CameraColors.Accent, CircleShape) else Modifier)
         .clickable(enabled, role = Role.Button, onClick = onClick).languageSemantics { language -> contentDescription = language.text(description) }, contentAlignment = Alignment.Center) {
-        CameraGlyphIcon(glyph, Modifier.animatedCameraRotation(LocalCameraRotation.current), color = if (!enabled) CameraColors.Muted else if (active) CameraColors.Accent else Color.White,
+        CameraGlyphIcon(glyph, Modifier.animatedCameraRotation(LocalCameraRotation.current), color = if (!enabled) CameraColors.Muted else if (active) CameraColors.Accent else CameraColors.Text,
             shadow = true)
     }
 }
@@ -122,11 +125,11 @@ internal fun LookSummary(params: SpektraFilmParams, expanded: Boolean, onClick: 
             listOf(if (params.enabled) stock else "spektrafilm OFF", format, paper).filter { it.isNotEmpty() }.forEach { label ->
                 OrientedLookPanel(true, rotation, Modifier.weight(1f).height(height - 4.dp)) {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Text(label, color = Color.White, fontSize = 11.sp, lineHeight = 14.sp, textAlign = TextAlign.Center)
+                        Text(label, color = controlInk(CameraColors.Text), fontSize = 11.sp, lineHeight = 14.sp, textAlign = TextAlign.Center)
                     }
                 }
             }
-        } else Text((if (params.enabled) "$stock  ·  $format  ·  $paper" else "spektrafilm OFF  ·  $stock").trimEnd(' ', '·'), modifier = Modifier.weight(1f), color = Color.White,
+        } else Text((if (params.enabled) "$stock  ·  $format  ·  $paper" else "spektrafilm OFF  ·  $stock").trimEnd(' ', '·'), modifier = Modifier.weight(1f), color = controlInk(CameraColors.Text),
             fontSize = 12.sp, lineHeight = 16.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
         CameraGlyphIcon(CameraGlyph.Chevron, Modifier.size(16.dp).animatedCameraRotation(rotation))
     }
@@ -364,6 +367,7 @@ private fun CameraAdjustmentRail(
 @Composable
 internal fun CaptureActions(viewfinderSpektraEnabled: Boolean, busy: Boolean, lastPhoto: Uri?, onGallery: () -> Unit, onViewfinderSpektra: () -> Unit, onShutter: () -> Unit, onFlip: () -> Unit, canFlip: Boolean, onSettings: () -> Unit, modifier: Modifier = Modifier, layout: CaptureActionsLayout = CaptureActionsLayout.ROW,
     shutterPulse: () -> Float = { 0f },
+    retryCountdown: Float? = null,
     exposureTimeNs: Long = 0L,
     exposureStartedAtMs: Long? = null,
     showBusyProgress: Boolean = true,
@@ -378,7 +382,10 @@ internal fun CaptureActions(viewfinderSpektraEnabled: Boolean, busy: Boolean, la
     controlsLocked: Boolean = false,
     onControlsLock: (() -> Unit)? = null,
     selfieButton: Boolean = false,
+    burst: com.unspektrawesome.burst.BurstStatus? = null,
+    finishPulse: Boolean = false,
     onGuideTarget: (String, androidx.compose.ui.geometry.Rect) -> Unit = { _, _ -> }) {
+    val burstDisplay = burst?.let { rememberBurstShutterDisplay(it) }
     val videoMode = mode == CaptureMode.VIDEO
     val burstMode = mode == CaptureMode.BURST
     val panoramaMode = mode == CaptureMode.PANORAMA || mode == CaptureMode.GRID
@@ -405,57 +412,28 @@ internal fun CaptureActions(viewfinderSpektraEnabled: Boolean, busy: Boolean, la
         val shutterSize = when (layout) {
             CaptureActionsLayout.SHUTTER_SIDE -> 84.dp
             CaptureActionsLayout.SHUTTER_STACK -> 80.dp
-            else -> (maxWidth / 5).coerceIn(58.dp, 80.dp)
+            else -> (maxWidth / 5).coerceIn(58.dp, 84.dp)
         }
         val smallActionSize = minOf((48f + (actionFontScale - 1f) * 16f).dp, ((maxWidth - 16.dp) / 5 - 4.dp).coerceAtLeast(48.dp))
         val gallery: @Composable () -> Unit = {
             GalleryThumbnailButton(onGallery, onGalleryHold, Modifier.size(48.dp)
                 .onGloballyPositioned { onGuideTarget("gallery", it.boundsInRoot()) }) {
-                Box(Modifier.fillMaxSize().clip(RoundedCornerShape(10.dp))
-                    .background(controlBackground.copy(alpha = controlBackground.alpha * overlayFraction))
-                    .border(1.dp, CameraColors.MenuBorder, RoundedCornerShape(12.dp))
-                    .padding(1.dp * overlayFraction).clip(RoundedCornerShape(9.dp)), contentAlignment = Alignment.Center) {
-                    thumbnail?.let { Image(it.asImageBitmap(), null, Modifier.fillMaxSize().animatedCameraRotation(LocalCameraRotation.current), contentScale = ContentScale.Crop) } ?: CameraGlyphIcon(CameraGlyph.Gallery, Modifier.animatedCameraRotation(LocalCameraRotation.current))
-                }
-                androidx.compose.animation.AnimatedVisibility(thumbnailFeedback != null, enter = fadeIn(tween(180)), exit = fadeOut(tween(180)),
-                    modifier = Modifier.align(Alignment.TopEnd).offset(x = 4.dp, y = (-4).dp)) {
-                    var lastFeedback by remember { mutableStateOf(thumbnailFeedback) }
-                    SideEffect { if (thumbnailFeedback != null) lastFeedback = thumbnailFeedback }
-                    (thumbnailFeedback ?: lastFeedback)?.let { feedback ->
-                        Box(Modifier.size(18.dp).clip(CircleShape).background(CameraColors.Glass)
-                            .border(1.dp, CameraColors.MenuBorder, CircleShape).testTag("Capture thumbnail status")
-                            .languageSemantics { language -> contentDescription = language.text(feedback.label); liveRegion = LiveRegionMode.Polite },
-                            contentAlignment = Alignment.Center) {
-                            CaptureStatusIcon(feedback.kind, Modifier.size(12.dp).animatedCameraRotation(LocalCameraRotation.current))
-                        }
-                    }
-                }
+                CaptureThumbnailFrame(thumbnail, thumbnailFeedback, Modifier.align(Alignment.Center))
+                BurstThumbnailBadge(burstDisplay)
             }
         }
         val viewfinderToggle: @Composable () -> Unit = {
-            val toggleWidth = (if (layout == CaptureActionsLayout.LENS_SIDE) (maxWidth - 16.dp) / 3 - 4.dp else (maxWidth - 16.dp) / 5 - 4.dp)
-                .coerceAtMost(if (actionFontScale > 1.3f) 84.dp else 64.dp).coerceAtLeast(smallActionSize)
-            val density = LocalDensity.current
-            val measurer = rememberTextMeasurer()
-            val toggleStyle = LocalTextStyle.current.copy(fontSize = 12.sp, lineHeight = 16.sp, fontWeight = FontWeight.Medium,
-                textAlign = TextAlign.Center)
-            val toggleHeight = with(density) {
-                listOf("{label} ON", "{label} OFF").maxOf { pattern ->
-                    measurer.measure(AppLanguage.format(pattern, mapOf("label" to AppLanguage.text("VF-S"))), toggleStyle,
-                        constraints = androidx.compose.ui.unit.Constraints(maxWidth = (toggleWidth - 8.dp).roundToPx().coerceAtLeast(1))).size.height
-                }.toDp()
-            }.plus(8.dp).coerceAtLeast(smallActionSize)
-            RotatingCameraPanel(LocalCameraRotation.current, maxWidth = toggleWidth, unboundedHeight = true) {
-                Box(Modifier.size(toggleWidth, toggleHeight).clip(CircleShape)
-                    .background(controlBackground.copy(alpha = controlBackground.alpha * overlayFraction))
-                    .border(1.dp, if (viewfinderSpektraEnabled) CameraColors.Accent else CameraColors.PreviewControlBorder, CircleShape)
-                    .clickable(role = Role.Button, onClick = onViewfinderSpektra)
-                    .languageSemantics { language -> contentDescription = language.text("Viewfinder spektrafilm"); stateDescription = language.text(if (viewfinderSpektraEnabled) "On" else "Off") },
-                    contentAlignment = Alignment.Center) {
-                    OutlinedCameraText(AppLanguage.format(if (viewfinderSpektraEnabled) "{label} ON" else "{label} OFF",
-                        mapOf("label" to AppLanguage.text("VF-S"))),
-                        if (viewfinderSpektraEnabled) CameraColors.Accent else CameraColors.Text, toggleStyle,
-                        Modifier.padding(horizontal = 4.dp), translate = false)
+            // A raised pill with the VF-S name and a small switch that turns orange when the look is shown live.
+            val toggleStyle = LocalTextStyle.current.copy(fontSize = 10.5.sp, lineHeight = 13.sp, fontWeight = FontWeight.Bold,
+                letterSpacing = .5.sp)
+            RotatingCameraPanel(LocalCameraRotation.current, unboundedHeight = true) {
+                Row(Modifier.heightIn(min = 34.dp).paperRaised(CircleShape, overPicture = OverPicture.SOLID)
+                    .clickable(role = Role.Switch, onClick = onViewfinderSpektra)
+                    .languageSemantics { language -> contentDescription = language.text("Viewfinder spektrafilm"); stateDescription = language.text(if (viewfinderSpektraEnabled) "On" else "Off") }
+                    .padding(start = 11.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                    OutlinedCameraText(AppLanguage.text("VF-S"), CameraColors.Text, toggleStyle, translate = false)
+                    PaperSwitchMark(viewfinderSpektraEnabled)
                 }
             }
         }
@@ -463,10 +441,13 @@ internal fun CaptureActions(viewfinderSpektraEnabled: Boolean, busy: Boolean, la
             val panoramaRecording by animateFloatAsState(if (panoramaMode && recording) 1f else 0f,
                 tween(260, easing = FastOutSlowInEasing), label = "Panorama shutter shape")
             val stopShape = if (panoramaMode || panoramaRecording > 0f) panoramaRecording else if (recording) 1f else 0f
+            // The BURST key stays lit while it saves, since its ring and text tell what is happening.
             val shutterColor by animateColorAsState(
-                if (busy) CameraColors.Surface else if (videoMode || panoramaMode) CameraColors.Accent else Color.White,
+                if (busy && burstDisplay == null) CameraColors.Surface else CameraColors.Accent,
                 tween(180), label = "Shutter color")
             val shutterMode = mode
+            // The ring around the shutter key: ink on the plain band, white over the picture.
+            val shutterRing = controlInk(CameraColors.Text)
             val lockedRecording = onShutterLongPress.takeIf { videoMode && !recording && !busy }
             val holdSource = remember { MutableInteractionSource() }
             val holding by holdSource.collectIsPressedAsState()
@@ -475,6 +456,20 @@ internal fun CaptureActions(viewfinderSpektraEnabled: Boolean, busy: Boolean, la
                 holdProgress.snapTo(0f)
                 if (holding && lockedRecording != null)
                     holdProgress.animateTo(1f, tween(SHUTTER_LOCK_HOLD_MS.toInt(), easing = LinearEasing))
+            }
+            Box(contentAlignment = Alignment.Center) {
+            if (burstDisplay != null) Box(Modifier.size(shutterSize).burstShutterRing(burstDisplay))
+            // A panorama at its widest asks to be finished with lime rings breathing around the key.
+            if (finishPulse) {
+                val breath by rememberInfiniteTransition().animateFloat(0f, 1f,
+                    infiniteRepeatable(tween(600, easing = FastOutSlowInEasing), androidx.compose.animation.core.RepeatMode.Reverse))
+                Box(Modifier.size(shutterSize).drawBehind {
+                    val radius = size.minDimension / 2
+                    val fade = 1f - .55f * breath
+                    drawCircle(CameraColors.Accent.copy(alpha = fade), radius + 8.dp.toPx() + 2.dp.toPx() * breath, style = Stroke(2.dp.toPx()))
+                    drawCircle(CameraColors.Accent.copy(alpha = .35f * fade), radius + 15.dp.toPx() + 3.dp.toPx() * breath,
+                        style = Stroke(1.5.dp.toPx()))
+                })
             }
             CameraShutterButton(enabled = !busy, onClick = {
                     haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
@@ -497,18 +492,27 @@ internal fun CaptureActions(viewfinderSpektraEnabled: Boolean, busy: Boolean, la
                     scaleY = scale
                 }.padding(10.dp * stopShape)
                     .clip(RoundedCornerShape(shutterSize / 2 * (1f - stopShape) + 6.dp * stopShape))
-                    .background(shutterColor),
+                    .background(shutterColor)
+                    // The key is lit from above, as a rounded physical button.
+                    .then(if (busy) Modifier else Modifier.drawBehind {
+                        drawRect(Brush.radialGradient(0f to CameraColors.ShutterLight, .6f to Color.Transparent,
+                            1f to CameraColors.ShutterDeep, center = Offset(size.width / 2, size.height * .3f),
+                            radius = size.width * .75f))
+                    }),
                     contentAlignment = Alignment.Center) {
-                    AnimatedVisibility(!panoramaMode || !recording, enter = fadeIn(tween(180, delayMillis = 80)), exit = fadeOut(tween(100))) {
+                    // In photo mode the key is plain, as on a camera body; other modes name themselves on it.
+                    AnimatedVisibility((!panoramaMode || !recording) && (shutterMode != CaptureMode.PHOTO || busy), enter = fadeIn(tween(180, delayMillis = 80)), exit = fadeOut(tween(100))) {
                         Crossfade(shutterMode, Modifier.fillMaxSize(), tween(180), label = "shutter_mode") { mode ->
-                            ShutterModeLabel(mode, if (busy) CameraColors.Text else CameraColors.Background,
+                            if (mode == CaptureMode.BURST && burstDisplay != null) Box(Modifier.fillMaxSize()
+                                .animatedCameraRotation(LocalCameraRotation.current)) { BurstShutterLabel(burstDisplay) }
+                            else ShutterModeLabel(mode, if (busy) CameraColors.Text else CameraColors.OnAccent,
                                 Modifier.fillMaxSize().padding(if (recording) 2.dp else 8.dp).animatedCameraRotation(LocalCameraRotation.current))
                         }
                     }
                 }
                 Canvas(Modifier.fillMaxSize()) {
                     val strokeWidth = 2.dp.toPx()
-                    drawCircle(if (busy) CameraColors.Accent.copy(alpha = .2f) else if (videoMode) CameraColors.Accent else Color.White,
+                    drawCircle(if (busy && burstDisplay == null) CameraColors.Accent.copy(alpha = .2f) else if (videoMode) CameraColors.Accent else shutterRing,
                         radius = (size.minDimension - strokeWidth) / 2, style = Stroke(strokeWidth))
                     drawCircle(CameraColors.Accent.copy(alpha = shutterPulse()),
                         radius = (size.minDimension - strokeWidth) / 2, style = Stroke(strokeWidth))
@@ -522,9 +526,10 @@ internal fun CaptureActions(viewfinderSpektraEnabled: Boolean, busy: Boolean, la
                             style = Stroke(holdStroke, cap = StrokeCap.Round))
                     }
                 }
-                if (busy && exposureTimeNs >= 1_000_000_000L && exposureStartedAtMs != null) {
+                if (retryCountdown != null) ShutterRetryRing(retryCountdown, Modifier.fillMaxSize())
+                else if (busy && exposureTimeNs >= 1_000_000_000L && exposureStartedAtMs != null) {
                     ShutterExposureRing(exposureStartedAtMs, exposureTimeNs, Modifier.fillMaxSize())
-                } else if (busy && showBusyProgress) {
+                } else if (busy && showBusyProgress && burstDisplay == null) {
                     val transition = rememberInfiniteTransition(label = "Capture progress")
                     val angle by transition.animateFloat(0f, 360f,
                         infiniteRepeatable(tween(1000, easing = LinearEasing)), label = "Capture ring rotation")
@@ -537,14 +542,15 @@ internal fun CaptureActions(viewfinderSpektraEnabled: Boolean, busy: Boolean, la
                     }
                 }
             }
+            }
         }
         val flip: @Composable () -> Unit = {
             if (panoramaMode) Box(Modifier.size(smallActionSize), contentAlignment = Alignment.Center) {
                 panoramaAuto?.invoke(Modifier.fillMaxSize())
-            } else Box(Modifier.size(smallActionSize).previewControlSurface(CircleShape)
+            } else Box(Modifier.size(smallActionSize).paperRaised(CircleShape, overPicture = OverPicture.SOLID)
                 .clickable(enabled = canFlip, role = Role.Button, onClick = onFlip)
                 .languageSemantics { language -> contentDescription = language.text("Switch front and rear camera") }, contentAlignment = Alignment.Center) {
-                CameraGlyphIcon(CameraGlyph.Flip, Modifier.animatedCameraRotation(LocalCameraRotation.current), color = if (canFlip) Color.White else CameraColors.Muted,
+                CameraGlyphIcon(CameraGlyph.Flip, Modifier.animatedCameraRotation(LocalCameraRotation.current), color = if (canFlip) CameraColors.Text else CameraColors.Muted,
                     shadow = true)
             }
         }
@@ -554,9 +560,8 @@ internal fun CaptureActions(viewfinderSpektraEnabled: Boolean, busy: Boolean, la
         val controlsLock: @Composable () -> Unit = {
             if (panoramaMode) Box(Modifier.size(smallActionSize), contentAlignment = Alignment.Center) {
                 panoramaAuto?.invoke(Modifier.fillMaxSize())
-            } else Column(Modifier.size(smallActionSize).clip(CircleShape)
-                .background(controlBackground.copy(alpha = controlBackground.alpha * overlayFraction))
-                .border(1.dp, if (controlsLocked) CameraColors.Accent else CameraColors.PreviewControlBorder, CircleShape)
+            } else Column(Modifier.size(smallActionSize).paperRaised(CircleShape, overPicture = OverPicture.SOLID)
+                .then(if (controlsLocked) Modifier.border(1.5.dp, CameraColors.Accent, CircleShape) else Modifier)
                 .clickable(enabled = onControlsLock != null && !busy, role = Role.Switch) {
                     haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
                     onControlsLock?.invoke()
@@ -573,9 +578,9 @@ internal fun CaptureActions(viewfinderSpektraEnabled: Boolean, busy: Boolean, la
                 val ink = if (controlsLocked) CameraColors.Accent else CameraColors.Text
                 ShadowedCameraIcon(if (controlsLocked) com.unspektrawesome.R.drawable.ic_sleek_lock else com.unspektrawesome.R.drawable.ic_sleek_lock_open,
                     Modifier.size(15.dp), ink)
-                OutlinedCameraText("AE/AF", ink, androidx.compose.ui.text.TextStyle(fontSize = 8.sp, lineHeight = 10.sp,
-                    letterSpacing = .4.sp, fontFamily = CameraTypography.Readout,
-                    fontWeight = if (controlsLocked) FontWeight.SemiBold else FontWeight.Normal), translate = false)
+                OutlinedCameraText("AE/AF", if (controlsLocked) CameraColors.Accent else CameraColors.Muted,
+                    androidx.compose.ui.text.TextStyle(fontSize = 7.sp, lineHeight = 9.sp, letterSpacing = .3.sp,
+                    fontWeight = FontWeight.Bold), translate = false)
             }
         }
         when (layout) {
@@ -620,4 +625,119 @@ internal enum class CaptureActionsLayout {
     SHUTTER_STACK,
     // Viewfinder look, the lock and settings under the left thumb.
     LENS_SIDE,
+}
+
+/** The small switch drawn inside a pill: an orange track with the knob at the right when on, a recessed one when off. */
+@Composable
+internal fun PaperSwitchMark(checked: Boolean, modifier: Modifier = Modifier) {
+    val position by animateFloatAsState(if (checked) 1f else 0f, tween(160), label = "Switch knob")
+    val track by animateColorAsState(if (checked) CameraColors.Accent else CameraColors.Well, tween(160), label = "Switch track")
+    val knob = if (checked) CameraColors.OnAccent else CameraColors.Faint
+    Canvas(modifier.size(26.dp, 15.dp)) {
+        val inset = 2.dp.toPx()
+        val radius = size.height / 2 - inset
+        drawRoundRect(track, cornerRadius = androidx.compose.ui.geometry.CornerRadius(size.height / 2))
+        drawCircle(knob, radius, Offset(inset + radius + (size.width - inset * 2 - radius * 2) * position, size.height / 2))
+    }
+}
+
+/**
+ * The last photo's frame. Instead of a status badge the frame itself shows what happens to the newest photo: while it
+ * develops the picture dims under a slow band of light and a lime glow breathes around it; once saved the new picture
+ * fades in, the frame bounces and a lime ring ripples outward. A paused queue keeps a still glow, and a cancelled or
+ * failed photo shakes the frame once.
+ */
+@Composable
+private fun CaptureThumbnailFrame(thumbnail: Bitmap?, feedback: CaptureFeedback?, modifier: Modifier) {
+    val shape = RoundedCornerShape(10.dp)
+    var lastFeedback by remember { mutableStateOf(feedback) }
+    SideEffect { if (feedback != null) lastFeedback = feedback }
+    val kind = feedback?.kind
+    val developing by animateFloatAsState(if (kind == CaptureFeedbackKind.Processing || kind == CaptureFeedbackKind.Paused) 1f else 0f,
+        tween(320, easing = FastOutSlowInEasing))
+    val moving = kind == CaptureFeedbackKind.Processing
+    val ripple = remember { Animatable(1f) }
+    val bounce = remember { Animatable(1f) }
+    val shake = remember { Animatable(0f) }
+    LaunchedEffect(kind) {
+        when (kind) {
+            CaptureFeedbackKind.Saved -> kotlinx.coroutines.coroutineScope {
+                launch { ripple.snapTo(0f); ripple.animateTo(1f, tween(700, easing = FastOutSlowInEasing)) }
+                launch { bounce.snapTo(.9f); bounce.animateTo(1f, androidx.compose.animation.core.spring(dampingRatio = .4f, stiffness = 500f)) }
+            }
+            CaptureFeedbackKind.Error, CaptureFeedbackKind.Canceled -> {
+                shake.snapTo(0f)
+                shake.animateTo(0f, androidx.compose.animation.core.keyframes {
+                    durationMillis = 420
+                    -4f at 60; 4f at 130; -3f at 200; 2f at 270; -1f at 340
+                })
+            }
+            else -> Unit
+        }
+    }
+    val failed = kind == CaptureFeedbackKind.Error || kind == CaptureFeedbackKind.Canceled
+    val ringColor by animateColorAsState(if (failed) CameraColors.Muted else CameraColors.Border, tween(160))
+    Box(modifier.size(44.dp)
+        .graphicsLayer { scaleX = bounce.value; scaleY = bounce.value; translationX = shake.value.dp.toPx() }
+        .drawBehind {
+            val radius = 10.dp.toPx()
+            // The ring that ripples out of the frame when a photo is saved.
+            if (ripple.value < 1f) {
+                val spread = 12.dp.toPx() * ripple.value
+                drawRoundRect(CameraColors.Accent.copy(alpha = (1f - ripple.value) * .9f), Offset(-spread, -spread),
+                    androidx.compose.ui.geometry.Size(size.width + spread * 2, size.height + spread * 2), androidx.compose.ui.geometry.CornerRadius(radius + spread),
+                    style = Stroke((2.5f * (1f - ripple.value) + .5f).dp.toPx()))
+            }
+        }
+        .then(if (developing > 0f) Modifier.developingGlow(developing, moving, shape) else Modifier)
+        .shadow(4.dp, shape, clip = false)
+        .clip(shape).background(CameraColors.Surface)
+        .border(2.dp, ringColor, shape)
+        .padding(2.dp).clip(RoundedCornerShape(8.dp))
+        .then(lastFeedback?.let { shown -> Modifier.testTag("Capture thumbnail status")
+            .languageSemantics { language -> contentDescription = language.text(shown.label); liveRegion = LiveRegionMode.Polite } }
+            ?: Modifier),
+        contentAlignment = Alignment.Center) {
+        androidx.compose.animation.Crossfade(thumbnail, animationSpec = tween(450)) { image ->
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                image?.let { Image(it.asImageBitmap(), null, Modifier.fillMaxSize().animatedCameraRotation(LocalCameraRotation.current),
+                    contentScale = ContentScale.Crop) } ?: CameraGlyphIcon(CameraGlyph.Gallery, Modifier.animatedCameraRotation(LocalCameraRotation.current))
+            }
+        }
+        if (developing > 0f) DevelopingSheen(developing, moving)
+    }
+}
+
+/** A lime glow around the frame, breathing while the photo develops and still while the queue is paused. */
+@Composable
+private fun Modifier.developingGlow(amount: Float, moving: Boolean, shape: androidx.compose.ui.graphics.Shape): Modifier {
+    val breath = if (moving) rememberInfiniteTransition().animateFloat(.55f, 1f,
+        infiniteRepeatable(tween(1100, easing = FastOutSlowInEasing), androidx.compose.animation.core.RepeatMode.Reverse)).value else .45f
+    return drawBehind {
+        val radius = 10.dp.toPx()
+        // Three soft layers fake a blurred halo without an offscreen blur.
+        for (layer in 1..3) {
+            val spread = layer * 2.dp.toPx()
+            drawRoundRect(CameraColors.Accent.copy(alpha = amount * breath * (.34f / layer)), Offset(-spread, -spread),
+                androidx.compose.ui.geometry.Size(size.width + spread * 2, size.height + spread * 2), androidx.compose.ui.geometry.CornerRadius(radius + spread),
+                style = Stroke(2.dp.toPx()))
+        }
+    }
+}
+
+/** The developing picture: dimmed, with a soft band of light passing diagonally over it. */
+@Composable
+private fun androidx.compose.foundation.layout.BoxScope.DevelopingSheen(amount: Float, moving: Boolean) {
+    val pass = if (moving) rememberInfiniteTransition().animateFloat(-.6f, 1.6f,
+        infiniteRepeatable(tween(1600, easing = LinearEasing))).value else null
+    Canvas(Modifier.matchParentSize()) {
+        drawRect(Color.Black.copy(alpha = .38f * amount))
+        if (pass != null) {
+            val band = size.width * .55f
+            val start = Offset(size.width * pass - band, 0f)
+            drawRect(Brush.linearGradient(
+                0f to Color.Transparent, .5f to CameraColors.Text.copy(alpha = .32f * amount), 1f to Color.Transparent,
+                start = start, end = Offset(start.x + band, size.height * .6f)))
+        }
+    }
 }

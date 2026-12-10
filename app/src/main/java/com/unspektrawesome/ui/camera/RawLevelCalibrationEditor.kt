@@ -115,7 +115,7 @@ private fun LevelScaleStage(mode: RawLevelMode, white: Int?, blacks: List<Float?
             line(300.dp, 35.dp, 300.dp, 63.dp, accent)
             positions.indices.forEach { index ->
                 box((14 + index % 2 * 64).dp, (114 + index / 2 * 30).dp, 64.dp, 30.dp, 0.dp, Diagram.Ink, 1.dp, dashed = dynamic,
-                    fill = androidx.compose.ui.graphics.Color.White.copy(alpha = .03f))
+                    fill = Diagram.tone(androidx.compose.ui.graphics.Color.White.copy(alpha = .03f)))
             }
             if (dynamic) repeat(3) { index ->
                 val x = (183 + index * 50).dp

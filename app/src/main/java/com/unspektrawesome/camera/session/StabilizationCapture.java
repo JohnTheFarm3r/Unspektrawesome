@@ -32,6 +32,15 @@ public final class StabilizationCapture {
         lensPose = copy(result.get(CaptureResult.LENS_POSE_ROTATION));
     }
 
+    /**
+     * The active physical camera is defined only for logical multi-cameras. Some single cameras still
+     * report the ID of their own sensor under its public number, which is not a different camera.
+     */
+    public static String activePhysicalCameraId(com.unspektrawesome.camera.CameraRoute.Kind kind, String reported) {
+        return kind == com.unspektrawesome.camera.CameraRoute.Kind.DIRECT
+                || kind == com.unspektrawesome.camera.CameraRoute.Kind.HIDDEN_DIRECT ? null : reported;
+    }
+
     private static float[] copy(float[] values) { return values == null ? null : values.clone(); }
     public float[] intrinsics() { return copy(intrinsics); }
     public float[] distortion() { return copy(distortion); }

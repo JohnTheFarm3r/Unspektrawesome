@@ -127,7 +127,8 @@ private fun TopicList(topics: List<SettingsTopic>, selected: String?, scroll: Sc
                     letterSpacing = 1.4.sp, fontWeight = FontWeight.Medium,
                     modifier = Modifier.padding(start = 6.dp, end = 4.dp, top = 18.dp, bottom = 6.dp).semantics { heading() })
             } else Spacer(Modifier.height(10.dp))
-            Column(Modifier.fillMaxWidth().clip(Diagram.StageShape).background(CameraColors.MenuCard)
+            // See-through like the other settings cards, so the moving background shows softly behind.
+            Column(Modifier.fillMaxWidth().clip(Diagram.StageShape).pageCardBackground(Diagram.StageShape)
                 .border(1.dp, CameraColors.MenuBorder, Diagram.StageShape)) {
                 items.forEachIndexed { index, topic ->
                     TopicRow(topic, topic.title == selected, divider = index > 0) { onOpen(topic.title) }

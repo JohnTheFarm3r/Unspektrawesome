@@ -199,7 +199,7 @@ internal fun PhotoLibrary(
                     }
                     DiagramButton("Done", enabled = !deleting, onClick = ::finishSelection)
                 }
-                if (deleting) LinearProgressIndicator(color = CameraColors.Accent, trackColor = Color(0xFF1F1F1F),
+                if (deleting) LinearProgressIndicator(color = CameraColors.Accent, trackColor = Diagram.tone(Color(0xFF1F1F1F)),
                     modifier = Modifier.fillMaxWidth().height(2.dp))
             }
             SelectionKey(Modifier.padding(horizontal = 14.dp, vertical = 2.dp))
@@ -300,7 +300,7 @@ internal fun PhotoLibrary(
                                     drawRoundRect(Diagram.Line, cornerRadius = CornerRadius(3.dp.toPx()),
                                         style = Stroke(1.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 3.dp.toPx()))))
                                 })
-                                selecting -> Box(Modifier.matchParentSize().border(1.dp, Color(0xFF333333), shape))
+                                selecting -> Box(Modifier.matchParentSize().border(1.dp, Diagram.tone(Color(0xFF333333)), shape))
                             }
                             if (selecting && busy) MediaSpinner(Modifier.align(Alignment.Center))
                             else if (selecting) PhotoSelectionIndicator(checked, false, Modifier.align(Alignment.TopEnd).padding(6.dp))

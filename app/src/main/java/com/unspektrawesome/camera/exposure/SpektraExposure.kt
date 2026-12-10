@@ -85,6 +85,25 @@ object AeHighlightProtection {
     }
 }
 
+/**
+ * Some camera modes cannot lower their gain below a floor. Asked for less, they keep the floor and shorten the
+ * exposure by the same amount, so the requested total still reaches the RAW image. The reported time then already
+ * contains the missing ISO, and pairing it with the requested ISO would count that reduction twice.
+ */
+object ExposureTrade {
+    private const val TOLERANCE_EV = .1
+
+    /** Exposure time that matches [requestedIso], in the scale of the request. */
+    fun time(requestedIso: Int, requestedTimeNs: Long?, actual: SensorExposure): Long {
+        if (requestedTimeNs == null || requestedTimeNs <= 0 || requestedIso <= 0 || actual.iso <= 0 ||
+            actual.timeNs <= 0) return actual.timeNs
+        val gainRaised = log2(actual.iso.toDouble() / requestedIso)
+        val timeShortened = log2(requestedTimeNs.toDouble() / actual.timeNs)
+        return if (gainRaised > TOLERANCE_EV && timeShortened > TOLERANCE_EV &&
+            abs(gainRaised - timeShortened) <= TOLERANCE_EV) requestedTimeNs else actual.timeNs
+    }
+}
+
 /** ISO that actually reaches the RAW image when the camera reports brightening applied after it. */
 object RawSensitivity {
     fun effective(iso: Int, postRawBoost: Int?): Int =
@@ -145,10 +164,12 @@ class SpektraExposureController {
         baseIso: Int = bounds.minIso, focalLength35mm: Float? = null,
         frameRequestedIso: Int? = null,
         recording: Boolean = false,
+        frameRequestedTimeNs: Long? = null,
     ): SensorExposure? {
         val frameIso = frameRequestedIso ?: actual.iso
+        val frameTimeNs = ExposureTrade.time(frameIso, frameRequestedTimeNs, actual)
         if (mode == AeMode.MANUAL || frameGeneration != generation || timestampNs <= lastTimestamp ||
-            frameIso <= 0 || actual.timeNs <= 0 || !meteredEv.isFinite() ||
+            frameIso <= 0 || frameTimeNs <= 0 || !meteredEv.isFinite() ||
             !compensationEv.isFinite()) return null
         if (lastTimestamp > 0 && timestampNs - lastTimestamp < METER_INTERVAL_NS) return null
         val elapsed = if (lastTimestamp == 0L) 1.0 / 30.0 else (timestampNs - lastTimestamp) * 1e-9
@@ -173,7 +194,7 @@ class SpektraExposureController {
 
         // Keep ISO in the request scale: DCG results can report a different gain scale.
         // Use this frame's request, since newer requests may still be in flight.
-        val measuredTarget = log2(frameIso.toDouble()) + log2(actual.timeNs.toDouble()) + correctionEv
+        val measuredTarget = log2(frameIso.toDouble()) + log2(frameTimeNs.toDouble()) + correctionEv
         val reachableTarget = measuredTarget.coerceIn(minIsoEv + minTimeEv, maxIsoEv + maxTimeEv)
         limited = abs(measuredTarget - reachableTarget) > .08
         recentTargets.addLast(timestampNs to reachableTarget)

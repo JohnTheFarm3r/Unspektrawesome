@@ -81,8 +81,10 @@ int burstDecode(const uint8_t* encoded, int encodedLength, const int32_t* layout
 // of the buffers is not shared with it, or no gap comes. With whenIdle the copy does not wait for a gap and
 // is declined while a viewfinder job runs.
 constexpr int kCopyDeclined = -5;
+// A layout of five values also gives a format and the samples of a row: rows of two-byte samples are then
+// packed as RAW10 (1) or RAW12 (2), with the row bytes of the packed rows.
 int copyRows(const uint8_t* source, int sourceLength, AHardwareBuffer* sourceBuffer, const int32_t* layout,
-             uint8_t* output, int outputLength, bool whenIdle, int* computeMicroseconds);
+             uint8_t* output, int outputLength, bool whenIdle, int* computeMicroseconds, int layoutLength = 3);
 // Copies a region of a camera RAW plane as 16-bit samples for the viewfinder's focus magnifier; see
 // unspektra_dsp_copy.c for the layout. The plane is in a hardware buffer or in memory from allocateShared and
 // the output in a hardware buffer, so neither is copied on the way. Returns 0 on success and kRegionDeclined
@@ -445,17 +447,16 @@ public:
 
     // Layouts the DSP builds within a frame's time: packed RAW10 or RAW12, or 16-bit RAW_SENSOR (which
     // carries 10- to 16-bit sensor codes), one cell per 2x2 quad,
-    // without hot pixel removal. The DSP writes only the crop and a one-cell border, so a crop is
-    // allowed only for readers that never sample further out (native recording); others need the
-    // whole frame. Other layouts keep the GPU input paths.
-    static bool supports(int width, int height, int step, int format, const int32_t* bounds, bool hotPixels,
-                         bool cropReader)
+    // without hot pixel removal. The DSP writes only the crop and a one-cell border, which is all
+    // the readers use, since they stay inside the cells that touch the crop. Other layouts keep the
+    // GPU input paths.
+    static bool supports(int width, int height, int step, int format, const int32_t* bounds, bool hotPixels)
     {
         const bool whole = bounds[0] == 0 && bounds[1] == 0 && bounds[2] == width && bounds[3] == height;
         const bool quadCrop = ((bounds[0] | bounds[1] | bounds[2] | bounds[3]) & 1) == 0;
         return ((format == 1 && width % 4 == 0) || ((format == 0 || format == 2) && width % 2 == 0)) && step == 2 &&
             !hotPixels &&
-            height % 2 == 0 && (whole || (cropReader && quadCrop));
+            height % 2 == 0 && (whole || quadCrop);
     }
 
     DspCellBuilder(const DspCellBuilder&) = delete;

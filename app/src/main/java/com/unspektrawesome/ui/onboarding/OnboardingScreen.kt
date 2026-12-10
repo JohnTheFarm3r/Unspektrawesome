@@ -548,7 +548,7 @@ private fun PermissionRow(
             DiagramValue(if (granted) "Allowed" else if (required) "Required" else "Optional", translate = true,
                 color = if (granted) CameraColors.Accent else Diagram.Hint)
         }
-        Text(status, color = if (granted) CameraColors.Accent else Color(0xFF8C8C8C), fontSize = 11.sp, lineHeight = 15.sp,
+        Text(status, color = if (granted) CameraColors.Accent else Diagram.tone(Color(0xFF8C8C8C)), fontSize = 11.sp, lineHeight = 15.sp,
             modifier = Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite })
         if (!granted) Row(Modifier.fillMaxWidth().padding(top = 2.dp), horizontalArrangement = Arrangement.End) {
             DiagramButton(action, actionModifier, enabled = enabled, accent = required, onClick = onAction)

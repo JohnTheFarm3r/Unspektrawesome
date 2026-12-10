@@ -52,12 +52,17 @@ class IspShaderParameters {
         return target
     }
 
-    /** Camera YUV_420_888 is full-range JFIF; opaque buffers report their range to Vulkan. */
-    fun setSource(width: Int, height: Int, fullRange: Boolean, rangeFromBuffer: Boolean = false) {
+    /**
+     * Camera YUV_420_888 is full-range JFIF; opaque buffers report their range to Vulkan. 10-bit
+     * frames hold 16-bit samples with the BT.2020 YCbCr matrix, and HLG frames use the HLG curve.
+     */
+    fun setSource(width: Int, height: Int, fullRange: Boolean, rangeFromBuffer: Boolean = false,
+                  sixteenBit: Boolean = false, hlg: Boolean = false, bt2020Matrix: Boolean = false) {
         require(width > 0 && height > 0) { INVALID_FRAME }
         buffer.putInt(0, width)
         buffer.putInt(4, height)
-        buffer.putInt(8, (if (fullRange) FLAG_FULL_RANGE else 0) or (if (rangeFromBuffer) FLAG_RANGE_FROM_BUFFER else 0))
+        buffer.putInt(8, (if (fullRange) FLAG_FULL_RANGE else 0) or (if (rangeFromBuffer) FLAG_RANGE_FROM_BUFFER else 0) or
+            (if (sixteenBit) FLAG_SIXTEEN_BIT else 0) or (if (hlg) FLAG_HLG else 0) or (if (bt2020Matrix) FLAG_BT2020 else 0))
         buffer.putInt(12, 0)
     }
 
@@ -87,6 +92,9 @@ class IspShaderParameters {
         private const val INVALID_FRAME = "ISP viewfinder frame is invalid"
         const val FLAG_FULL_RANGE = 1
         const val FLAG_RANGE_FROM_BUFFER = 4
+        const val FLAG_SIXTEEN_BIT = 8
+        const val FLAG_HLG = 16
+        const val FLAG_BT2020 = 32
         private const val CURVE_POINTS = 256
         private const val EXPOSURE_OFFSET = 16
         private const val PLANES_OFFSET = 32

@@ -75,7 +75,7 @@ vec4 nativeCell(ivec2 origin, ivec4 levels)
 {
 #ifdef UNSPEKTRA_RAW_CELL_INPUT
     vec4 values = texelFetch(rawCellImage,
-        clamp(origin / 2, ivec2(0), textureSize(rawCellImage, 0) - 1), 0);
+        rawCellClamp(origin / 2, 2), 0);
     return vec4(values[levels.x], values[levels.y], values[levels.z], values[levels.w]);
 #else
 #ifdef UNSPEKTRA_RAW_SHARED_TILE

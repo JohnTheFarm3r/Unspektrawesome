@@ -1,5 +1,6 @@
 package com.unspektrawesome.gallery
 
+import com.unspektrawesome.ui.camera.Diagram
 import com.unspektrawesome.language.languageSemantics
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.focusable
@@ -83,7 +84,7 @@ internal fun VideoSeekBar(position: Long, duration: Long, enabled: Boolean,
         val right = Offset((size.width - inset).coerceAtLeast(inset), center.y)
         val thumb = Offset(left.x + (right.x - left.x) * (position.toDouble() / limit).coerceIn(0.0, 1.0).toFloat(), center.y)
         val color = if (enabled) CameraColors.Accent else CameraColors.Muted
-        drawLine(Color(0xFF3A3A3A), left, right, 2.dp.toPx(), StrokeCap.Round)
+        drawLine(Diagram.tone(Color(0xFF3A3A3A)), left, right, 2.dp.toPx(), StrokeCap.Round)
         drawLine(color, left, thumb, 2.dp.toPx(), StrokeCap.Round)
         // The dot grows and gains a dashed ring while it is dragged.
         if (dragging) drawCircle(color, 11.dp.toPx(), thumb, style = Stroke(1.dp.toPx(),

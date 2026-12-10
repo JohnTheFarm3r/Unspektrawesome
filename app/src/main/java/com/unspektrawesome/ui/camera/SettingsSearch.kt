@@ -117,7 +117,7 @@ internal fun SettingsSearchField(query: String, onQueryChange: (String) -> Unit,
             modifier = modifier.fillMaxWidth().testTag("Settings search")
                 .languageSemantics { language -> contentDescription = language.text("Search settings") },
             decorationBox = { field ->
-                Row(Modifier.fillMaxWidth().heightIn(min = 44.dp).clip(Diagram.ControlShape).background(CameraColors.MenuCard)
+                Row(Modifier.fillMaxWidth().heightIn(min = 44.dp).clip(Diagram.ControlShape).pageCardBackground(Diagram.ControlShape)
                     .border(1.dp, if (focused) CameraColors.Accent else CameraColors.MenuBorder, Diagram.ControlShape)
                     .padding(start = 12.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -188,7 +188,7 @@ internal fun SettingsSearchResults(query: String, index: SettingsSearchIndex, ta
             .sortedWith(compareBy<SettingsSearchResult> { it.rank }.thenBy { it.order }).take(80)
     }
     val fling = rememberPanelFlingBehavior()
-    LazyColumn(modifier.fillMaxSize().background(Color.Black).testTag("Settings search results").trackPanelFling(fling),
+    LazyColumn(modifier.fillMaxSize().background(CameraColors.Background).testTag("Settings search results").trackPanelFling(fling),
         flingBehavior = fling, contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 28.dp)) {
         if (results.isEmpty()) item(key = "empty") {
             DiagramNote("Try another word, such as focus, video or language.", title = "No matching settings")
