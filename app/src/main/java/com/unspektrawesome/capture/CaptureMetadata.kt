@@ -126,7 +126,8 @@ data class SpektraShotMetadata(
             params.enabled,
             SpektraFilmParams.FILM_LABELS.getOrElse(params.film) { "Unknown (${params.film})" },
             SpektraLook.formats.getOrElse(params.filmFormat) { "Unknown (${params.filmFormat})" },
-            if (params.isMonochromeFilm) "" else SpektraFilmParams.PAPER_LABELS.getOrElse(params.paper) { "Unknown (${params.paper})" },
+            if (params.isMonochromeFilm || params.film in SpektraFilmParams.REVERSAL_FILMS) ""
+            else SpektraFilmParams.PAPER_LABELS.getOrElse(params.paper) { "Unknown (${params.paper})" },
             params.toJsonObject().toString(),
             profile.takeIf { params.enabled },
         )

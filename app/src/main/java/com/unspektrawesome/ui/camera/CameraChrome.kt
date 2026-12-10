@@ -111,9 +111,12 @@ internal fun CameraRoundAction(description: String, glyph: CameraGlyph, onClick:
 internal fun LookSummary(params: SpektraFilmParams, expanded: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
     val rotation = LocalCameraRotation.current
     val height = (48f + (LocalDensity.current.fontScale - 1f).coerceIn(0f, 1f) * 16f).dp
-    val stock = SpektraFilmParams.FILM_LABELS.getOrNull(params.film).orEmpty().removePrefix("Kodak ").removePrefix("Fujifilm ")
+    // A reversal stock is the picture itself, so it shows no paper beside its name.
+    val showPaper = !params.isMonochromeFilm && params.film !in SpektraFilmParams.REVERSAL_FILMS
+    val stock = SpektraFilmParams.FILM_LABELS.getOrNull(params.film).orEmpty()
+        .removePrefix("Kodak ").removePrefix("Fujifilm ").removePrefix("Ilford ").removePrefix("Agfa ")
     val format = SpektraLook.formats.getOrNull(params.filmFormat).orEmpty().replace("Standard ", "").replace("Super ", "S") + "mm"
-    val paper = if (params.isMonochromeFilm) "" else
+    val paper = if (!showPaper) "" else
         SpektraFilmParams.PAPER_LABELS.getOrNull(params.paper).orEmpty().removePrefix("Kodak ").removePrefix("Fujifilm ")
     Row(modifier.height(height).previewControlSurface(CircleShape)
         .clickable(role = Role.Button, onClick = onClick).languageSemantics { language -> contentDescription = language.text("Choose film stock"); stateDescription = language.text(if (expanded) "Expanded" else "Collapsed") }

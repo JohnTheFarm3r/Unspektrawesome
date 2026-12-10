@@ -6,7 +6,36 @@
       "rms_granularity": 44.0,
       "density_min": 0.003,
       "uniformity": 0.6,
-      "particle_scale_sublayers": [1.0, 0.4, 0.25],
+      "particle_scale_sublayers": [
+        1.0,
+        0.4,
+        0.25
+      ],
+      "same_layer_gamma": 0.2291
+    }
+  },
+  "defaults": {
+    "_comment": "Upstream spektrafilm grain.toml defaults.bw.* and couplers.toml defaults.bw.*, used for a monochrome stock that has no entry of its own.",
+    "negative": {
+      "rms_granularity": 14.0,
+      "density_min": 0.01,
+      "uniformity": 0.6,
+      "particle_scale_sublayers": [
+        1.0,
+        0.4,
+        0.25
+      ],
+      "same_layer_gamma": 0.5159
+    },
+    "positive": {
+      "rms_granularity": 44.0,
+      "density_min": 0.003,
+      "uniformity": 0.6,
+      "particle_scale_sublayers": [
+        1.0,
+        0.4,
+        0.25
+      ],
       "same_layer_gamma": 0.2291
     }
   }

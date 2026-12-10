@@ -93,6 +93,8 @@ The app ends up in `app/build/outputs/apk/debug/`. On Windows, keep the project 
 
 Beyond spektrafilm, this project uses or adapts work from:
 
+- **[Negs](https://github.com/noahhaasis/negs)** by Noah Haasis: 47 of the new film profiles and the Agfa, Fujifilm and Kodak print stocks, prepared from manufacturer datasheets with spektrafilm's method. Licensed CC BY-SA 4.0.
+- **The black-and-white negatives** distributed through **[SpekraVideo](https://github.com/MaJingyiFighting/SpekraVideo)**, prepared for SpektraLab by Hanze Qiu: Ilford Delta 3200, FP4 Plus and HP5 Plus, Fujifilm Neopan 100 Acros II, Kodak Double-X and T-MAX 100.
 - **[darktable](https://github.com/darktable-org/darktable):** the highlight recovery ("inpaint opposed") and the Shadows control
 - **[Gyroflow / telemetry-parser](https://github.com/AdrianEddy/telemetry-parser)** by AdrianEddy: the motion data format written into videos
 - **[JetBrains Mono](https://github.com/JetBrains/JetBrainsMono)** as the app's font, and **[Lucide](https://lucide.dev)** icons
@@ -105,6 +107,7 @@ You're welcome to learn from this project, fork it and reuse its code under the 
 
 - **Any part of Unspektrawesome:** credit **JohnTheFarm3r** and link to [github.com/JohnTheFarm3r](https://github.com/JohnTheFarm3r).
 - **The spektrafilm parts,** meaning the film simulation, its profiles and anything derived from them: credit the original developers, **Andrea Volpato** ([github.com/andreavolpato/spektrafilm](https://github.com/andreavolpato/spektrafilm)) and **chaert-s**, the developer of spektrafilm OFX ([github.com/chaert-s/spektrafilm-ofx](https://github.com/chaert-s/spektrafilm-ofx)).
+- **The profiles added from Negs:** credit **Noah Haasis** ([github.com/noahhaasis/negs](https://github.com/noahhaasis/negs)) alongside Andrea Volpato, and keep them CC BY-SA 4.0.
 
 Please keep the credits and license notices in the code intact. The license requires it, and so does the spektrafilm profile license.
 

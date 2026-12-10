@@ -87,8 +87,10 @@ object SpektraLook {
 
     fun stockKind(index: Int): String = when (index) {
         SpektraFilmParams.TRI_X_INDEX -> "B&W reversal"
-        in 8..12 -> "Motion picture negative"
-        in 16..19 -> "Color reversal"
+        in SpektraFilmParams.MONOCHROME_FILMS -> "B&W negative"
+        in 8..12, in 61..69 -> "Motion picture negative"
+        in SpektraFilmParams.REVERSAL_FILMS -> "Color reversal"
+        in 70..73 -> "Special"
         else -> "Color negative"
     }
 }

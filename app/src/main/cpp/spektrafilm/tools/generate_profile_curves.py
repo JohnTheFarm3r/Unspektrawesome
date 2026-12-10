@@ -386,10 +386,93 @@ COLOR_SPACES = [
 ]
 
 
+LANE_KEYS = ("base_density", "midscale_neutral_density", "density_curves", "density_curves_layers")
+
+
+def _pick_development_lane(profile: dict) -> dict:
+    """Keep one development lane per profile.
+
+    Some measured profiles carry one curve set per development time. The native
+    tables hold a single exposure lane, so pick the lane the datasheet lists as
+    the profile's default, and otherwise the middle lane - the same choice the
+    upstream spektrafilm runtime makes for a request without a time.
+    """
+    data = profile["data"]
+    times = [float(value) for value in data.get("development_time") or []]
+    if len(times) > 1:
+        listed = data.get("default_development_time")
+        if listed is None:
+            lane = (len(times) - 1) // 2
+        else:
+            lane = min(range(len(times)), key=lambda index: abs(times[index] - float(listed)))
+
+        def pick(value):
+            if not isinstance(value, list) or not value:
+                return value
+            first = value[0]
+            if not isinstance(first, list):
+                return value
+            if not isinstance(first[0], list):
+                return [row[lane] if len(row) == len(times) else row for row in value]
+            return [[cell[lane] if len(cell) == len(times) else cell for cell in row] for row in value]
+
+        for key in LANE_KEYS:
+            if key in data:
+                data[key] = pick(data[key])
+        data["development_time"] = [times[lane]]
+    # A one-lane profile is sometimes stored as an (N, 1) column; flatten it.
+    for key in ("base_density", "midscale_neutral_density"):
+        value = data.get(key)
+        if isinstance(value, list) and value and isinstance(value[0], list) and len(value[0]) == 1:
+            data[key] = [row[0] for row in value]
+    return profile
+
+
+def _merge_sublayers(left, right):
+    if isinstance(left, list):
+        return [a + b for a, b in zip(left, right)]
+    return left + right
+
+
+def _collapse_emulsion_sublayers(profile: dict) -> dict:
+    """Fold the emulsion sublayers into the three the grain pass reads.
+
+    A monochrome profile may split its single emulsion into more sublayers than
+    the three particle scales the grain shader carries (kFrameGrain*ParticleScale
+    Layer0-2). The extra sublayers are summed into the third, which keeps the
+    summed density - and therefore the tone - unchanged. A profile with fewer
+    than three repeats its last sublayer, which leaves its grain maths unchanged.
+    """
+    layers = profile["data"].get("density_curves_layers")
+    if not layers or not isinstance(layers[0], list):
+        return profile
+    for row in layers:
+        count = len(row)
+        if count < 3:
+            for _ in range(3 - count):
+                row.append(row[-1])
+        elif count > 3:
+            for _ in range(count - 3):
+                row[2] = _merge_sublayers(row[2], row.pop())
+    return profile
+
+
 def _load_profile(stock: str) -> dict:
     profile = json.loads((PROFILE_DIR / f"{stock}.json").read_text(encoding="utf-8"))
+    profile = _pick_development_lane(profile)
     if profile["info"].get("channel_model") == "bw":
         data = profile["data"]
+        # A single-emulsion profile stores (exposure, sublayer, lane) with the lane
+        # already picked, or (exposure, sublayer, channel) with one channel.
+        layers = data["density_curves_layers"]
+        if layers and not isinstance(layers[0][0], list):
+            data["density_curves_layers"] = [[[value] for value in row] for row in layers]
+        _collapse_emulsion_sublayers(profile)
+        # A single-lane profile can store the channel axis flat; restore it.
+        for key in ("log_sensitivity", "density_curves"):
+            rows = data[key]
+            if rows and not isinstance(rows[0], list):
+                data[key] = [[value] for value in rows]
         # Replicate the exposure lanes; only the first lane carries optical density.
         for key in ("log_sensitivity", "density_curves"):
             if any(len(row) != 1 for row in data[key]):
@@ -1023,7 +1106,14 @@ def _dir_coupler_defaults(info: dict) -> dict[str, tuple[float, ...]]:
 
 
 def _monochrome_preset(stock: str) -> dict:
-    return json.loads((DATA_DIR / "monochrome_presets.json").read_text(encoding="utf-8"))["stocks"][stock]
+    presets = json.loads((DATA_DIR / "monochrome_presets.json").read_text(encoding="utf-8"))
+    if stock in presets["stocks"]:
+        return presets["stocks"][stock]
+    # No measured grain/fog preset for this stock: use the class default, which is
+    # upstream's defaults.bw.negative / defaults.bw.positive table.
+    profile = json.loads((PROFILE_DIR / f"{stock}.json").read_text(encoding="utf-8"))
+    kind = "positive" if profile["info"].get("type") == "positive" else "negative"
+    return presets["defaults"][kind]
 
 
 def _monochrome_grain(profile: dict) -> list[float]:

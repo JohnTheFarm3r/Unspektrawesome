@@ -9,3 +9,54 @@ its single emulsion channel in Vulkan's three-component storage, retaining the
 original spectral sensitivity, density curves, sublayers and base density.
 Grain area is derived from the upstream monochrome RMS-granularity preset.
 Monochrome rendering uses direct film scanning and same-layer inhibition.
+
+
+----------------------------------------------------------------------
+Stock expansion, 2026-12-10, Unspektrawesome / JohnTheFarm3r
+----------------------------------------------------------------------
+
+53 film stocks and 6 colour print stocks were added, taking the engine to 74
+films and 14 papers. All leading entries of the stock lists are unchanged, so
+saved states, custom profiles, exported metadata and lens-profile archives keep
+opening on the stock they were created with.
+
+Sources
+- 47 film profiles and 6 print/paper profiles are redistributed from Negs,
+  https://github.com/noahhaasis/negs, directory data/profiles, licensed under
+  CC BY-SA 4.0. Negs prepares them from manufacturer datasheets with the
+  profile-creation method and generic dye spectra of spektrafilm by Andrea
+  Volpato; each profile's metadata records its own datasheet, PDF SHA-256 and
+  assumptions. Redistribution here is unmodified apart from the note in each
+  file's metadata and the build-time changes below.
+- 6 further film profiles (Fujifilm Neopan 100 Acros II, Ilford Delta 3200,
+  Ilford FP4 Plus, Ilford HP5 Plus, Kodak Double-X 5222, Kodak T-MAX 100) are
+  the black-and-white profiles prepared for SpektraLab by Hanze Qiu, taken from
+  the SpekraVideo distribution, https://github.com/MaJingyiFighting/SpekraVideo,
+  licensed under GPL-3.0 with the profile data under CC BY-SA 4.0.
+- The neutral enlarger filter table gained rows for the new print stocks and the
+  new film/print pairs, from Negs data/filters/neutral_print_filters.json.
+  Existing rows are unchanged.
+
+Build-time changes made here (recorded as required by the licence)
+- A profile may list one curve set per development time; the native tables hold
+  a single exposure lane. The loader picks the profile's listed default
+  development time, and the middle lane when none is listed, which is the choice
+  the upstream spektrafilm runtime makes for a request without a time.
+- Black-and-white profiles split their emulsion into up to four sublayers, while
+  the grain pass carries three particle scales. The extra sublayers are summed
+  into the third, which leaves the summed density unchanged. Profiles with a
+  single sublayer repeat it, which leaves their grain maths unchanged.
+- Stocks with no measured grain/fog preset of their own use the upstream
+  spektrafilm class defaults (grain.toml defaults.bw.negative and .positive, and
+  the matching couplers.toml same-layer gammas).
+- Stocks with no archived Hanatos 2025 bandpass table render with the stock's
+  Hanatos 2026 adaptation window when that method is selected, instead of
+  failing.
+- ilford_mgrc_deluxe_grade2 (Ilford Multigrade RC Deluxe) is deliberately not
+  shipped: it is a variable-contrast black-and-white paper, the print stage here
+  is three-channel colour, and no neutral filter row exists for it.
+
+Full licence texts: assets/licenses/SPEKTRAFILM_LICENSE.txt,
+assets/licenses/NEGS_SPEKTRAFILM_LICENSE.txt (the CC BY-SA 4.0 profile licence
+of spektrafilm) and assets/licenses/NEGS_FOTUFILM_LICENSE.txt (the Fotufilm
+adaptation notice, CC BY-SA 4.0).

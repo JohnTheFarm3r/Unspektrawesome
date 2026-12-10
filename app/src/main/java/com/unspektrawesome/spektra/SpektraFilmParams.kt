@@ -265,7 +265,7 @@ data class SpektraFilmParams(
     val exportHotPixelRemoval: Boolean = true,
     val chromaDenoiseStrength: Float = 0.75f,
 ) {
-    val isMonochromeFilm: Boolean get() = film == TRI_X_INDEX
+    val isMonochromeFilm: Boolean get() = film in MONOCHROME_FILMS
 
     init {
         require(inputShadows.isFinite() && inputShadows in 0f..1f) {
@@ -529,17 +529,35 @@ data class SpektraFilmParams(
         const val STRUCT_SIZE = 648
         const val TRI_X_INDEX = 20
         val FILM_LABELS = listOf(
-            "Kodak Ektar 100", "Kodak Portra 160", "Kodak Portra 400", "Kodak Portra 800",
-            "Kodak Portra 800 +1", "Kodak Portra 800 +2", "Kodak Gold 200", "Kodak Ultramax 400",
-            "Kodak Vision3 50D", "Kodak Vision3 250D", "Kodak Verita 200D", "Kodak Vision3 200T",
-            "Kodak Vision3 500T", "Fujifilm Pro 400H", "Fujifilm C200", "Fujifilm X-TRA 400",
-            "Kodak Ektachrome 100", "Kodak Kodachrome 64", "Fujifilm Velvia 100", "Fujifilm Provia 100F",
-            "Kodak Tri-X 7266"
+            "Kodak Ektar 100", "Kodak Portra 160", "Kodak Portra 400", "Kodak Portra 800", "Kodak Portra 800 +1",
+            "Kodak Portra 800 +2", "Kodak Gold 200", "Kodak Ultramax 400", "Kodak Vision3 50D", "Kodak Vision3 250D",
+            "Kodak Verita 200D", "Kodak Vision3 200T", "Kodak Vision3 500T", "Fujifilm Pro 400H", "Fujifilm C200",
+            "Fujifilm X-TRA 400", "Kodak Ektachrome 100", "Kodak Kodachrome 64", "Fujifilm Velvia 100",
+            "Fujifilm Provia 100F", "Kodak Tri-X 7266", "Fujifilm Neopan 100 Acros II",
+            "Ilford Delta 3200 Professional", "Ilford FP4 Plus", "Ilford HP5 Plus", "Kodak Double-X 5222",
+            "Kodak T-MAX 100", "Agfa Portrait XPS 160", "CineStill 400D", "CineStill 800T", "Fujifilm Pro 160C",
+            "Fujifilm Pro 160NS", "Fujifilm Pro 160S", "Fujifilm Pro 800Z", "Fujifilm Superia Reala 100",
+            "Fujifilm Reala Ace", "Fujifilm Superia 1600", "Fujifilm Superia 200", "Fujifilm Superia 400",
+            "Kodak EXR 100T", "Kodak Kodacolor 100", "Kodak Portra 400NC", "Kodak Portra 400VC",
+            "Konica Professional 160", "Lomography Color 100", "LomoChrome Metropolis", "LomoChrome Turquoise",
+            "Agfa Agfachrome 50", "Agfa Agfachrome 100", "Agfa Agfachrome 200", "Fujifilm 64T Type II",
+            "Fujifilm Astia 100F", "Fujifilm Provia 400F", "Fujifilm Provia 400X", "Fujifilm Sensia 100",
+            "Fujifilm Sensia 200", "Fujifilm Sensia 400", "Fujifilm Velvia 50", "Fujifilm Velvia 100F",
+            "Kodak Kodachrome 25", "Kodak Kodachrome 200", "Fujifilm Eterna 250", "Fujifilm Eterna 250D",
+            "Fujifilm Eterna 400", "Fujifilm Eterna 500", "Fujifilm Eterna Vivid 160", "Fujifilm Eterna Vivid 250D",
+            "Fujifilm Eterna Vivid 500", "Fujifilm F-64D", "Fujifilm Reala 500D", "Fotufilm Infrared",
+            "Harman Phoenix 200", "Kodak Aerochrome III 1443", "Kodak Aerocolor IV 2460"
         )
         val PAPER_LABELS = listOf(
             "Kodak Endura Premier", "Kodak Ultra Endura", "Kodak Ektacolor Edge", "Kodak Supra Endura",
-            "Kodak Portra Endura", "Fujifilm Crystal Archive Type II", "Kodak 2383", "Kodak 2393"
+            "Kodak Portra Endura", "Fujifilm Crystal Archive Type II", "Kodak 2383", "Kodak 2393",
+            "Agfa Print CP30", "Fujifilm Eterna-CP 3513DI", "Fujifilm Eterna-CP 3514DI",
+            "Fujifilm Eterna-CP 3521XD", "Fujifilm Eterna-CP 3523XD", "Kodak 2302"
         )
+        /** Film indices that carry a single black-and-white emulsion and skip the print stage. */
+        val MONOCHROME_FILMS = setOf(20, 21, 22, 23, 24, 25, 26)
+        /** Film indices that are viewed as the slide itself, without a print paper. */
+        val REVERSAL_FILMS = setOf(16, 17, 18, 19, 20, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 70, 72)
         fun fromJson(obj: JSONObject?): SpektraFilmParams {
             if (obj == null) return SpektraFilmParams()
             val d = SpektraFilmParams()

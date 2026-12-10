@@ -5896,16 +5896,24 @@ bool VulkanRenderer::Impl::prepareStaticFilmResources(
     lastError = "Unable to locate generated Vulkan print exposure data.";
     return false;
   }
-  if (params.rgbToRawMethod == RgbToRawMethod::Hanatos2025 && !curves->bandpassHanatos2025) {
-    lastError = "Unable to locate archived Hanatos 2025 film bandpass data.";
-    return false;
+  RgbToRawMethod method = params.rgbToRawMethod;
+  if (method == RgbToRawMethod::Hanatos2025 && !curves->bandpassHanatos2025) {
+    // Stocks added after the archived bandpass table was frozen (the black-and-white
+    // negatives and the later colour and print expansions) have no 2025 window.
+    // Hanatos 2026 carries its own per-stock adaptation window, so fall back to it
+    // instead of failing the whole frame.
+    if (!curves->hanatos2026WindowParams || !curves->referenceIlluminantSpectrum || !curves->wavelengths) {
+      lastError = "Unable to locate archived Hanatos 2025 film bandpass data.";
+      return false;
+    }
+    method = RgbToRawMethod::Hanatos2026;
   }
-  if (params.rgbToRawMethod == RgbToRawMethod::Hanatos2026 &&
+  if (method == RgbToRawMethod::Hanatos2026 &&
       (!curves->hanatos2026WindowParams || !curves->referenceIlluminantSpectrum || !curves->wavelengths)) {
     lastError = "Unable to locate generated Hanatos 2026 film adaptation data.";
     return false;
   }
-  const bool needsHanatos = params.rgbToRawMethod != RgbToRawMethod::Mallett2019;
+  const bool needsHanatos = method != RgbToRawMethod::Mallett2019;
   if (needsHanatos && !loadHanatosSpectraData()) {
     return false;
   }
@@ -5964,7 +5972,7 @@ bool VulkanRenderer::Impl::prepareStaticFilmResources(
   const std::array<float, 9> mallettRawMatrix = makeMallettRawMatrix(*curves, filmSensitivityLinear);
   const HanatosSpectraLutInfo &hanatos = hanatosSpectraLutInfo();
   std::vector<float> hanatosRawResponse = needsHanatos && !coreResourcesCached
-    ? makeHanatosRawResponsePair(*curves, filmSensitivityLinear, hanatosSpectraData, hanatos, params.rgbToRawMethod)
+    ? makeHanatosRawResponsePair(*curves, filmSensitivityLinear, hanatosSpectraData, hanatos, method)
     : std::vector<float>(8u, 0.0f);
   if (hanatosRawResponse.empty()) {
     hanatosRawResponse.assign(8u, 0.0f);
@@ -6103,7 +6111,7 @@ bool VulkanRenderer::Impl::prepareStaticFilmResources(
 
   staticFilm.film = params.film;
   staticFilm.paper = params.paper;
-  staticFilm.rgbToRawMethod = params.rgbToRawMethod;
+  staticFilm.rgbToRawMethod = method;
   staticFilm.cameraUvFilterEnabled = params.cameraUvFilterEnabled;
   staticFilm.cameraUvCutNm = params.cameraUvCutNm;
   staticFilm.cameraIrFilterEnabled = params.cameraIrFilterEnabled;
