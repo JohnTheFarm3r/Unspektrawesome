@@ -4018,14 +4018,18 @@ class RawVulkanPreviewController(
         val yuv = frame.format == android.graphics.ImageFormat.YUV_420_888 || tenBit
         // 10-bit camera frames report their range and curve; without a data space they are full-range HLG.
         val dataSpace = frame.dataSpace
-        val known = tenBit && dataSpace != 0 && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU
-        val fullRange = !known || android.hardware.DataSpace.getRange(dataSpace) != android.hardware.DataSpace.RANGE_LIMITED
+        val known = tenBit && dataSpace != 0
+        val range = if (known && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU)
+            android.hardware.DataSpace.getRange(dataSpace) else null
+        val transfer = if (known && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU)
+            android.hardware.DataSpace.getTransfer(dataSpace) else null
+        val fullRange = range != android.hardware.DataSpace.RANGE_LIMITED
         // A 10-bit frame that reports the app's own contrast curve is decoded through that curve;
         // otherwise the camera applied its HLG curve.
         val ownCurve = frame.captureResult?.get(android.hardware.camera2.CaptureResult.TONEMAP_MODE) ==
             android.hardware.camera2.CameraMetadata.TONEMAP_MODE_CONTRAST_CURVE
         val hlg = tenBit && !ownCurve &&
-            (!known || android.hardware.DataSpace.getTransfer(dataSpace) == android.hardware.DataSpace.TRANSFER_HLG)
+            (transfer == null || transfer == android.hardware.DataSpace.TRANSFER_HLG)
         ispShaderParameters.setSource(frame.width, frame.height, fullRange = fullRange, rangeFromBuffer = !yuv,
             sixteenBit = tenBit, hlg = hlg, bt2020Matrix = tenBit)
         val boost = frame.captureResult?.get(android.hardware.camera2.CaptureResult.CONTROL_POST_RAW_SENSITIVITY_BOOST)

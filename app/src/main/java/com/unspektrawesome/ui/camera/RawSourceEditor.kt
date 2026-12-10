@@ -227,7 +227,7 @@ internal fun RawSourceOverlay(state: RawSourceState, params: SpektraFilmParams, 
     LaunchedEffect(params, file) { if (file != null) state.preview.render(params) }
     val notice = state.notice
     LaunchedEffect(notice) { if (notice != null) { delay(if (notice == RawSourceNotice.Failed) 4_000 else 6_000); state.notice = null } }
-    BoxWithConstraints(modifier) {
+    Box(modifier) {
         if (state.raw && file != null) {
             Box(Modifier.fillMaxSize().background(CameraColors.Background))
             val hdOn by state.preview.hdOn.collectAsState()
