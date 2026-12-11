@@ -307,7 +307,10 @@
     "UNSP",
     "Crystal\nArchive",
     "Type II",
-    "HD"
+    "HD",
+    "TINT",
+    "AT",
+    "VF-R"
   ],
   "strings": {
     "Crystal\nArchive": "Crystal\nArchive",
@@ -1609,6 +1612,14 @@
     "Photo": "Фотография",
     "Photo Mode": "Режим фото",
     "Photo OIS": "OIS для фото",
+    "Anamorphic lens": "Анаморфотный объектив",
+    "DESQUEEZE": "ДЕСКВИЗ",
+    "Desqueeze": "Десквиз",
+    "Desqueeze factor": "Коэффициент десквиза",
+    "Enter a desqueeze factor from 1.05 to 2.5.": "Введите коэффициент десквиза от 1,05 до 2,5.",
+    "For an anamorphic clip-on lens. Stretches the picture back to its true width in the viewfinder, videos and photos. Videos keep their width and become less tall; photos keep their height and become wider. Panoramas are not stretched.": "Для накладной анаморфотной насадки. Возвращает изображению настоящую ширину в видоискателе, видео и фото. Видео сохраняют ширину и становятся ниже; фото сохраняют высоту и становятся шире. Панорамы не растягиваются.",
+    "Squeezed by the lens": "Сжато объективом",
+    "Stretched back": "Растянуто обратно",
     "Photo crop": "Кадрирование фотографии",
     "Photo crop ratios": "Пропорции кадрирования фотографий",
     "Photo error details": "Подробности об ошибке фотографии",
@@ -3603,6 +3614,16 @@
     "Up to its frames per second": "До его числа кадров в секунду",
     "Hl. Compression": "Сжатие светов",
     "Highlight Recovery": "Восстановление светов",
-    "Photo highlight recovery": "Восстановление светов на фото"
+    "Photo highlight recovery": "Восстановление светов на фото",
+    "TINT": "TINT",
+    "AT": "AT",
+    "Highlight recovery failed: ": "Ошибка восстановления светов: ",
+    "Rounded viewfinder": "Скруглённый видоискатель",
+    "Rounds the picture's corners and leaves a small margin at its sides": "Скругляет углы изображения и оставляет небольшие поля по бокам",
+    "Rounded corners with a small side margin": "Скруглённые углы и небольшие поля по бокам",
+    "Square corners, edge to edge": "Прямые углы, от края до края",
+    "Viewfinder RAW preview": "RAW-превью видоискателя",
+    "VF-R": "VF-R",
+    "In photo and burst mode the VF-S button becomes VF-R. It switches between the camera preview and the RAW preview, both with your film look.": "В режимах фото и серии кнопка VF-S становится VF-R. Она переключает между превью камеры и RAW-превью, оба с вашим плёночным стилем."
   }
 }

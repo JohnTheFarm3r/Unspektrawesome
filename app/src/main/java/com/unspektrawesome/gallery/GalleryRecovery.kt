@@ -79,8 +79,39 @@ internal class GalleryRecovery(private val context: Context, private val store: 
                 InternalLogRecorder.warning("GalleryRecovery", "restore_failed uri=${raw.uri} reason=${error.javaClass.simpleName}")
             }
         }
+        // After moved originals were linked again above.
+        reconcileOriginals(raws)
         return GalleryRecoveryResult(restored, failed)
     }
+
+    // Waiting photos whose original was deleted outside the app can no longer be exported, cancelled or
+    // cleared, so they are marked as removed. An original that comes back is queued again.
+    private fun reconcileOriginals(raws: List<Raw>) {
+        val readsAll = android.os.Environment.isExternalStorageManager() || context.checkSelfPermission(
+            if (android.os.Build.VERSION.SDK_INT >= 33) android.Manifest.permission.READ_MEDIA_IMAGES
+            else android.Manifest.permission.READ_EXTERNAL_STORAGE) == android.content.pm.PackageManager.PERMISSION_GRANTED
+        val sizes = raws.associate { it.uri to it.size }
+        val current = GalleryProcessing.state.value.currentId
+        for (shot in store.shots.value) {
+            if (shot.panorama || shot.id == current) continue
+            val size = sizes[shot.rawUri]
+            if (size != null) {
+                if (shot.state == ExportState.RAW_REMOVED) store.originalReturned(shot.id, size)
+            } else if (readsAll && shot.hasRaw && shot.state != ExportState.SAVING_RAW && shot.state != ExportState.PROCESSING &&
+                shot.rawUri.authority == MediaStore.AUTHORITY && originalGone(shot.rawUri)) {
+                InternalLogRecorder.warning("GalleryRecovery", "original_missing id=${shot.id} state=${shot.state}")
+                store.originalMissing(shot.id)
+            }
+        }
+    }
+
+    // Pending originals still count as present; trashed ones count as gone.
+    private fun originalGone(uri: Uri): Boolean = runCatching {
+        resolver.query(uri, arrayOf(MediaStore.Images.Media.IS_TRASHED), android.os.Bundle().apply {
+            putInt(MediaStore.QUERY_ARG_MATCH_PENDING, MediaStore.MATCH_INCLUDE)
+            putInt(MediaStore.QUERY_ARG_MATCH_TRASHED, MediaStore.MATCH_INCLUDE)
+        }, null)?.use { !it.moveToFirst() || it.getInt(0) != 0 } ?: false
+    }.getOrDefault(false)
 
     private fun belongsToThisApp(recipe: DngRecipe, owner: String?): Boolean {
         recipe.owner?.let { return it == context.packageName }

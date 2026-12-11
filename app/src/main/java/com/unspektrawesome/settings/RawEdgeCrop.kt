@@ -11,12 +11,17 @@ data class RawEdgeCrop(
     val top: Int = 0,
     val bottom: Int = 0,
     val centerFactor: Float = 1f,
+    // Horizontal stretch for an anamorphic lens, along the sensor's long side. 1 is off.
+    val desqueeze: Float = 1f,
 ) {
+    val desqueezeFactor: Float get() = normalizedDesqueeze(desqueeze)
+
     val isActive: Boolean get() = enabled || centerFactor > 1f
 
     fun isValid(size: Size2d): Boolean = listOf(left, right, top, bottom).all { it in 0..MAX_EDGE_PIXELS } &&
         (!enabled || left + right <= size.width - 2 && top + bottom <= size.height - 2) &&
-        centerFactor.isFinite() && centerFactor in 1f..MAX_CENTER_FACTOR
+        centerFactor.isFinite() && centerFactor in 1f..MAX_CENTER_FACTOR &&
+        desqueeze.isFinite() && (desqueeze == 1f || desqueeze in MIN_DESQUEEZE..MAX_DESQUEEZE)
 
     fun bounds(size: Size2d): Rect2d {
         require(size.width >= 2 && size.height >= 2)
@@ -37,10 +42,15 @@ data class RawEdgeCrop(
 
     fun toJson(): JSONObject = JSONObject().put("enabled", enabled).put("left", left).put("right", right)
         .put("top", top).put("bottom", bottom).put("centerFactor", centerFactor.toDouble())
+        .put("desqueeze", desqueeze.toDouble())
 
     companion object {
         const val MAX_EDGE_PIXELS = 65534
         const val MAX_CENTER_FACTOR = 16f
+        const val MIN_DESQUEEZE = 1.05f
+        const val MAX_DESQUEEZE = 2.5f
+        fun normalizedDesqueeze(value: Float) =
+            if (value.isFinite() && value >= MIN_DESQUEEZE) value.coerceAtMost(MAX_DESQUEEZE) else 1f
         private fun normalizedFactor(value: Float) = if (value.isFinite()) value.coerceIn(1f, MAX_CENTER_FACTOR) else 1f
         fun fromJson(value: JSONObject?): RawEdgeCrop = RawEdgeCrop(
             value?.optBoolean("enabled", false) ?: false,
@@ -49,9 +59,12 @@ data class RawEdgeCrop(
             value?.optInt("top", 0)?.coerceIn(0, MAX_EDGE_PIXELS) ?: 0,
             value?.optInt("bottom", 0)?.coerceIn(0, MAX_EDGE_PIXELS) ?: 0,
             normalizedFactor(value?.optDouble("centerFactor", 1.0)?.toFloat() ?: 1f),
+            normalizedDesqueeze(value?.optDouble("desqueeze", 1.0)?.toFloat() ?: 1f),
         )
     }
 }
 
-fun CameraPreferences.rawEdgeCrop(): RawEdgeCrop =
-    lensProfiles.firstOrNull { it.id == activeLensProfileId && it.enabled }?.rawEdgeCrop ?: RawEdgeCrop()
+// Panoramas are stitched as if the pixels were square, so they leave out an anamorphic lens's desqueeze.
+fun CameraPreferences.rawEdgeCrop(panorama: Boolean = false): RawEdgeCrop =
+    (lensProfiles.firstOrNull { it.id == activeLensProfileId && it.enabled }?.rawEdgeCrop ?: RawEdgeCrop())
+        .let { if (panorama && it.desqueeze != 1f) it.copy(desqueeze = 1f) else it }

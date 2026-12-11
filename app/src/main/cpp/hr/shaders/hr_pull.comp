@@ -1,0 +1,43 @@
+#version 450
+#extension GL_EXT_control_flow_attributes : require
+// Pass 2: continues the pyramid above level 4. Reads one level and writes up
+// to four coarser ones, reducing 16x16 texels per workgroup in shared memory.
+#include "hr_common.glsl"
+
+layout(local_size_x = 16, local_size_y = 16) in;
+
+layout(binding = 7) uniform sampler2D pyramid; // source level read through the texture path
+layout(binding = 3, rgba16f) writeonly uniform image2D lv1;
+layout(binding = 4, rgba16f) writeonly uniform image2D lv2;
+layout(binding = 5, rgba16f) writeonly uniform image2D lv3;
+layout(binding = 6, rgba16f) writeonly uniform image2D lv4;
+
+shared vec4 red[256];
+
+void main() {
+    const ivec2 g = ivec2(gl_GlobalInvocationID.xy);
+    const ivec2 l = ivec2(gl_LocalInvocationID.xy);
+    const ivec2 srcSize = textureSize(pyramid, pc.misc.y);
+    red[gl_LocalInvocationIndex] = all(lessThan(g, srcSize)) ? texelFetch(pyramid, g, pc.misc.y) : vec4(0.0);
+    barrier();
+
+    [[unroll]] for (int k = 1; k <= 4; ++k) {
+        const int n = 16 >> k;
+        const bool inside = l.x < n && l.y < n && k <= pc.misc.z;
+        vec4 v = vec4(0.0);
+        if (inside) {
+            const int i = (l.y * 2) * 16 + l.x * 2;
+            v = merge4(red[i], red[i + 1], red[i + 16], red[i + 17]);
+        }
+        barrier();
+        if (inside) {
+            red[l.y * 16 + l.x] = v;
+            const ivec2 p = ivec2(gl_WorkGroupID.xy) * n + l;
+            if (k == 1) { if (all(lessThan(p, imageSize(lv1)))) imageStore(lv1, p, v); }
+            else if (k == 2) { if (all(lessThan(p, imageSize(lv2)))) imageStore(lv2, p, v); }
+            else if (k == 3) { if (all(lessThan(p, imageSize(lv3)))) imageStore(lv3, p, v); }
+            else { if (all(lessThan(p, imageSize(lv4)))) imageStore(lv4, p, v); }
+        }
+        barrier();
+    }
+}

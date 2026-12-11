@@ -260,6 +260,7 @@
     "Unspektrawesome RAW",
     "Unspektrawesome {VERSION_NAME}",
     "VF-S",
+    "VF-R",
     "VF: {viewfinder}",
     "VP8",
     "VP9",
@@ -346,7 +347,9 @@
     "P",
     "Crystal\nArchive",
     "Type II",
-    "HD"
+    "HD",
+    "TINT",
+    "AT"
   ],
   "strings": {
     "Crystal\nArchive": "Crystal\nArchive",
@@ -1648,6 +1651,14 @@
     "Photo": "Zdjęcie",
     "Photo Mode": "Tryb zdjęć",
     "Photo OIS": "OIS zdjęć",
+    "Anamorphic lens": "Obiektyw anamorficzny",
+    "DESQUEEZE": "ROZCIĄGNIĘCIE",
+    "Desqueeze": "Rozciągnięcie",
+    "Desqueeze factor": "Współczynnik rozciągnięcia",
+    "Enter a desqueeze factor from 1.05 to 2.5.": "Wpisz współczynnik rozciągnięcia od 1,05 do 2,5.",
+    "For an anamorphic clip-on lens. Stretches the picture back to its true width in the viewfinder, videos and photos. Videos keep their width and become less tall; photos keep their height and become wider. Panoramas are not stretched.": "Do nakładki anamorficznej na klips. Przywraca obrazowi prawdziwą szerokość w wizjerze, filmach i zdjęciach. Filmy zachowują szerokość i stają się niższe; zdjęcia zachowują wysokość i stają się szersze. Panoramy nie są rozciągane.",
+    "Squeezed by the lens": "Ściśnięty przez obiektyw",
+    "Stretched back": "Rozciągnięty z powrotem",
     "Photo crop": "Kadrowanie zdjęcia",
     "Photo crop ratios": "Współczynniki przycięcia zdjęć",
     "Photo error details": "Szczegóły błędu zdjęcia",
@@ -3642,6 +3653,16 @@
     "Up to its frames per second": "Do jego liczby klatek na sekundę",
     "Hl. Compression": "Kompr. świateł",
     "Highlight Recovery": "Odzyskiwanie świateł",
-    "Photo highlight recovery": "Odzyskiwanie świateł na zdjęciach"
+    "Photo highlight recovery": "Odzyskiwanie świateł na zdjęciach",
+    "TINT": "TINT",
+    "AT": "AT",
+    "Highlight recovery failed: ": "Odzyskiwanie świateł nie powiodło się: ",
+    "Rounded viewfinder": "Zaokrąglony wizjer",
+    "Rounds the picture's corners and leaves a small margin at its sides": "Zaokrągla rogi obrazu i zostawia mały margines po bokach",
+    "Rounded corners with a small side margin": "Zaokrąglone rogi z małym marginesem bocznym",
+    "Square corners, edge to edge": "Proste rogi, od krawędzi do krawędzi",
+    "Viewfinder RAW preview": "Podgląd RAW w wizjerze",
+    "VF-R": "VF-R",
+    "In photo and burst mode the VF-S button becomes VF-R. It switches between the camera preview and the RAW preview, both with your film look.": "W trybie zdjęć i serii przycisk VF-S zmienia się w VF-R. Przełącza między podglądem aparatu a podglądem RAW, oba z Twoim wyglądem filmu."
   }
 }

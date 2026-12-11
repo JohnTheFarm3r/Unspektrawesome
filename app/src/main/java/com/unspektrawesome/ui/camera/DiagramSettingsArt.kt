@@ -955,12 +955,12 @@ internal fun SetupResolutionStage(streamWidth: Int, streamHeight: Int, sizes: Li
 }
 
 @Composable
-internal fun SetupFramingStage(behindControls: Boolean, opacity: Float, isDefault: Boolean) {
+internal fun SetupFramingStage(behindControls: Boolean, opacity: Float, isDefault: Boolean, rounded: Boolean) {
     val renderer = LocalAppLanguage.current.renderer
     val levels = listOf(.06f, .3f, .55f, .8f, 1f)
     val nearest = levels.indices.minBy { kotlin.math.abs(levels[it] - opacity) }
     val percent = (opacity * 100).toInt()
-    SetupStage(428) {
+    SetupStage(498) {
         DiagramDrawing {
             val sceneBottom = if (behindControls) 314 else 236
             with(scope) {
@@ -985,7 +985,18 @@ internal fun SetupFramingStage(behindControls: Boolean, opacity: Float, isDefaul
             ring(95, 285, 13)
             ring(95, 285, 9, Color.Transparent, 0, fill = Diagram.tone(Color.White.copy(alpha = .1f)))
             ring(146, 285, 7, Diagram.Hint, 1)
-            rbox(27.5, 45, 135, if (behindControls) 267 else 190, 3, Lime.copy(alpha = .75f), 1, dashed = true, fill = null)
+            if (rounded) rbox(32, 46, 126, if (behindControls) 266 else 188, 9, Lime.copy(alpha = .75f), 1, dashed = true, fill = null)
+            else rbox(27.5, 45, 135, if (behindControls) 267 else 190, 3, Lime.copy(alpha = .75f), 1, dashed = true, fill = null)
+            // A close-up of the picture's top corner: square to the screen edge, or rounded with a margin.
+            with(scope) {
+                drawContext.canvas.save()
+                drawContext.canvas.clipRect(p(40), p(332), p(150), p(388))
+            }
+            fill(40, 332, 110, 56, Diagram.tone(Color(0xFF161513)))
+            if (rounded) fill(50, 342, 130, 70, Color(0xFF8A9BAB), 12) else fill(40, 342, 130, 70, Color(0xFF8A9BAB))
+            fill(if (rounded) 50 else 40, 372, 130, 40, Color(0xFF2C3328))
+            with(scope) { drawContext.canvas.restore() }
+            rbox(40, 332, 110, 56, 4, if (rounded) Lime else Rule, 1, fill = null)
             rbox(20, 16, 150, 304, 20, fill = null)
             rbox(222, 24, 64, 124, 10, Mid, 1, dashed = true, fill = null)
             ln(226, 92, 282, 92, Diagram.Line, 1)
@@ -995,19 +1006,21 @@ internal fun SetupFramingStage(behindControls: Boolean, opacity: Float, isDefaul
             ring(254, 127, 6, Mid, 1)
             levels.forEachIndexed { index, level ->
                 val x = 12 + index * 64
-                fill(x, 366, 56, 30, Color(0xFF8A9BAB), 4)
-                fill(x, 383, 56, 13, Color(0xFF2C3328))
-                fill(x + 7, 371, 10, 12, Color(0xFF3A3F4A)); fill(x + 35, 374, 10, 9, Color(0xFF454B57))
-                spot(x + 41, 376, 4, Color(0xFFC9B98F))
-                fill(x, 366, 56, 30, Diagram.tone(Color(0xFF080808)).copy(alpha = if (index == nearest) opacity.coerceIn(0f, 1f) else level), 4)
-                rbox(x, 366, 56, 30, 4, if (index == nearest) Lime else Rule, 1, fill = null)
+                fill(x, 436, 56, 30, Color(0xFF8A9BAB), 4)
+                fill(x, 453, 56, 13, Color(0xFF2C3328))
+                fill(x + 7, 441, 10, 12, Color(0xFF3A3F4A)); fill(x + 35, 444, 10, 9, Color(0xFF454B57))
+                spot(x + 41, 446, 4, Color(0xFFC9B98F))
+                fill(x, 436, 56, 30, Diagram.tone(Color(0xFF080808)).copy(alpha = if (index == nearest) opacity.coerceIn(0f, 1f) else level), 4)
+                rbox(x, 436, 56, 30, 4, if (index == nearest) Lime else Rule, 1, fill = null)
             }
         }
         Num(1, 11, 246)
         Num(2, 11, 286)
+        Num(3, 11, 352)
         DiagramDrawing {
             callout(152.dp, 252.dp, 196.dp, 222.dp, behindControls)
             callout(158.dp, 300.dp, 196.dp, 286.dp)
+            callout(150.dp, 352.dp, 196.dp, 344.dp, rounded)
         }
         // Each label on the right has room for a two-line caption and a two-line explanation.
         Lab("Preview behind controls", if (behindControls) "On" else "Off",
@@ -1016,12 +1029,14 @@ internal fun SetupFramingStage(behindControls: Boolean, opacity: Float, isDefaul
             202, 268, true, 128, valueTranslate = false, mono = true)
         Lab(if (behindControls) "Off" else "On", null,
             if (behindControls) "Image stops above the controls" else "The live image continues under the control area", 206, 152, false, 122)
+        Lab("Rounded viewfinder", if (rounded) "On" else "Off",
+            if (rounded) "Rounded corners with a small side margin" else "Square corners, edge to edge", 202, 330, rounded, 128)
         Txt("image area", 30, 50, Lime, 9f, mono = true, maxWidth = 128, maxLines = 1)
-        Cap("How much image shows through", 12, 346, Diagram.Hint, 312, 9f)
-        TxtC("Transparent", 40, 400, 60, Diagram.Hint, 9.5f)
-        TxtC("Opaque", 296, 400, 60, Diagram.Hint, 9.5f)
+        Cap("How much image shows through", 12, 416, Diagram.Hint, 312, 9f)
+        TxtC("Transparent", 40, 470, 60, Diagram.Hint, 9.5f)
+        TxtC("Opaque", 296, 470, 60, Diagram.Hint, 9.5f)
         if (nearest in 1..3) TxtC(if (isDefault) renderer.format("{value1}% · Default", mapOf("value1" to percent))
-            else renderer.format("{value1}%", mapOf("value1" to percent)), 40 + nearest * 64, 400, 60, Lime, 9.5f, translate = false)
+            else renderer.format("{value1}%", mapOf("value1" to percent)), 40 + nearest * 64, 470, 60, Lime, 9.5f, translate = false)
     }
 }
 

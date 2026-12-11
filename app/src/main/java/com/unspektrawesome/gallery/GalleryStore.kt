@@ -166,7 +166,13 @@ internal class GalleryStore private constructor(context: Context) {
         val values = if (previous == null) captureValues(recipe.id, uri, recipe.capture).apply {
             put("state", state.name)
             put("history_hidden", if (recipe.record?.hidden == true && state != ExportState.WAITING) 1 else 0)
-        } else ContentValues()
+        } else ContentValues().apply {
+            // An original that went missing and came back under a new address is queued again.
+            if (previous.state == ExportState.RAW_REMOVED) {
+                put("state", state.name)
+                put("history_hidden", if (recipe.record?.hidden == true && state != ExportState.WAITING) 1 else 0)
+            }
+        }
         values.put("raw_uri", uri.toString())
         values.put("raw_bytes", bytes)
         values.put("raw_retention", RawRetention.KEPT.name)
@@ -411,6 +417,27 @@ internal class GalleryStore private constructor(context: Context) {
             if (!deleted) setRawRetention(id, RawRetention.KEPT, "RAW kept: cleanup did not finish.")
             throw error
         }
+    }
+
+    /** The original DNG was deleted outside the app, for example with a file manager. The photo leaves the queue. */
+    @Synchronized fun originalMissing(id: String) {
+        val shot = shots.value.firstOrNull { it.id == id && !it.panorama && it.hasRaw } ?: return
+        if (shot.state == ExportState.SAVING_RAW || shot.state == ExportState.PROCESSING) return
+        database.update("shots", ContentValues().apply {
+            if (shot.state != ExportState.EXPORTED) { put("state", ExportState.RAW_REMOVED.name); put("history_hidden", 1) }
+            put("raw_retention", RawRetention.DELETED.name); put("raw_bytes", 0); put("detail", "")
+        }, "id = ?", arrayOf(id))
+        reload()
+    }
+
+    /** An original that went missing is back, for example restored from the trash. */
+    @Synchronized fun originalReturned(id: String, bytes: Long) {
+        val shot = shots.value.firstOrNull { it.id == id && !it.panorama && it.state == ExportState.RAW_REMOVED } ?: return
+        database.update("shots", ContentValues().apply {
+            put("state", ExportState.WAITING.name); put("history_hidden", 0)
+            put("raw_retention", RawRetention.KEPT.name); put("raw_bytes", bytes); put("detail", "")
+        }, "id = ?", arrayOf(id))
+        reload()
     }
 
     @Synchronized private fun setRawRetention(id: String, retention: RawRetention, detail: String) {

@@ -122,7 +122,7 @@ void nativePixel(ivec2 source, ivec2 center, vec4 shading, float clipped,
 #else
         vec3 rgb = mhcInterpolate(value, axial, distant, corners, color, redHorizontal);
 #endif
-        vec3 processed = rawColor.reserved1.w > 0.001 || rawColor.geometryControls.x > 0.5 ? rgb :
+        vec3 processed = rawColor.reserved1.w > 0.001 ? rgb :
             rawColorProcessWithShading(rgb, shading, true);
         imageStore(recordingOutput, outputPosition, vec4(processed, recordingAlphaBase + recordingClippedAlpha * clipped));
     }

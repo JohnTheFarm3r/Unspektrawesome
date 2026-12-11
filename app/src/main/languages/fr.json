@@ -284,6 +284,7 @@
     "Unspektrawesome RAW",
     "Unspektrawesome {VERSION_NAME}",
     "VF-S",
+    "VF-R",
     "VP8",
     "VP9",
     "Velvia",
@@ -375,7 +376,9 @@
     "Type II",
     "Look",
     "HD",
-    "Global"
+    "Global",
+    "TINT",
+    "AT"
   ],
   "strings": {
     "Crystal\nArchive": "Crystal\nArchive",
@@ -1677,6 +1680,14 @@
     "Photo": "Photo",
     "Photo Mode": "Mode photo",
     "Photo OIS": "OIS photo",
+    "Anamorphic lens": "Objectif anamorphique",
+    "DESQUEEZE": "DÉSANAMORPHOSE",
+    "Desqueeze": "Désanamorphose",
+    "Desqueeze factor": "Facteur de désanamorphose",
+    "Enter a desqueeze factor from 1.05 to 2.5.": "Saisissez un facteur de désanamorphose de 1,05 à 2,5.",
+    "For an anamorphic clip-on lens. Stretches the picture back to its true width in the viewfinder, videos and photos. Videos keep their width and become less tall; photos keep their height and become wider. Panoramas are not stretched.": "Pour un complément anamorphique à clipser. Rétablit la largeur réelle de l'image dans le viseur, les vidéos et les photos. Les vidéos gardent leur largeur et perdent en hauteur ; les photos gardent leur hauteur et gagnent en largeur. Les panoramas ne sont pas étirés.",
+    "Squeezed by the lens": "Comprimée par l'objectif",
+    "Stretched back": "Rétablie",
     "Photo crop": "Recadrage photo",
     "Photo crop ratios": "Ratios de recadrage des photos",
     "Photo error details": "Détails de l'erreur photo",
@@ -3671,6 +3682,16 @@
     "Up to its frames per second": "Jusqu'à ses images par seconde",
     "Hl. Compression": "Compr. hautes lum.",
     "Highlight Recovery": "Récupération hautes lum.",
-    "Photo highlight recovery": "Récupération des hautes lumières des photos"
+    "Photo highlight recovery": "Récupération des hautes lumières des photos",
+    "TINT": "TINT",
+    "AT": "AT",
+    "Highlight recovery failed: ": "Échec de la récupération des hautes lumières : ",
+    "Rounded viewfinder": "Viseur arrondi",
+    "Rounds the picture's corners and leaves a small margin at its sides": "Arrondit les coins de l'image et laisse une petite marge sur les côtés",
+    "Rounded corners with a small side margin": "Coins arrondis avec une petite marge latérale",
+    "Square corners, edge to edge": "Coins droits, bord à bord",
+    "Viewfinder RAW preview": "Aperçu RAW du viseur",
+    "VF-R": "VF-R",
+    "In photo and burst mode the VF-S button becomes VF-R. It switches between the camera preview and the RAW preview, both with your film look.": "En mode photo et rafale, le bouton VF-S devient VF-R. Il bascule entre l'aperçu de l'appareil et l'aperçu RAW, tous deux avec votre rendu film."
   }
 }

@@ -285,6 +285,7 @@
     "Unspektrawesome RAW",
     "Unspektrawesome {VERSION_NAME}",
     "VF-S",
+    "VF-R",
     "VF: {viewfinder}",
     "VIDEO",
     "VP8",
@@ -380,7 +381,9 @@
     "Live",
     "Look",
     "HD",
-    "Global"
+    "Global",
+    "TINT",
+    "AT"
   ],
   "strings": {
     "Crystal\nArchive": "Crystal\nArchive",
@@ -1682,6 +1685,14 @@
     "Photo": "Foto",
     "Photo Mode": "Fotomodus",
     "Photo OIS": "Foto-OIS",
+    "Anamorphic lens": "Anamorphotisches Objektiv",
+    "DESQUEEZE": "ENTZERRUNG",
+    "Desqueeze": "Entzerrung",
+    "Desqueeze factor": "Entzerrungsfaktor",
+    "Enter a desqueeze factor from 1.05 to 2.5.": "Gib einen Entzerrungsfaktor von 1,05 bis 2,5 ein.",
+    "For an anamorphic clip-on lens. Stretches the picture back to its true width in the viewfinder, videos and photos. Videos keep their width and become less tall; photos keep their height and become wider. Panoramas are not stretched.": "Für einen anamorphotischen Aufsteckvorsatz. Streckt das Bild in Sucher, Videos und Fotos wieder auf seine echte Breite. Videos behalten ihre Breite und werden niedriger; Fotos behalten ihre Höhe und werden breiter. Panoramen werden nicht gestreckt.",
+    "Squeezed by the lens": "Vom Objektiv gestaucht",
+    "Stretched back": "Zurückgestreckt",
     "Photo crop": "Fotozuschnitt",
     "Photo crop ratios": "Bildausschnittverhältnisse",
     "Photo error details": "Details zum Fotofehler",
@@ -3676,6 +3687,16 @@
     "Up to its frames per second": "Bis zu seinen Bildern pro Sekunde",
     "Hl. Compression": "Lichterkompr.",
     "Highlight Recovery": "Lichter wiederherstellen",
-    "Photo highlight recovery": "Lichter-Wiederherstellung für Fotos"
+    "Photo highlight recovery": "Lichter-Wiederherstellung für Fotos",
+    "TINT": "TINT",
+    "AT": "AT",
+    "Highlight recovery failed: ": "Lichterrekonstruktion fehlgeschlagen: ",
+    "Rounded viewfinder": "Abgerundeter Sucher",
+    "Rounds the picture's corners and leaves a small margin at its sides": "Rundet die Bildecken ab und lässt an den Seiten einen kleinen Rand",
+    "Rounded corners with a small side margin": "Runde Ecken mit kleinem Seitenrand",
+    "Square corners, edge to edge": "Eckige Ecken, von Rand zu Rand",
+    "Viewfinder RAW preview": "Sucher RAW-Vorschau",
+    "VF-R": "VF-R",
+    "In photo and burst mode the VF-S button becomes VF-R. It switches between the camera preview and the RAW preview, both with your film look.": "Im Foto- und Serienmodus wird die Taste VF-S zu VF-R. Sie wechselt zwischen der Kameravorschau und der RAW-Vorschau, beide mit deinem Film-Look."
   }
 }

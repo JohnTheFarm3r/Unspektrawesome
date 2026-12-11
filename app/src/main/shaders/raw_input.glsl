@@ -96,10 +96,6 @@ float rawNormalized(ivec2 position)
 #else
     float value = float(rawInteger(position));
 #endif
-#ifdef UNSPEKTRA_AMAZE_INPUT
-    if (rawColor.reserved0.w > 0.5)
-        return max((value - black) / max(white - black, 1.0), 0.0);
-#endif
     vec2 sourceUv = rawSourceUv(position);
     float shading = rawLensGain(geometryLensShadingUv(sourceUv, rawParams.dimensions.xy), levelIndex);
     int color = cfaColor(position);
@@ -114,10 +110,6 @@ float rawNormalizedClamped(ivec2 position)
     float black = rawParams.blackLevel[levelIndex];
     float white = rawParams.whiteLevel[levelIndex];
     float value = float(rawIntegerClamped(position));
-#ifdef UNSPEKTRA_AMAZE_INPUT
-    if (rawColor.reserved0.w > 0.5)
-        return max((value - black) / max(white - black, 1.0), 0.0);
-#endif
     vec2 sourceUv = rawSourceUv(position);
     float shading = rawLensGains(geometryLensShadingUv(sourceUv, rawParams.dimensions.xy))[levelIndex];
     int color = cfaColor(position);

@@ -93,7 +93,7 @@ The app ends up in `app/build/outputs/apk/debug/`. On Windows, keep the project 
 
 Beyond spektrafilm, this project uses or adapts work from:
 
-- **[darktable](https://github.com/darktable-org/darktable):** the highlight recovery ("inpaint opposed") and the Shadows control
+- **[darktable](https://github.com/darktable-org/darktable):** the Shadows control
 - **[Gyroflow / telemetry-parser](https://github.com/AdrianEddy/telemetry-parser)** by AdrianEddy: the motion data format written into videos
 - **[JetBrains Mono](https://github.com/JetBrains/JetBrainsMono)** as the app's font, and **[Lucide](https://lucide.dev)** icons
 

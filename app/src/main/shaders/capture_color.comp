@@ -13,6 +13,30 @@ layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 layout(set = 0, binding = 2, rgba16f) uniform writeonly image2D captureOutput;
 layout(set = 0, binding = 7) uniform sampler2D amazeInput;
 
+// A desqueezed photo has more output pixels across than the sensor area it shows. Ordinary photos map one output
+// pixel to one demosaiced pixel and read it directly.
+bool exportResampled(ivec2 rawDimensions)
+{
+    bool swapped = frameGeometry.transform.x == 1 || frameGeometry.transform.x == 3;
+    vec2 outputSize = vec2(swapped ? frameGeometry.transform.wz : frameGeometry.transform.zw);
+    vec2 cropSize = frameGeometry.sourceCrop.zw * vec2(rawDimensions);
+    return any(greaterThan(abs(outputSize - cropSize), vec2(0.5)));
+}
+
+// Blends the four demosaiced pixels around a position given in demosaiced pixels.
+vec3 amazeBilinear(vec2 position)
+{
+    vec2 point = position - 0.5;
+    ivec2 base = ivec2(floor(point));
+    vec2 weight = point - vec2(base);
+    ivec2 last = frameGeometry.rawBounds.zw - 1;
+    ivec2 a = clamp(base, ivec2(0), last);
+    ivec2 b = clamp(base + 1, ivec2(0), last);
+    vec3 top = mix(texelFetch(amazeInput, a, 0).rgb, texelFetch(amazeInput, ivec2(b.x, a.y), 0).rgb, weight.x);
+    vec3 bottom = mix(texelFetch(amazeInput, ivec2(a.x, b.y), 0).rgb, texelFetch(amazeInput, b, 0).rgb, weight.x);
+    return mix(top, bottom, weight.y);
+}
+
 void main()
 {
     ivec2 outputPosition = ivec2(gl_GlobalInvocationID.xy);
@@ -43,11 +67,13 @@ void main()
         return;
     }
 #endif
-    vec3 rawRgb = texelFetch(amazeInput, amazePosition, 0).rgb;
+    vec3 rawRgb = exportResampled(rawDimensions)
+        ? amazeBilinear(sourceUv * vec2(rawDimensions) - vec2(frameGeometry.rawBounds.xy))
+        : texelFetch(amazeInput, amazePosition, 0).rgb;
     vec2 amazeUv = (vec2(amazePosition) + 0.5) / vec2(frameGeometry.rawBounds.zw);
     vec3 adjustedRgb = applyShadows(rawRgb, amazeUv, rawColor.reserved1.w);
     vec3 processed = rawColorProcess(
         rawRgb, geometryLensShadingUv(sourceUv, rawDimensions), 0.0,
-        true, adjustedRgb, rawColor.reserved0.w > 0.5);
+        rawColor.reserved0.w <= 0.5, adjustedRgb);
     imageStore(captureOutput, outputPosition, vec4(processed, 1.0));
 }

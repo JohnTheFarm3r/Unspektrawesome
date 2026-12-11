@@ -7,6 +7,8 @@ import android.os.Build
 import android.util.Size
 import com.unspektrawesome.capture.CaptureIdentity
 import com.unspektrawesome.preview.PersistedCapture
+import com.unspektrawesome.vulkan.params.GeometryShaderParameters
+import com.unspektrawesome.vulkan.params.RawColorShaderParameters
 import java.io.InputStream
 import java.io.OutputStream
 import java.nio.ByteBuffer
@@ -79,9 +81,12 @@ internal object CalibrationDngWriter {
             bytes(50710, byteArrayOf(0, 1, 2)); shorts(50711, 1); shorts(50713, levels.period, levels.period)
             rationals(50714, levels.black)
             longs(50717, levels.white)
-            rationals(50718, doubleArrayOf(1.0, 1.0)); longs(50719, 0, 0); longs(50720, width, height)
+            // An anamorphic lens's picture is stretched back across the sensor's long side.
+            rationals(50718, doubleArrayOf(com.unspektrawesome.vulkan.params.GeometryShaderParameters
+                .desqueeze(capture.geometry, width, height).toDouble(), 1.0)); longs(50719, 0, 0); longs(50720, width, height)
             rationals(50721, color, signed = true); rationals(50728, neutral); shorts(50778, 23)
             longs(50829, 0, 0, height, width); rationals(50964, forward, signed = true)
+            gainMaps(capture, mosaic, width, height)?.let { bytes(51009, it, type = 7) }
         }
         val exif = Ifd().apply {
             metadata.exposureTimeNs?.let { rationals(33434, doubleArrayOf(it / 1e9)) }
@@ -138,6 +143,46 @@ internal object CalibrationDngWriter {
         }
         output.write(header.array()); output.write(thumbBytes)
         check(pixels.copyTo(output, 64 * 1024) == rawBytes) { "Incomplete original RAW data" }
+    }
+
+    /**
+     * The lens shading the app corrects in its own processing, as DNG gain maps in OpcodeList2: one map per site of
+     * the mosaic period, each scaling the samples of that site. Null when the shot has no shading map or the lens
+     * profile has shading correction off.
+     */
+    private fun gainMaps(capture: PersistedCapture, mosaic: com.unspektrawesome.vulkan.params.RawMosaic,
+        width: Int, height: Int): ByteArray? {
+        val shading = capture.shading ?: return null
+        if (capture.color.getFloat(RawColorShaderParameters.LENS_SHADING_STRENGTH_OFFSET) <= 0f) return null
+        val columns = capture.color.getFloat(RawColorShaderParameters.LENS_SHADING_WIDTH_OFFSET).roundToInt()
+        val rows = capture.color.getFloat(RawColorShaderParameters.LENS_SHADING_HEIGHT_OFFSET).roundToInt()
+        if (columns < 2 || rows < 2 || shading.capacity() < columns * rows * 16) return null
+        val gains = shading.duplicate().order(ByteOrder.nativeOrder())
+        // The map's first and last points sit on the first and last pixel of the calibrated area.
+        val geometry = GeometryShaderParameters.upgrade(capture.geometry, width, height)
+        val area = GeometryShaderParameters.CALIBRATION_ARRAY_OFFSET
+        val left = geometry.getFloat(area).toDouble()
+        val top = geometry.getFloat(area + 4).toDouble()
+        val spacingH = (geometry.getFloat(area + 8) * width - 1.0) / ((columns - 1) * width)
+        val spacingV = (geometry.getFloat(area + 12) * height - 1.0) / ((rows - 1) * height)
+        val period = mosaic.period
+        val mapBytes = 76 + columns * rows * 4
+        val opcodes = ByteBuffer.allocate(4 + period * period * (16 + mapBytes)).order(ByteOrder.BIG_ENDIAN)
+        opcodes.putInt(period * period)
+        for (y in 0 until period) for (x in 0 until period) {
+            // Shading channels follow the sample's black level index: red, green on even rows, green on odd rows, blue.
+            val channel = mosaic.sourceLevel(x, y)
+            // GainMap, DNG 1.3, optional, followed by its area, map size, spacing and origin.
+            opcodes.putInt(9); opcodes.putInt(0x01030000); opcodes.putInt(1); opcodes.putInt(mapBytes)
+            opcodes.putInt(y); opcodes.putInt(x); opcodes.putInt(height); opcodes.putInt(width)
+            opcodes.putInt(0); opcodes.putInt(1); opcodes.putInt(period); opcodes.putInt(period)
+            opcodes.putInt(rows); opcodes.putInt(columns)
+            opcodes.putDouble(spacingV); opcodes.putDouble(spacingH); opcodes.putDouble(top); opcodes.putDouble(left)
+            opcodes.putInt(1)
+            for (row in 0 until rows) for (column in 0 until columns)
+                opcodes.putFloat(gains.getFloat(((row * columns + column) * 4 + channel) * 4))
+        }
+        return opcodes.array()
     }
 
     private class Field(val type: Int, val count: Int, val data: ByteArray, var offset: Int = 0)

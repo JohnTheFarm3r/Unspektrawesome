@@ -53,9 +53,6 @@
 #include "shadhi_luma_compute_spv.h"
 #include "shadhi_bilateral_compute_spv.h"
 #include "shadow_color_compute_spv.h"
-#include "preview_hr_seed_compute_spv.h"
-#include "preview_hr_reduce_compute_spv.h"
-#include "preview_hr_apply_compute_spv.h"
 #include "post_chroma_denoise_compute_spv.h"
 #include "video_chroma_compute_spv.h"
 #include "stabilized_warp_compute_spv.h"
@@ -99,12 +96,9 @@
 #include "amz_demosaic_p11_tx_compute_spv.h"
 #include "amz_demosaic_p12_compute_spv.h"
 #include "amz_demosaic_p12_tx_compute_spv.h"
-#include "amaze_hr_opposed_seed_compute_spv.h"
-#include "amaze_hr_opposed_seed_raw_image_compute_spv.h"
-#include "amaze_hr_opposed_reduce_compute_spv.h"
-#include "amaze_hr_opposed_reduce_raw_image_compute_spv.h"
-#include "amaze_recovery_compute_spv.h"
-#include "amaze_recovery_raw_image_compute_spv.h"
+#include "hr_input_compute_spv.h"
+#include "hr_input_raw_image_compute_spv.h"
+#include "hr.h"
 #include "SpektraVulkanRenderer.h"
 #include "SpektraProfileCurves.h"
 #include "PipelineCache.h"
@@ -359,6 +353,20 @@ struct PreviewPresentation {
     std::array<float, 4> crop{0.0f, 0.0f, 1.0f, 1.0f};
 };
 
+// How much wider than tall each output pixel covers on the sensor. Above 1 when the picture of an anamorphic lens
+// is stretched back to its true width; rounding of ordinary output sizes counts as 1.
+float geometryDesqueeze(const RawParameters& raw, const GeometryParameters& geometry)
+{
+    const bool swapped = geometry.transform[0] == 1 || geometry.transform[0] == 3;
+    const float outputX = static_cast<float>(swapped ? geometry.transform[3] : geometry.transform[2]);
+    const float outputY = static_cast<float>(swapped ? geometry.transform[2] : geometry.transform[3]);
+    const float cropX = geometry.sourceCrop[2] * static_cast<float>(raw.dimensions[0]);
+    const float cropY = geometry.sourceCrop[3] * static_cast<float>(raw.dimensions[1]);
+    if (outputX <= 0.0f || outputY <= 0.0f || cropX <= 0.0f || cropY <= 0.0f) return 1.0f;
+    const float desqueeze = (outputX / cropX) / (outputY / cropY);
+    return std::isfinite(desqueeze) && std::fabs(desqueeze - 1.0f) >= 0.02f ? desqueeze : 1.0f;
+}
+
 PreviewPresentation previewPresentation(const RawParameters& raw, const GeometryParameters& geometry)
 {
     const auto& active = geometry.activeArray;
@@ -367,7 +375,7 @@ PreviewPresentation previewPresentation(const RawParameters& raw, const Geometry
     float y = (source[1] - active[1]) / active[3];
     float width = source[2] / active[2];
     float height = source[3] / active[3];
-    float aspect = active[2] * raw.dimensions[0] / (active[3] * raw.dimensions[1]);
+    float aspect = active[2] * raw.dimensions[0] * geometryDesqueeze(raw, geometry) / (active[3] * raw.dimensions[1]);
     switch (geometry.transform[0]) {
         case 1: {
             const float previousX = x;
@@ -431,12 +439,8 @@ VkShaderModule makeShader(
         {kCaptureColorSpirv.data(), "Capture color"},
         {kAmzLoadBufferSpirv.data(), "AMZ load buffer"},
         {kAmzLoadImageSpirv.data(), "AMZ load image"},
-        {kAmazeHrSeedBufferSpirv.data(), "AMaZE hrseed buffer"},
-        {kAmazeHrSeedImageSpirv.data(), "AMaZE hrseed image"},
-        {kAmazeHrReduceBufferSpirv.data(), "AMaZE hrreduce buffer"},
-        {kAmazeHrReduceImageSpirv.data(), "AMaZE hrreduce image"},
-        {kAmazeRecoveryBufferSpirv.data(), "AMaZE recovery buffer"},
-        {kAmazeRecoveryImageSpirv.data(), "AMaZE recovery image"},
+        {kHrInputBufferSpirv.data(), "Highlight recovery input buffer"},
+        {kHrInputImageSpirv.data(), "Highlight recovery input image"},
     };
     for (const auto& [words, name] : names) {
         if (code == words) nameDiagnosticShader(device, module, name);
@@ -512,8 +516,6 @@ public:
                 ensureVideoChromaPipeline();
                 prepareHotPixelPipeline(false);
                 prepareHotPixelPipeline(true);
-            } else if (step == 27 && preview) {
-                ensurePreviewRecoveryPipelines();
             } else if (step == 28 && !preview) {
                 ensureChromaDenoisePipeline();
                 prepareHotPixelPipeline(false);
@@ -1110,13 +1112,6 @@ public:
             frame.computeDescriptorsDirty |= hadShadows != (frame.shadowStrength > 0.001f);
             if (frame.shadowStrength > 0.001f)
                 ensureShadowResources(frame, processingWidth_, processingHeight_, true);
-            float previewRecovery = 0.0f;
-            std::memcpy(&previewRecovery, spektraParameters.data() + 128, sizeof(float));
-            const bool recoveryEnabled = previewRecovery > 0.5f && frame.focusStrength <= 0.0f && !ispInput;
-            frame.computeDescriptorsDirty |= frame.previewHighlightRecovery != recoveryEnabled;
-            frame.previewHighlightRecovery = recoveryEnabled;
-            if (recoveryEnabled) ensurePreviewRecoveryResources(frame);
-            else if (frame.recovery.pool) destroyPreviewRecoveryResources(frame);
             frame.useSpektraOutput = spektraFilmEnabled != 0 && !photoPeaking;
             if (meter.requestId > 0 && frame.meterPixels == VK_NULL_HANDLE) {
                 makeBuffer(kMeterPixelsSize, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
@@ -1603,8 +1598,6 @@ public:
                 const float linear = 0.0f;
                 std::memcpy(static_cast<uint8_t*>(frame.spektraMapped) + 64, &linear, sizeof(float));
             }
-            previewRecovery = frame.previewHighlightRecovery ? 1.0f : 0.0f;
-            std::memcpy(static_cast<uint8_t*>(frame.spektraMapped) + 128, &previewRecovery, sizeof(float));
             std::memcpy(frame.geometryMapped, &processingGeometry,
                         static_cast<size_t>(kGeometryParametersSize));
             // The DSP remosaics alongside the frame setup below; it reads the camera plane, which stays valid
@@ -1641,7 +1634,7 @@ public:
                     !frame.stabilizedStage.active &&
                     averageCount <= 1 && directSdrValue > 0.5f && !frame.useSpektraOutput &&
                     frame.videoChromaStrength <= 0.001f && frame.shadowStrength <= 0.001f &&
-                    !frame.previewHighlightRecovery && frame.focusStrength <= 0.5f;
+                    frame.focusStrength <= 0.5f;
                 const VkPipeline compact = compactEligible ? compactRecordingPipeline(processedRawKind(frame),
                     rawParameters.layoutInfo[1], rawParameters.layoutInfo[2], frame.textureShading, !lightweightRawPreview(),
                     frame.bayerCells, dcpOffset != 0.0f) : VK_NULL_HANDLE;
@@ -1655,7 +1648,6 @@ public:
                     ? AHardwareBuffer_fromHardwareBuffer(environment, hardwareBufferObject) : nullptr,
                 cameraRawParameters, previewGeometry, ispInput);
             if (frame.shadowStrength > 0.001f) updateShadowDescriptors(frame, true);
-            if (frame.previewHighlightRecovery) updatePreviewRecoveryDescriptors(frame);
 
             uint32_t imageIndex = 0;
             VkResult acquire = VK_SUCCESS;
@@ -2303,6 +2295,9 @@ public:
             frame.pendingRawUpload = {};
             const int32_t croppedCfa = rawParameters.layoutInfo[2] ^ (geometryParameters.rawBounds[0] & 1) ^
                 ((geometryParameters.rawBounds[1] & 1) << 1);
+            if (captureHighlightRecovery_)
+                setHighlightRecoveryFrame(rawParameters, geometryParameters, croppedCfa,
+                    spektraParameters.data());
             ensureAmazePipelines(croppedCfa,
                 processedRawKind(frame) == RawImportKind::Image ? 1u : 0u);
             if (captureColorPipeline_ == VK_NULL_HANDLE) {
@@ -2410,7 +2405,6 @@ public:
                 captureInitialized_ = false;
                 captureSpektraLayoutInitialized_ = false;
                 amazeLayoutsInitialized_ = false;
-                hrLayoutsInitialized_ = false;
                 chromaInitialized_ = false;
             }
             if (device_ != VK_NULL_HANDLE && captureFrame_.fence != VK_NULL_HANDLE &&
@@ -2542,6 +2536,9 @@ public:
             frame.pendingRawUpload = {};
             const int32_t croppedCfa = rawParameters.layoutInfo[2] ^ (geometryParameters.rawBounds[0] & 1) ^
                 ((geometryParameters.rawBounds[1] & 1) << 1);
+            if (captureHighlightRecovery_)
+                setHighlightRecoveryFrame(rawParameters, geometryParameters, croppedCfa,
+                    spektraParameters.data());
             ensureAmazePipelines(croppedCfa, processedRawKind(frame) == RawImportKind::Image ? 1u : 0u);
             if (captureColorPipeline_ == VK_NULL_HANDLE)
                 captureColorPipeline_ = createComputeProgram(kCaptureColorSpirv.data(), kCaptureColorSpirv.size(), nullptr);
@@ -2589,7 +2586,6 @@ public:
                 captureInitialized_ = false;
                 captureSpektraLayoutInitialized_ = false;
                 amazeLayoutsInitialized_ = false;
-                hrLayoutsInitialized_ = false;
                 chromaInitialized_ = false;
             }
             if (device_ != VK_NULL_HANDLE && captureFrame_.fence != VK_NULL_HANDLE &&
@@ -3025,17 +3021,6 @@ private:
         uint32_t fullHeight = 0;
     };
 
-    struct PreviewRecoveryResources {
-        PreviewTexture source;
-        PreviewTexture temporary;
-        PreviewTexture mask;
-        VkBuffer reduction = VK_NULL_HANDLE;
-        VkDeviceMemory reductionMemory = VK_NULL_HANDLE;
-        VkFramebuffer framebuffer = VK_NULL_HANDLE;
-        VkDescriptorPool pool = VK_NULL_HANDLE;
-        std::array<VkDescriptorSet, 2> descriptors{};
-    };
-
     struct RawBufferResources {
         VkBuffer output = VK_NULL_HANDLE;
         VkDeviceMemory memory = VK_NULL_HANDLE;
@@ -3090,8 +3075,6 @@ private:
     struct Frame {
         RawBufferResources remosaic;
         RawBufferResources hotPixels;
-        PreviewRecoveryResources recovery;
-        bool previewHighlightRecovery = false;
         ShadowResources shadows;
         float shadowStrength = 0.0f;
         RawPreviewMetrics metrics;
@@ -3260,10 +3243,9 @@ private:
         // Demosaic passes AmazeLoad to AmazeOutput run per tile.
         AmazeLoad = 0,
         AmazeOutput = 12,
-        AmazeHrSeed = 13,
-        AmazeHrReduce = 14,
-        AmazeRecovery = 15,
-        AmazeStageCount = 16,
+        // Copies the mosaic into the buffer that highlight recovery rebuilds before the demosaic.
+        AmazeHrInput = 13,
+        AmazeStageCount = 14,
     };
 
     enum AmazeInput : size_t {
@@ -5709,32 +5691,24 @@ private:
             {kAmzPass11TexelSpirv.data(), kAmzPass11TexelSpirv.size()},
             {kAmzPass12TexelSpirv.data(), kAmzPass12TexelSpirv.size()},
         }};
-        const std::array<std::array<SpirvView, 3>, AmazeInputCount> recoveryShaders{{
-            {{
-                {kAmazeHrSeedBufferSpirv.data(), kAmazeHrSeedBufferSpirv.size()},
-                {kAmazeHrReduceBufferSpirv.data(), kAmazeHrReduceBufferSpirv.size()},
-                {kAmazeRecoveryBufferSpirv.data(), kAmazeRecoveryBufferSpirv.size()},
-            }},
-            {{
-                {kAmazeHrSeedImageSpirv.data(), kAmazeHrSeedImageSpirv.size()},
-                {kAmazeHrReduceImageSpirv.data(), kAmazeHrReduceImageSpirv.size()},
-                {kAmazeRecoveryImageSpirv.data(), kAmazeRecoveryImageSpirv.size()},
-            }}
+        const std::array<SpirvView, AmazeInputCount> recoveryInputShaders{{
+            {kHrInputBufferSpirv.data(), kHrInputBufferSpirv.size()},
+            {kHrInputImageSpirv.data(), kHrInputImageSpirv.size()},
         }};
         const bool texelReads = amzTexelReads();
         auto shaderFor = [&](size_t stage) -> SpirvView {
             if (stage == AmazeLoad) return loadShaders[input];
             if (stage <= AmazeOutput) return (texelReads ? texelPassShaders : passShaders)[stage - 1];
-            return recoveryShaders[input][stage - AmazeHrSeed];
+            return recoveryInputShaders[input];
         };
         const AmazeWorkgroup workgroup = chooseAmazeWorkgroup();
         const std::array<const char*, AmazeStageCount> stageNames{
             "load", "directional", "lowpass", "chroma rows", "chroma columns", "area green", "weights",
-            "refine", "green", "diagonal chroma", "green chroma", "zipper", "output", "hrseed", "hrreduce", "recovery"};
+            "refine", "green", "diagonal chroma", "green chroma", "zipper", "output", "highlight recovery input"};
         try {
             for (size_t stage = 0; stage < AmazeStageCount; ++stage) {
                 if (pipelines[stage] == VK_NULL_HANDLE &&
-                    (stage < AmazeHrSeed || captureHighlightRecovery_ || includeHighlightRecovery)) {
+                    (stage < AmazeHrInput || captureHighlightRecovery_ || includeHighlightRecovery)) {
                     try {
                         const SpirvView shader = shaderFor(stage);
                         pipelines[stage] = createAmazePipeline(
@@ -7338,48 +7312,78 @@ private:
         amazeLayoutsInitialized_ = false;
     }
 
+    // The 16-bit mosaic that highlight recovery rebuilds: rows padded to a multiple of four samples.
+    uint32_t recoveredMosaicStride() const { return (amazeWidth_ + 3u) & ~3u; }
+
     void ensureHighlightRecoveryResources()
     {
-        if (hrReduceBuffer_ == VK_NULL_HANDLE) {
-            makeBuffer(24, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
-                       VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, hrReduceBuffer_, hrReduceMemory_, nullptr);
+        if (!captureHighlightRecovery_) return;
+        const uint32_t stride = recoveredMosaicStride();
+        {
+            std::lock_guard<std::recursive_mutex> queueLock(queueMutex_);
+            if (!highlightRecoveryCreated_) {
+                if (!highlightRecovery_.create(physicalDevice_, device_, queueFamily_, queue_))
+                    throw std::runtime_error("Highlight recovery failed: " + highlightRecovery_.error());
+                highlightRecoveryCreated_ = true;
+            }
+            if (!highlightRecovery_.prepare(static_cast<int>(stride), static_cast<int>(amazeHeight_)))
+                throw std::runtime_error("Highlight recovery failed: " + highlightRecovery_.error());
         }
-        if (!captureHighlightRecovery_ || hrTmpImage_ != VK_NULL_HANDLE) return;
+        if (recoveredMosaicBuffer_ != VK_NULL_HANDLE) return;
         try {
-            createAmazeImage(amazeWidth_, amazeHeight_, VK_FORMAT_R16G16B16A16_SFLOAT,
-                           hrTmpImage_, hrTmpMemory_, hrTmpView_);
-            createAmazeImage(amazeWidth_, amazeHeight_, VK_FORMAT_R16G16B16A16_SFLOAT,
-                           hrMaskImage_, hrMaskMemory_, hrMaskView_);
+            makeBuffer(static_cast<VkDeviceSize>(stride) * amazeHeight_ * sizeof(uint16_t),
+                       VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
+                       recoveredMosaicBuffer_, recoveredMosaicMemory_, nullptr);
         } catch (...) {
             destroyAmazeResources();
             throw;
         }
-        hrLayoutsInitialized_ = false;
+    }
+
+    // Sensor levels, color layout and white balance of the RAW crop for highlight recovery.
+    void setHighlightRecoveryFrame(const RawParameters& raw, const GeometryParameters& geometry,
+                                   int32_t croppedCfa, const std::byte* colorParameters)
+    {
+        highlightRecoveryFrame_ = {};
+        highlightRecoveryFrame_.width = static_cast<int>(recoveredMosaicStride());
+        highlightRecoveryFrame_.height = static_cast<int>(amazeHeight_);
+        highlightRecoveryFrame_.format = hr::HighlightRecovery::Format::Raw16;
+        // The recovered mosaic is stored with room above the white level, at no more than 13 bits, so
+        // frames kept at a finer scale, such as merged frames, are scaled down like in the copy shader.
+        const float largestWhite = *std::max_element(raw.whiteLevel, raw.whiteLevel + 4);
+        const float scale = std::min(1.0f, 8191.0f / std::max(largestWhite, 1.0f));
+        float white = raw.whiteLevel[0];
+        for (int site = 0; site < 4; ++site) {
+            const int color = site == croppedCfa ? 0 : site == (croppedCfa ^ 3) ? 2 : 1;
+            highlightRecoveryFrame_.cfa[site] = static_cast<uint8_t>(color);
+            const int level = color == 0 ? 0 : color == 2 ? 3 : (((site >> 1) ^ (geometry.rawBounds[1] & 1)) + 1);
+            highlightRecoveryFrame_.black[site] = raw.blackLevel[level] * scale;
+            white = std::min(white, raw.whiteLevel[site]);
+        }
+        highlightRecoveryFrame_.white = white * scale;
+        highlightRecoveryFrame_.clip = 1.0f;
+        float whiteBalance[3]{};
+        std::memcpy(whiteBalance, colorParameters, sizeof(whiteBalance));
+        for (int channel = 0; channel < 3; ++channel)
+            highlightRecoveryFrame_.wb[channel] = std::max(whiteBalance[channel], 0.001f);
     }
 
     void destroyAmazeResources()
     {
-        if (hrReduceBuffer_ != VK_NULL_HANDLE)
-            vkDestroyBuffer(device_, hrReduceBuffer_, nullptr);
-        if (hrReduceMemory_ != VK_NULL_HANDLE)
-            vkFreeMemory(device_, hrReduceMemory_, nullptr);
-        hrReduceBuffer_ = VK_NULL_HANDLE;
-        hrReduceMemory_ = VK_NULL_HANDLE;
-        for (VkImageView view : {
-                 amazeDemosaicView_, hrTmpView_, hrMaskView_}) {
-            if (view != VK_NULL_HANDLE)
-                vkDestroyImageView(device_, view, nullptr);
+        if (recoveredMosaicBuffer_ != VK_NULL_HANDLE) {
+            highlightRecovery_.forget(recoveredMosaicBuffer_);
+            vkDestroyBuffer(device_, recoveredMosaicBuffer_, nullptr);
         }
-        for (VkImage image : {
-                 amazeDemosaicImage_, hrTmpImage_, hrMaskImage_}) {
-            if (image != VK_NULL_HANDLE)
-                vkDestroyImage(device_, image, nullptr);
-        }
-        for (VkDeviceMemory memory : {
-                 amazeDemosaicMemory_, hrTmpMemory_, hrMaskMemory_}) {
-            if (memory != VK_NULL_HANDLE)
-                vkFreeMemory(device_, memory, nullptr);
-        }
+        if (recoveredMosaicMemory_ != VK_NULL_HANDLE)
+            vkFreeMemory(device_, recoveredMosaicMemory_, nullptr);
+        recoveredMosaicBuffer_ = VK_NULL_HANDLE;
+        recoveredMosaicMemory_ = VK_NULL_HANDLE;
+        if (amazeDemosaicView_ != VK_NULL_HANDLE)
+            vkDestroyImageView(device_, amazeDemosaicView_, nullptr);
+        if (amazeDemosaicImage_ != VK_NULL_HANDLE)
+            vkDestroyImage(device_, amazeDemosaicImage_, nullptr);
+        if (amazeDemosaicMemory_ != VK_NULL_HANDLE)
+            vkFreeMemory(device_, amazeDemosaicMemory_, nullptr);
         if (amzWorkView_ != VK_NULL_HANDLE) vkDestroyBufferView(device_, amzWorkView_, nullptr);
         if (amzWorkBuffer_ != VK_NULL_HANDLE) vkDestroyBuffer(device_, amzWorkBuffer_, nullptr);
         if (amzWorkMemory_ != VK_NULL_HANDLE) vkFreeMemory(device_, amzWorkMemory_, nullptr);
@@ -7389,10 +7393,6 @@ private:
         amazeDemosaicImage_ = VK_NULL_HANDLE;
         amazeDemosaicMemory_ = VK_NULL_HANDLE;
         amazeDemosaicView_ = VK_NULL_HANDLE;
-        hrTmpView_ = hrMaskView_ = VK_NULL_HANDLE;
-        hrTmpImage_ = hrMaskImage_ = VK_NULL_HANDLE;
-        hrTmpMemory_ = hrMaskMemory_ = VK_NULL_HANDLE;
-        hrLayoutsInitialized_ = false;
         amazeWidth_ = 0;
         amazeHeight_ = 0;
         amazeLayoutsInitialized_ = false;
@@ -7425,9 +7425,10 @@ private:
         VkDescriptorBufferInfo colorUniform{frame.spektraUniform, 0, kRawColorParametersSize};
         VkDescriptorBufferInfo shadingBuffer{frame.lensShadingBuffer, 0, frame.lensShadingCapacity};
         VkDescriptorBufferInfo geometryUniform{frame.geometryUniform, 0, kGeometryParametersSize};
-        VkDescriptorImageInfo hrMaskStorage{VK_NULL_HANDLE, hrMaskView_, VK_IMAGE_LAYOUT_GENERAL};
-        VkDescriptorImageInfo hrMaskSampled{rawIntegerSampler_, hrMaskView_, VK_IMAGE_LAYOUT_GENERAL};
-        VkDescriptorBufferInfo hrReduce{hrReduceBuffer_, 0, 24};
+        // Without highlight recovery the load pass never reads the recovered mosaic, but its binding
+        // still needs a valid buffer.
+        VkDescriptorBufferInfo recoveredMosaic{
+            recoveredMosaicBuffer_ != VK_NULL_HANDLE ? recoveredMosaicBuffer_ : amzWorkBuffer_, 0, VK_WHOLE_SIZE};
         std::array<VkWriteDescriptorSet, 16> writes{};
         uint32_t writeCount = 0;
         auto& rawWrite = writes[writeCount++];
@@ -7499,24 +7500,13 @@ private:
             write.descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER;
             write.pTexelBufferView = &amzWorkView_;
         }
-        if (stage == AmazeRecovery || stage == AmazeHrReduce)
-            addBuffer(11, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, &hrReduce);
-        if (stage == AmazeHrReduce)
-            addSampled(12, &hrMaskSampled);
-        if (stage == AmazeHrSeed) {
-            auto& write = writes[writeCount++];
-            write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-            write.dstSet = amazeDescriptorSets_[stage];
-            write.dstBinding = 10;
-            write.descriptorCount = 1;
-            write.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
-            write.pImageInfo = &hrMaskStorage;
-        }
+        if (stage == AmazeLoad || stage == AmazeHrInput)
+            addBuffer(11, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, &recoveredMosaic);
         vkUpdateDescriptorSets(device_, writeCount, writes.data(), 0, nullptr);
     }
 
     VkImageView captureDemosaicView() const {
-        return captureHighlightRecovery_ ? hrMaskView_ : amazeDemosaicView_;
+        return amazeDemosaicView_;
     }
 
     void updateAmazeDescriptors(Frame& frame)
@@ -7524,11 +7514,8 @@ private:
         for (size_t stage = AmazeLoad; stage <= AmazeOutput; ++stage)
             updateAmazeDescriptorSet(frame, static_cast<AmazeStage>(stage), amazeDemosaicView_,
                 VK_NULL_HANDLE, VK_NULL_HANDLE, VK_NULL_HANDLE);
-        if (captureHighlightRecovery_) {
-            updateAmazeDescriptorSet(frame, AmazeHrSeed, hrTmpView_, VK_NULL_HANDLE, amazeDemosaicView_, VK_NULL_HANDLE);
-            updateAmazeDescriptorSet(frame, AmazeHrReduce, hrTmpView_, hrTmpView_, amazeDemosaicView_, VK_NULL_HANDLE);
-            updateAmazeDescriptorSet(frame, AmazeRecovery, hrMaskView_, hrTmpView_, amazeDemosaicView_, VK_NULL_HANDLE);
-        }
+        if (captureHighlightRecovery_)
+            updateAmazeDescriptorSet(frame, AmazeHrInput, amazeDemosaicView_, VK_NULL_HANDLE, VK_NULL_HANDLE, VK_NULL_HANDLE);
     }
 
     void updateFrameDescriptors(Frame& frame)
@@ -7590,8 +7577,7 @@ private:
         VkDescriptorBufferInfo rawUniform{
             frame.rawUniform, 0, kRawParametersSize};
         VkDescriptorImageInfo storageImage{
-            VK_NULL_HANDLE, frame.previewHighlightRecovery ? frame.recovery.source.view :
-                frame.shadowStrength > 0.001f ? frame.shadows.source.view : frame.processingView,
+            VK_NULL_HANDLE, frame.shadowStrength > 0.001f ? frame.shadows.source.view : frame.processingView,
             VK_IMAGE_LAYOUT_GENERAL};
         VkDescriptorBufferInfo spektraUniform{
             frame.spektraUniform, 0, kRawColorParametersSize};
@@ -8151,62 +8137,32 @@ private:
         return;
     }
 
+    // Copies the RAW crop into the recovered mosaic and rebuilds its clipped samples there.
     void recordHighlightRecovery(VkCommandBuffer commandBuffer, size_t input,
                                  camera_gpu::ComputeRecorder& recorder)
     {
-        std::array<VkImageMemoryBarrier, 2> images{};
-        for (size_t i = 0; i < images.size(); ++i) {
-            auto& barrier = images[i];
-            barrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
-            barrier.srcAccessMask = hrLayoutsInitialized_ ? VK_ACCESS_SHADER_READ_BIT : 0;
-            barrier.dstAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
-            barrier.oldLayout = hrLayoutsInitialized_ ? VK_IMAGE_LAYOUT_GENERAL : VK_IMAGE_LAYOUT_UNDEFINED;
-            barrier.newLayout = VK_IMAGE_LAYOUT_GENERAL;
-            barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-            barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-            barrier.image = i == 0 ? hrTmpImage_ : hrMaskImage_;
-            barrier.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
-        }
-        VkBufferMemoryBarrier reduction{VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER};
-        reduction.srcAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
-        reduction.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
-        reduction.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-        reduction.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-        reduction.buffer = hrReduceBuffer_;
-        reduction.size = 24;
+        recorder.bindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE,
+            amazePipelines_[amazePipelinePattern_][input][AmazeHrInput]);
+        recorder.bindDescriptors(commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE,
+            amazePipelineLayout_, 0, 1, &amazeDescriptorSets_[AmazeHrInput], 0, nullptr);
+        recorder.dispatch(commandBuffer,
+            (recoveredMosaicStride() / 2u + amazeWorkgroup_.x - 1) / amazeWorkgroup_.x,
+            (amazeHeight_ + amazeWorkgroup_.y - 1) / amazeWorkgroup_.y, 1);
+        VkBufferMemoryBarrier mosaic{VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER};
+        mosaic.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
+        mosaic.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
+        mosaic.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        mosaic.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        mosaic.buffer = recoveredMosaicBuffer_;
+        mosaic.size = VK_WHOLE_SIZE;
         vkCmdPipelineBarrier(commandBuffer, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
-                             VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT,
-                             0, 0, nullptr, 1, &reduction, 2, images.data());
-        hrLayoutsInitialized_ = true;
-        vkCmdFillBuffer(commandBuffer, hrReduceBuffer_, 0, 24, 0);
-        reduction.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
-        reduction.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
-        vkCmdPipelineBarrier(commandBuffer, VK_PIPELINE_STAGE_TRANSFER_BIT,
-                             VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 0, nullptr, 1, &reduction, 0, nullptr);
-        for (AmazeStage stage : {AmazeHrSeed, AmazeHrReduce}) {
-            recorder.bindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE, amazePipelines_[amazePipelinePattern_][input][stage]);
-            recorder.bindDescriptors(commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE,
-                                     amazePipelineLayout_, 0, 1, &amazeDescriptorSets_[stage], 0, nullptr);
-            recorder.dispatch(commandBuffer,
-                              (amazeWidth_ + amazeWorkgroup_.x - 1) / amazeWorkgroup_.x,
-                              (amazeHeight_ + amazeWorkgroup_.y - 1) / amazeWorkgroup_.y, 1);
-            if (stage == AmazeHrSeed) {
-                for (auto& barrier : images) {
-                    barrier.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
-                    barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
-                    barrier.oldLayout = VK_IMAGE_LAYOUT_GENERAL;
-                }
-                vkCmdPipelineBarrier(commandBuffer, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
-                                     VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0,
-                                     0, nullptr, 0, nullptr, 2, images.data());
-            } else {
-                reduction.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
-                reduction.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
-                vkCmdPipelineBarrier(commandBuffer, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
-                                     VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0,
-                                     0, nullptr, 1, &reduction, 0, nullptr);
-            }
-        }
+            VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 0, nullptr, 1, &mosaic, 0, nullptr);
+        highlightRecovery_.record(commandBuffer, highlightRecoveryFrame_, recoveredMosaicBuffer_, 0);
+        if (!highlightRecovery_.error().empty())
+            throw std::runtime_error("Highlight recovery failed: " + highlightRecovery_.error());
+        mosaic.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+        vkCmdPipelineBarrier(commandBuffer, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+            VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 0, nullptr, 1, &mosaic, 0, nullptr);
     }
 
     void recordAmazeStages(VkCommandBuffer commandBuffer, Frame& frame, camera_gpu::ComputeRecorder& recorder)
@@ -8233,6 +8189,7 @@ private:
             static_cast<uint32_t>(initialize.size()), initialize.data());
         amazeLayoutsInitialized_ = true;
         const size_t input = processedRawKind(frame) == RawImportKind::Image ? AmazeImageInput : AmazeBufferInput;
+        if (captureHighlightRecovery_) recordHighlightRecovery(commandBuffer, input, recorder);
         VkMemoryBarrier ready{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
         ready.srcAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
         ready.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
@@ -8256,19 +8213,6 @@ private:
                         VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 1, &ready, 0, nullptr, 0, nullptr);
                 }
             }
-        }
-        if (captureHighlightRecovery_) {
-            recordHighlightRecovery(commandBuffer, input, recorder);
-            vkCmdPipelineBarrier(commandBuffer, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
-                VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 1, &ready, 0, nullptr, 0, nullptr);
-            recorder.bindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE,
-                amazePipelines_[amazePipelinePattern_][input][AmazeRecovery]);
-            recorder.bindDescriptors(commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE,
-                amazePipelineLayout_, 0, 1, &amazeDescriptorSets_[AmazeRecovery], 0, nullptr);
-            recorder.dispatch(commandBuffer, (amazeWidth_ + amazeWorkgroup_.x - 1) / amazeWorkgroup_.x,
-                (amazeHeight_ + amazeWorkgroup_.y - 1) / amazeWorkgroup_.y, 1);
-            vkCmdPipelineBarrier(commandBuffer, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
-                VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 1, &ready, 0, nullptr, 0, nullptr);
         }
     }
 
@@ -8297,167 +8241,6 @@ private:
         float strength, noiseS, noiseO, lumaVarianceGain, quantization;
     };
     static_assert(sizeof(FocusPushConstants) == 28);
-
-    void destroyPreviewRecoveryResources(Frame& frame)
-    {
-        auto& recovery = frame.recovery;
-        if (recovery.pool) vkDestroyDescriptorPool(device_, recovery.pool, nullptr);
-        if (recovery.framebuffer) vkDestroyFramebuffer(device_, recovery.framebuffer, nullptr);
-        destroyPreviewTexture(recovery.source);
-        destroyPreviewTexture(recovery.temporary);
-        destroyPreviewTexture(recovery.mask);
-        if (recovery.reduction) vkDestroyBuffer(device_, recovery.reduction, nullptr);
-        if (recovery.reductionMemory) vkFreeMemory(device_, recovery.reductionMemory, nullptr);
-        recovery = {};
-        frame.computeDescriptorsDirty = true;
-    }
-
-    void ensurePreviewRecoveryPipelines()
-    {
-        if (!previewRecoveryDescriptorLayout_) {
-            std::array<VkDescriptorSetLayoutBinding, 10> bindings{};
-            for (uint32_t binding = 0; binding < bindings.size(); ++binding) {
-                const auto type = binding == 1 || binding == 3 || binding == 6 ? VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER :
-                    binding == 4 || binding == 9 ? VK_DESCRIPTOR_TYPE_STORAGE_BUFFER :
-                    binding == 2 || binding == 8 ? VK_DESCRIPTOR_TYPE_STORAGE_IMAGE : VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-                bindings[binding] = {binding, type, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
-            }
-            VkDescriptorSetLayoutCreateInfo info{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
-            info.bindingCount = bindings.size();
-            info.pBindings = bindings.data();
-            require(vkCreateDescriptorSetLayout(device_, &info, nullptr, &previewRecoveryDescriptorLayout_),
-                "Preview recovery descriptor layout");
-        }
-        if (!previewRecoveryPipelineLayout_) {
-            VkPipelineLayoutCreateInfo info{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
-            info.setLayoutCount = 1;
-            info.pSetLayouts = &previewRecoveryDescriptorLayout_;
-            require(vkCreatePipelineLayout(device_, &info, nullptr, &previewRecoveryPipelineLayout_),
-                "Preview recovery pipeline layout");
-        }
-        if (!previewRecoveryPipelines_[0]) previewRecoveryPipelines_[0] = createComputeProgram(
-            kPreviewHrSeedSpirv.data(), kPreviewHrSeedSpirv.size(), nullptr, previewRecoveryPipelineLayout_);
-        if (!previewRecoveryPipelines_[1]) previewRecoveryPipelines_[1] = createComputeProgram(
-            kPreviewHrReduceSpirv.data(), kPreviewHrReduceSpirv.size(), nullptr, previewRecoveryPipelineLayout_);
-        if (!previewRecoveryPipelines_[2]) previewRecoveryPipelines_[2] = createComputeProgram(
-            kPreviewHrApplySpirv.data(), kPreviewHrApplySpirv.size(), nullptr, previewRecoveryPipelineLayout_);
-    }
-
-    void ensurePreviewRecoveryResources(Frame& frame)
-    {
-        ensurePreviewRecoveryPipelines();
-        auto& recovery = frame.recovery;
-        if (recovery.pool && recovery.source.width == processingWidth_ && recovery.source.height == processingHeight_) return;
-        destroyPreviewRecoveryResources(frame);
-        for (auto* texture : {&recovery.source, &recovery.temporary, &recovery.mask})
-            ensurePreviewTexture(*texture, processingWidth_, processingHeight_, VK_FORMAT_R16G16B16A16_SFLOAT,
-                VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
-                    (texture == &recovery.source && frame.processingFramebuffer ? VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT : 0));
-        if (frame.processingFramebuffer) {
-            VkFramebufferCreateInfo info{VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO};
-            info.renderPass = rawRenderPass_;
-            info.attachmentCount = 1;
-            info.pAttachments = &recovery.source.view;
-            info.width = processingWidth_;
-            info.height = processingHeight_;
-            info.layers = 1;
-            require(vkCreateFramebuffer(device_, &info, nullptr, &recovery.framebuffer), "Preview recovery framebuffer");
-        }
-        makeBuffer(24, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
-            VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, recovery.reduction, recovery.reductionMemory, nullptr);
-        const VkDescriptorPoolSize sizes[] = {
-            {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 6}, {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 4},
-            {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 4}, {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 6}};
-        VkDescriptorPoolCreateInfo pool{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
-        pool.maxSets = 2;
-        pool.poolSizeCount = 4;
-        pool.pPoolSizes = sizes;
-        require(vkCreateDescriptorPool(device_, &pool, nullptr, &recovery.pool), "Preview recovery descriptor pool");
-        const VkDescriptorSetLayout layouts[] = {previewRecoveryDescriptorLayout_, previewRecoveryDescriptorLayout_};
-        VkDescriptorSetAllocateInfo allocate{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
-        allocate.descriptorPool = recovery.pool;
-        allocate.descriptorSetCount = 2;
-        allocate.pSetLayouts = layouts;
-        require(vkAllocateDescriptorSets(device_, &allocate, recovery.descriptors.data()), "Preview recovery descriptors");
-    }
-
-    void updatePreviewRecoveryDescriptors(Frame& frame)
-    {
-        auto& recovery = frame.recovery;
-        const VkDescriptorBufferInfo buffers[] = {
-            {frame.rawUniform, 0, kRawParametersSize}, {frame.spektraUniform, 0, kRawColorParametersSize},
-            {frame.lensShadingBuffer, 0, frame.lensShadingCapacity}, {frame.geometryUniform, 0, kGeometryParametersSize},
-            {recovery.reduction, 0, 24}};
-        for (size_t stage = 0; stage < recovery.descriptors.size(); ++stage) {
-            const VkDescriptorImageInfo images[] = {
-                {sampler_, recovery.source.view, VK_IMAGE_LAYOUT_GENERAL},
-                {VK_NULL_HANDLE, stage == 0 ? recovery.temporary.view :
-                    frame.shadowStrength > 0.001f ? frame.shadows.source.view : frame.processingView, VK_IMAGE_LAYOUT_GENERAL},
-                {sampler_, recovery.temporary.view, VK_IMAGE_LAYOUT_GENERAL},
-                {sampler_, recovery.mask.view, VK_IMAGE_LAYOUT_GENERAL},
-                {VK_NULL_HANDLE, recovery.mask.view, VK_IMAGE_LAYOUT_GENERAL}};
-            std::array<VkWriteDescriptorSet, 10> writes{};
-            size_t buffer = 0, image = 0;
-            for (uint32_t binding = 0; binding < writes.size(); ++binding) {
-                auto& write = writes[binding];
-                write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-                write.dstSet = recovery.descriptors[stage];
-                write.dstBinding = binding;
-                write.descriptorCount = 1;
-                if (binding == 1 || binding == 3 || binding == 4 || binding == 6 || binding == 9) {
-                    write.descriptorType = binding == 4 || binding == 9 ? VK_DESCRIPTOR_TYPE_STORAGE_BUFFER : VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
-                    write.pBufferInfo = &buffers[buffer++];
-                } else {
-                    write.descriptorType = binding == 2 || binding == 8 ? VK_DESCRIPTOR_TYPE_STORAGE_IMAGE : VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-                    write.pImageInfo = &images[image++];
-                }
-            }
-            vkUpdateDescriptorSets(device_, writes.size(), writes.data(), 0, nullptr);
-        }
-    }
-
-    void recordPreviewRecovery(VkCommandBuffer command, Frame& frame)
-    {
-        auto& recovery = frame.recovery;
-        recovery.source.initialized = true;
-        const bool shadows = frame.shadowStrength > 0.001f;
-        const auto prepareImage = [&](VkImage image, bool& initialized) {
-            VkImageMemoryBarrier barrier{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
-            barrier.srcAccessMask = initialized ? VK_ACCESS_SHADER_READ_BIT : 0;
-            barrier.dstAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
-            barrier.oldLayout = initialized ? VK_IMAGE_LAYOUT_GENERAL : VK_IMAGE_LAYOUT_UNDEFINED;
-            barrier.newLayout = VK_IMAGE_LAYOUT_GENERAL;
-            barrier.srcQueueFamilyIndex = barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-            barrier.image = image;
-            barrier.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
-            vkCmdPipelineBarrier(command, initialized ? VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT :
-                VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
-                0, 0, nullptr, 0, nullptr, 1, &barrier);
-            initialized = true;
-        };
-        prepareImage(recovery.temporary.image, recovery.temporary.initialized);
-        prepareImage(recovery.mask.image, recovery.mask.initialized);
-        if (shadows) prepareImage(frame.shadows.source.image, frame.shadows.source.initialized);
-        else prepareImage(frame.processingImage, frame.processingInitialized);
-        vkCmdFillBuffer(command, recovery.reduction, 0, 24, 0);
-        VkMemoryBarrier clear{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
-        clear.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
-        clear.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
-        vkCmdPipelineBarrier(command, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
-            0, 1, &clear, 0, nullptr, 0, nullptr);
-        for (size_t stage = 0; stage < previewRecoveryPipelines_.size(); ++stage) {
-            vkCmdBindPipeline(command, VK_PIPELINE_BIND_POINT_COMPUTE, previewRecoveryPipelines_[stage]);
-            vkCmdBindDescriptorSets(command, VK_PIPELINE_BIND_POINT_COMPUTE, previewRecoveryPipelineLayout_,
-                0, 1, &recovery.descriptors[stage == 2 ? 1 : 0], 0, nullptr);
-            vkCmdDispatch(command, (processingWidth_ + 7) / 8, (processingHeight_ + 7) / 8, 1);
-            VkMemoryBarrier ready{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
-            ready.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
-            ready.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
-            vkCmdPipelineBarrier(command, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
-                VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
-                0, 1, &ready, 0, nullptr, 0, nullptr);
-        }
-    }
 
     void destroyShadowResources(Frame& frame)
     {
@@ -8686,6 +8469,8 @@ private:
     bool prepareAverage(Frame& frame, int64_t group, int index, int count, int64_t revision,
                         const GeometryParameters& geometry, bool lightweight)
     {
+        // A frame that is only measured is processed but not shown, and leaves any average in progress alone.
+        if (count == 0) return false;
         if (count <= 1) { averageLastIndex_ = -1; return true; }
         // Each capture is already warped into its stabilized output coordinates.
         // Motion changes between captures must not discard the average in progress.
@@ -9009,7 +8794,7 @@ private:
         const VkDescriptorBufferInfo geometry{frame.geometryUniform, 0, kGeometryParametersSize};
         const VkDescriptorImageInfo sourceStorage{VK_NULL_HANDLE, stage.source.view, VK_IMAGE_LAYOUT_GENERAL};
         const VkDescriptorImageInfo sourceSampled{sampler_, stage.source.view, VK_IMAGE_LAYOUT_GENERAL};
-        const VkDescriptorImageInfo output{VK_NULL_HANDLE, frame.previewHighlightRecovery ? frame.recovery.source.view :
+        const VkDescriptorImageInfo output{VK_NULL_HANDLE,
             frame.shadowStrength > 0.001f ? frame.shadows.source.view : frame.processingView, VK_IMAGE_LAYOUT_GENERAL};
         const VkDescriptorImageInfo grid{VK_NULL_HANDLE, stage.grid.view, VK_IMAGE_LAYOUT_GENERAL};
         std::array<VkWriteDescriptorSet, 7> writes{};
@@ -10328,11 +10113,8 @@ private:
         recordPreviewTextureUpload(frame.rawCommandBuffer, previewFallbackTexture_);
         if (frame.textureShading) recordPreviewTextureUpload(frame.rawCommandBuffer, frame.lensTexture);
         const bool shadows = frame.shadowStrength > 0.001f;
-        const bool recovery = frame.previewHighlightRecovery;
-        const bool rawInitialized = recovery ? frame.recovery.source.initialized :
-            shadows ? frame.shadows.source.initialized : frame.processingInitialized;
-        const VkImage rawOutput = recovery ? frame.recovery.source.image :
-            shadows ? frame.shadows.source.image : frame.processingImage;
+        const bool rawInitialized = shadows ? frame.shadows.source.initialized : frame.processingInitialized;
+        const VkImage rawOutput = shadows ? frame.shadows.source.image : frame.processingImage;
         VkImageMemoryBarrier toGeneral{
             VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
         toGeneral.srcAccessMask = rawInitialized
@@ -10423,8 +10205,7 @@ private:
         if (frame.rasterRaw) {
             VkRenderPassBeginInfo render{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
             render.renderPass = rawRenderPass_;
-            render.framebuffer = recovery ? frame.recovery.framebuffer :
-                shadows ? frame.shadows.framebuffer : frame.processingFramebuffer;
+            render.framebuffer = shadows ? frame.shadows.framebuffer : frame.processingFramebuffer;
             render.renderArea.extent = {processingWidth_, processingHeight_};
             vkCmdBeginRenderPass(frame.rawCommandBuffer, &render, VK_SUBPASS_CONTENTS_INLINE);
             VkViewport viewport{0.0f, 0.0f, static_cast<float>(processingWidth_),
@@ -10480,8 +10261,6 @@ private:
             VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
             0, 0, nullptr, 0, nullptr,
             1, &sourceReady);
-
-        if (recovery) recordPreviewRecovery(frame.rawCommandBuffer, frame);
 
         if (shadows) {
             frame.shadows.source.initialized = true;
@@ -10876,8 +10655,6 @@ private:
             destroyPreviewTexture(frame.videoChromaOutput);
             destroyPreviewTexture(frame.videoChromaTemporary);
             destroyStabilizedStage(frame);
-            destroyPreviewRecoveryResources(frame);
-            frame.previewHighlightRecovery = false;
             destroyShadowResources(frame);
             destroyPreviewTexture(frame.focusIntermediate);
             destroyPreviewTexture(frame.focusOutput);
@@ -10986,14 +10763,6 @@ private:
         destroyProcessingImages();
         destroyAmazeResources();
         destroyCaptureResources();
-        for (auto& pipeline : previewRecoveryPipelines_) {
-            if (pipeline) vkDestroyPipeline(device_, pipeline, nullptr);
-            pipeline = VK_NULL_HANDLE;
-        }
-        if (previewRecoveryPipelineLayout_) vkDestroyPipelineLayout(device_, previewRecoveryPipelineLayout_, nullptr);
-        previewRecoveryPipelineLayout_ = VK_NULL_HANDLE;
-        if (previewRecoveryDescriptorLayout_) vkDestroyDescriptorSetLayout(device_, previewRecoveryDescriptorLayout_, nullptr);
-        previewRecoveryDescriptorLayout_ = VK_NULL_HANDLE;
         for (auto& pipeline : shadowPipelines_) {
             if (pipeline) vkDestroyPipeline(device_, pipeline, nullptr);
             pipeline = VK_NULL_HANDLE;
@@ -11135,6 +10904,8 @@ private:
         if (chromaDescriptorLayout_) vkDestroyDescriptorSetLayout(device_, chromaDescriptorLayout_, nullptr);
         chromaDescriptorLayout_ = VK_NULL_HANDLE;
         destroyAmazePipelines();
+        highlightRecovery_.destroy();
+        highlightRecoveryCreated_ = false;
         if (amazePipelineLayout_ != VK_NULL_HANDLE)
             vkDestroyPipelineLayout(device_, amazePipelineLayout_, nullptr);
         if (amazeDescriptorPool_ != VK_NULL_HANDLE)
@@ -11429,9 +11200,6 @@ private:
     std::array<VkPipelineLayout, 2> shadowPipelineLayouts_{};
     std::array<VkPipeline, 2> shadowPipelines_{};
     VkPipeline shadowColorPipeline_ = VK_NULL_HANDLE;
-    VkDescriptorSetLayout previewRecoveryDescriptorLayout_ = VK_NULL_HANDLE;
-    VkPipelineLayout previewRecoveryPipelineLayout_ = VK_NULL_HANDLE;
-    std::array<VkPipeline, 3> previewRecoveryPipelines_{};
     std::array<VkPipeline, 1536> previewRasterPipelines_{};
     std::array<bool, 1536> previewRasterRejected_{};
     std::array<VkPipeline, 54> remosaicPipelines_{};
@@ -11545,15 +11313,11 @@ private:
     uint32_t amazeHeight_ = 0;
     bool amazeLayoutsInitialized_ = false;
     bool captureHighlightRecovery_ = false;
-    bool hrLayoutsInitialized_ = false;
-    VkImage hrTmpImage_ = VK_NULL_HANDLE;
-    VkDeviceMemory hrTmpMemory_ = VK_NULL_HANDLE;
-    VkImageView hrTmpView_ = VK_NULL_HANDLE;
-    VkImage hrMaskImage_ = VK_NULL_HANDLE;
-    VkDeviceMemory hrMaskMemory_ = VK_NULL_HANDLE;
-    VkImageView hrMaskView_ = VK_NULL_HANDLE;
-    VkBuffer hrReduceBuffer_ = VK_NULL_HANDLE;
-    VkDeviceMemory hrReduceMemory_ = VK_NULL_HANDLE;
+    hr::HighlightRecovery highlightRecovery_;
+    bool highlightRecoveryCreated_ = false;
+    hr::HighlightRecovery::Frame highlightRecoveryFrame_;
+    VkBuffer recoveredMosaicBuffer_ = VK_NULL_HANDLE;
+    VkDeviceMemory recoveredMosaicMemory_ = VK_NULL_HANDLE;
     VkImage captureReadbackImage_ = VK_NULL_HANDLE;
     VkDeviceMemory captureReadbackMemory_ = VK_NULL_HANDLE;
     VkBuffer captureStaging_ = VK_NULL_HANDLE;

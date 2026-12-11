@@ -23,7 +23,7 @@ internal fun RawEdgeCropEditor(initial: RawEdgeCrop, size: Size2d, onChange: (Ra
     var bottom by rememberSaveable { mutableStateOf(initial.bottom.toString()) }
     val numbers = listOf(left, right, top, bottom).map { if (it.isBlank()) 0 else it.toIntOrNull() }
     val parsed = if (numbers.all { it != null }) RawEdgeCrop(enabled, numbers[0]!!, numbers[1]!!, numbers[2]!!, numbers[3]!!,
-        initial.centerFactor) else null
+        initial.centerFactor, initial.desqueeze) else null
     val valid = parsed?.isValid(size) == true
     val maximum = minOf(RawEdgeCrop.MAX_EDGE_PIXELS, maxOf(size.width, size.height) - 2)
     val selected = if (!enabled) (parsed?.takeIf { it.isValid(size) } ?: initial).copy(enabled = false) else parsed?.takeIf { valid }

@@ -146,6 +146,8 @@ public final class Camera2RawSession implements AutoCloseable {
         public final boolean manualWhiteBalanceSupported;
         public final boolean autoWhiteBalance;
         public final Integer whiteBalanceTemperatureKelvin;
+        /** Green-magenta shift, positive toward magenta. Read from the camera while automatic. */
+        public final Integer whiteBalanceTint;
         public final Float whiteBalanceRedGain;
         public final Float whiteBalanceGreenGain;
         public final Float whiteBalanceBlueGain;
@@ -158,7 +160,7 @@ public final class Camera2RawSession implements AutoCloseable {
                      float minimumFocusDistance, float hyperfocalDistance,
                      boolean autoFocus, float focusDistance,
                      boolean manualWhiteBalanceSupported, boolean autoWhiteBalance,
-                     Integer whiteBalanceTemperatureKelvin,
+                     Integer whiteBalanceTemperatureKelvin, Integer whiteBalanceTint,
                      Float whiteBalanceRedGain, Float whiteBalanceGreenGain,
                      Float whiteBalanceBlueGain, boolean flashAvailable, FlashMode flashMode,
                      boolean externalAutoExposure, int isoReportedMax, int focusDistanceCalibration) {
@@ -188,6 +190,7 @@ public final class Camera2RawSession implements AutoCloseable {
             this.manualWhiteBalanceSupported = manualWhiteBalanceSupported;
             this.autoWhiteBalance = autoWhiteBalance;
             this.whiteBalanceTemperatureKelvin = whiteBalanceTemperatureKelvin;
+            this.whiteBalanceTint = whiteBalanceTint;
             this.whiteBalanceRedGain = whiteBalanceRedGain;
             this.whiteBalanceGreenGain = whiteBalanceGreenGain;
             this.whiteBalanceBlueGain = whiteBalanceBlueGain;
@@ -432,6 +435,7 @@ public final class Camera2RawSession implements AutoCloseable {
     private boolean manualWhiteBalanceSupported;
     private boolean autoWhiteBalance = true;
     private Integer whiteBalanceTemperatureKelvin;
+    private Integer whiteBalanceTint;
     private Float whiteBalanceRedGain;
     private Float whiteBalanceGreenGain;
     private Float whiteBalanceBlueGain;
@@ -906,6 +910,7 @@ public final class Camera2RawSession implements AutoCloseable {
             lockedWhiteBalanceNeutral = null;
             captureWhiteBalanceLock = false;
             whiteBalanceTemperatureKelvin = null;
+            whiteBalanceTint = null;
             whiteBalanceRedGain = null;
             whiteBalanceGreenGain = null;
             whiteBalanceBlueGain = null;
@@ -913,6 +918,7 @@ public final class Camera2RawSession implements AutoCloseable {
         });
     }
 
+    /** Sets a manual temperature. Coming from automatic, the tint the camera chose is kept. */
     public synchronized boolean setWhiteBalanceTemperatureKelvin(int value) {
         int temperature = clamp(value, MIN_WHITE_BALANCE_KELVIN, MAX_WHITE_BALANCE_KELVIN);
         if (!manualWhiteBalanceSupported || sensorMetadata == null
@@ -920,10 +926,37 @@ public final class Camera2RawSession implements AutoCloseable {
                         temperature, sensorMetadata.colorCalibration) == null) return false;
         Handler handler = cameraHandler;
         return handler != null && handler.post(() -> {
+            int tint = whiteBalanceTint != null ? whiteBalanceTint : 0;
+            if (sensorMetadata == null || WhiteBalanceTemperature.cameraNeutralForTemperature(
+                    temperature, tint, sensorMetadata.colorCalibration) == null) tint = 0;
             autoWhiteBalance = false;
             lockedWhiteBalanceNeutral = null;
             captureWhiteBalanceLock = false;
             whiteBalanceTemperatureKelvin = temperature;
+            whiteBalanceTint = tint;
+            whiteBalanceRedGain = null;
+            whiteBalanceGreenGain = null;
+            whiteBalanceBlueGain = null;
+            applyControlUpdate();
+        });
+    }
+
+    /** Sets a manual tint. Coming from automatic, the temperature the camera chose is kept. */
+    public synchronized boolean setWhiteBalanceTint(int value) {
+        int tint = clamp(value, WhiteBalanceTemperature.MIN_TINT, WhiteBalanceTemperature.MAX_TINT);
+        if (!manualWhiteBalanceSupported || sensorMetadata == null) return false;
+        Handler handler = cameraHandler;
+        return handler != null && handler.post(() -> {
+            Integer current = whiteBalanceTemperatureKelvin;
+            int temperature = clamp(current != null ? current : 5000,
+                    MIN_WHITE_BALANCE_KELVIN, MAX_WHITE_BALANCE_KELVIN);
+            if (sensorMetadata == null || WhiteBalanceTemperature.cameraNeutralForTemperature(
+                    temperature, tint, sensorMetadata.colorCalibration) == null) return;
+            autoWhiteBalance = false;
+            lockedWhiteBalanceNeutral = null;
+            captureWhiteBalanceLock = false;
+            whiteBalanceTemperatureKelvin = temperature;
+            whiteBalanceTint = tint;
             whiteBalanceRedGain = null;
             whiteBalanceGreenGain = null;
             whiteBalanceBlueGain = null;
@@ -2861,6 +2894,8 @@ public final class Camera2RawSession implements AutoCloseable {
             autoWhiteBalance = false;
             whiteBalanceTemperatureKelvin = clamp(saved.whiteBalanceTemperatureKelvin,
                     MIN_WHITE_BALANCE_KELVIN, MAX_WHITE_BALANCE_KELVIN);
+            whiteBalanceTint = saved.whiteBalanceTint == null ? 0 : clamp(saved.whiteBalanceTint,
+                    WhiteBalanceTemperature.MIN_TINT, WhiteBalanceTemperature.MAX_TINT);
         }
     }
 
@@ -3199,6 +3234,7 @@ public final class Camera2RawSession implements AutoCloseable {
             whiteBalanceGreenGain = null;
             whiteBalanceBlueGain = null;
             whiteBalanceTemperatureKelvin = null;
+            whiteBalanceTint = null;
             if (gains != null) {
                 float green = (gains.getGreenEven() + gains.getGreenOdd()) * 0.5f;
                 if (Float.isFinite(gains.getRed()) && gains.getRed() > 0f
@@ -3209,8 +3245,12 @@ public final class Camera2RawSession implements AutoCloseable {
                     whiteBalanceBlueGain = gains.getBlue();
                     ColorCalibration calibration = sensorMetadata == null
                             ? null : sensorMetadata.colorCalibration;
-                    whiteBalanceTemperatureKelvin = WhiteBalanceTemperature.fromCamera2Gains(
+                    int[] measured = WhiteBalanceTemperature.temperatureAndTintFromCamera2Gains(
                             gains.getRed(), green, gains.getBlue(), calibration);
+                    if (measured != null) {
+                        whiteBalanceTemperatureKelvin = measured[0];
+                        whiteBalanceTint = measured[1];
+                    }
                 }
             }
         }
@@ -3453,7 +3493,7 @@ public final class Camera2RawSession implements AutoCloseable {
                     exposureTimeMinNs, exposureTimeMaxNs, autoExposure, iso, exposureTimeNs, longShutter.pendingExposureTimeNs(),
                     manualFocusSupported, minimumFocusDistance, hyperfocalDistance,
                     autoFocus, focusDistance, manualWhiteBalanceSupported,
-                    autoWhiteBalance, whiteBalanceTemperatureKelvin,
+                    autoWhiteBalance, whiteBalanceTemperatureKelvin, whiteBalanceTint,
                     whiteBalanceRedGain, whiteBalanceGreenGain, whiteBalanceBlueGain, flashAvailable, flashMode,
                     externalAutoExposure, isoReportedMax, focusDistanceCalibration));
         } catch (RuntimeException ignored) { }
@@ -3465,8 +3505,9 @@ public final class Camera2RawSession implements AutoCloseable {
         if (temperature == null) {
             throw new IllegalStateException("Manual white balance temperature is unavailable");
         }
+        Integer tint = whiteBalanceTint;
         return Objects.requireNonNull(WhiteBalanceTemperature.cameraNeutralForTemperature(
-                temperature, Objects.requireNonNull(sensorMetadata).colorCalibration),
+                temperature, tint == null ? 0 : tint, Objects.requireNonNull(sensorMetadata).colorCalibration),
                 "Sensor calibration cannot represent the selected white balance");
     }
 

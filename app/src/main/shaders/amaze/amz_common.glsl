@@ -195,11 +195,3 @@ float fromDomain(float v) {
     return v < 0.0 ? -l : l;
 }
 
-// With highlight recovery the mosaic arrives without white balance; the
-// demosaic runs white balanced (green = 1) and returns to camera levels.
-bool amzUnbalancedInput() { return rawColor.reserved0.w > 0.5; }
-vec3 amzBalance() {
-    if (!amzUnbalancedInput()) return vec3(1.0);
-    vec3 wb = max(rawColor.whiteBalanceExposure.xyz, vec3(1e-3));
-    return wb / wb.g;
-}

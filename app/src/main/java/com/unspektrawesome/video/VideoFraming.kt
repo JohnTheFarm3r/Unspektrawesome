@@ -10,6 +10,7 @@ import com.unspektrawesome.capture.PixelCrop
 import com.unspektrawesome.settings.RawEdgeCrop
 import com.unspektrawesome.capture.FrameGeometrySnapshot
 import com.unspektrawesome.capture.NormalizedRect
+import kotlin.math.roundToInt
 
 internal object VideoFraming {
     fun source(sensor: SensorMetadata, output: RawOutput, transform: CaptureTransform,
@@ -25,7 +26,8 @@ internal object VideoFraming {
             FrameGeometrySnapshot.createForPhotoCrop(sensor, output, transform, crop, rawEdgeCrop = edges)
     }
 
-    fun retainedSize(geometry: FrameGeometrySnapshot): Size2d = geometry.cropPixels.let {
+    // With an anamorphic lens the video keeps the sensor area's width and becomes less tall.
+    fun retainedSize(geometry: FrameGeometrySnapshot): Size2d = geometry.cropPixels.let { geometry.narrowed(it.width, it.height) }.let {
         Size2d(maxOf(it.width, it.height), minOf(it.width, it.height))
     }
 
@@ -37,23 +39,31 @@ internal object VideoFraming {
         return if (width >= 2 && height >= 2) Size2d(width, height) else null
     }
 
-    fun sourceSize(geometry: FrameGeometrySnapshot, encodedSize: Size2d): Size2d =
-        if (geometry.cropPixels.width < geometry.cropPixels.height) Size2d(encodedSize.height, encodedSize.width)
-        else encodedSize
+    /** The encoded size turned to the sensor's orientation. */
+    fun sourceSize(geometry: FrameGeometrySnapshot, encodedSize: Size2d): Size2d {
+        val frame = geometry.cropPixels.let { geometry.narrowed(it.width, it.height) }
+        return if (frame.width < frame.height) Size2d(encodedSize.height, encodedSize.width) else encodedSize
+    }
 
     fun fits(geometry: FrameGeometrySnapshot, encodedSize: Size2d): Boolean {
         val size = sourceSize(geometry, encodedSize)
-        return size.width <= geometry.cropPixels.width && size.height <= geometry.cropPixels.height
+        val frame = geometry.cropPixels.let { geometry.narrowed(it.width, it.height) }
+        return size.width <= frame.width && size.height <= frame.height
     }
 
     fun recording(geometry: FrameGeometrySnapshot, encodedSize: Size2d,
         downscale: VideoDownscale = VideoDownscale.FULL): FrameGeometrySnapshot {
         val size = sourceSize(geometry, encodedSize)
         require(fits(geometry, encodedSize))
-        return if (downscale == VideoDownscale.FULL) cropped(geometry, size) else geometry.atSize(size)
+        if (downscale != VideoDownscale.FULL) return geometry.atSize(size)
+        // The sensor area that the encoded frame shows, taller than the frame with an anamorphic lens.
+        val area = if (geometry.desqueeze == 1f) size else Size2d(size.width,
+            minOf(geometry.cropPixels.height, (size.height * geometry.desqueeze.toDouble()).roundToInt() and -2))
+        return cropped(geometry, area, size)
     }
 
-    private fun cropped(frame: FrameGeometrySnapshot, size: Size2d): FrameGeometrySnapshot {
+    private fun cropped(frame: FrameGeometrySnapshot, size: Size2d,
+        output: Size2d = frame.narrowed(size.width, size.height)): FrameGeometrySnapshot {
         val before = frame.cropPixels
         require(size.width <= before.width && size.height <= before.height)
         val pixels = PixelCrop(before.left + ((before.width - size.width) / 2 and -2),
@@ -71,7 +81,7 @@ internal object VideoFraming {
             .coerceIn(active.top, active.top + (active.height - height))
         return frame.copy(sourceCrop = crop, cropPixels = pixels,
             activeArray = NormalizedRect(left, top, width, height),
-            targetViewport = frame.transform.outputSize(size), outputSize = frame.transform.outputSize(size))
+            targetViewport = frame.transform.outputSize(output), outputSize = frame.transform.outputSize(output))
     }
 
     fun stabilized(frame: FrameGeometrySnapshot, ratio: Float): FrameGeometrySnapshot {

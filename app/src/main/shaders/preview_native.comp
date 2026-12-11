@@ -76,7 +76,7 @@ void nativePixel(ivec2 source, ivec2 center, vec4 shading, float value, vec4 axi
 #ifdef UNSPEKTRA_MHC_PREFILTER
     vec3 processed = rawRgb;
 #else
-    vec3 processed = rawColor.reserved1.w > 0.001 || rawColor.geometryControls.x > 0.5 ? rawRgb :
+    vec3 processed = rawColor.reserved1.w > 0.001 ? rawRgb :
         rawColorProcessWithShading(rawRgb, shading, true);
 #endif
 #ifdef UNSPEKTRA_MHC_PREFILTER

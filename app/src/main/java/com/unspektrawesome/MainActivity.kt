@@ -369,6 +369,7 @@ open class MainActivity : ComponentActivity() {
                 cameraPreferences,
                 rawImportCapabilities,
                 videoState.enabled,
+                panoramaState.enabled,
             ) {
                 selectedCamera?.let { camera ->
                     runCatching {
@@ -385,7 +386,7 @@ open class MainActivity : ComponentActivity() {
                         val oriented = FrameGeometrySnapshot.createForPhotoCrop(camera.sensorMetadata,
                             effectivePreferences.rawLayoutOverride().output(plan.acquisitionOutput), transform,
                             if (videoState.enabled) effectivePreferences.videoCrop else effectivePreferences.photoCrop,
-                            rawEdgeCrop = cameraPreferences.rawEdgeCrop()).outputSize
+                            rawEdgeCrop = cameraPreferences.rawEdgeCrop(panoramaState.enabled)).outputSize
                         oriented.width.toFloat() / oriented.height
                     }.getOrNull()
                 } ?: DEFAULT_VIEWFINDER_ASPECT_RATIO
@@ -409,6 +410,7 @@ open class MainActivity : ComponentActivity() {
                 if (granted) discoverCameras() else status = "Camera permission denied"
             }
             val viewfinderSpektraEnabled by previewController.viewfinderSpektraEnabled.collectAsState()
+            val viewfinderRawPreview by previewController.viewfinderRawPreview.collectAsState()
             val locationStatus by cameraLocation.status.collectAsState()
             var locationAsked by rememberSaveable { mutableStateOf(false) }
             val locationPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
@@ -471,7 +473,7 @@ open class MainActivity : ComponentActivity() {
                             effectivePreferences.rawLayoutOverride().output(plan.acquisitionOutput),
                             CaptureGeometry.transform(camera.sensorMetadata.orientationDegrees,
                             CameraOrientation.displayRotation(deviceOrientationDegrees), camera.facing), crop,
-                            rawEdgeCrop = cameraPreferences.rawEdgeCrop())
+                            rawEdgeCrop = cameraPreferences.rawEdgeCrop(panoramaState.enabled))
                         if (videoState.enabled) {
                             val retained = if (videoState.liveStabilization)
                                 VideoFraming.stabilized(source, videoState.stabilizationSettings.cropRatio) else source
@@ -525,6 +527,8 @@ open class MainActivity : ComponentActivity() {
                     spektraAeFeedbackId = spektraAeFeedbackId,
                     viewfinderSpektraEnabled = viewfinderSpektraEnabled,
                     onViewfinderSpektraChanged = previewController::setViewfinderSpektraEnabled,
+                    viewfinderRawPreview = viewfinderRawPreview,
+                    onViewfinderRawPreviewChanged = previewController::setViewfinderRawPreview,
                     hasCameraPermission = hasCameraPermission(),
                     onRequestCameraPermission = {
                         permissionLauncher.launch(Manifest.permission.CAMERA)
@@ -634,6 +638,7 @@ open class MainActivity : ComponentActivity() {
                     onAutoWhiteBalance = previewController::setAutoWhiteBalance,
                     onWhiteBalanceTemperatureChanged =
                         previewController::setWhiteBalanceTemperatureKelvin,
+                    onWhiteBalanceTintChanged = previewController::setWhiteBalanceTint,
                     viewfinder = {
                         AndroidView(
                             factory = { previewView },

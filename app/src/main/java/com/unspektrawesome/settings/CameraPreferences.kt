@@ -99,6 +99,8 @@ data class CameraPreferences(
     val uiOrientation: UiOrientation = UiOrientation.AUTOMATIC,
     val maxBrightness: Boolean = false,
     val extendTallCropPreview: Boolean = true,
+    /** Rounds the viewfinder's corners and leaves a small margin at its sides. */
+    val roundedViewfinder: Boolean = false,
     /** Puts a button for the front camera where the settings button sits beside the shutter. */
     val selfieButton: Boolean = false,
     val controlOpacity: Float = DEFAULT_CONTROL_OPACITY,
@@ -281,6 +283,7 @@ class CameraPreferencesStore(context: Context) {
             } ?: UiOrientation.AUTOMATIC,
             maxBrightness = preferences.getBoolean("max_brightness", false),
             extendTallCropPreview = preferences.getBoolean("extend_tall_crop_preview", true),
+            roundedViewfinder = preferences.getBoolean("rounded_viewfinder", false),
             selfieButton = preferences.getBoolean("selfie_button", false),
             controlOpacity = normalizeControlOpacity(preferences.getFloat("control_opacity", DEFAULT_CONTROL_OPACITY)),
             expandedPreviewSliders = preferences.getStringSet("expanded_preview_sliders", emptySet()).orEmpty()
@@ -396,6 +399,7 @@ class CameraPreferencesStore(context: Context) {
             .putString("ui_orientation", value.uiOrientation.name)
             .putBoolean("max_brightness", value.maxBrightness)
             .putBoolean("extend_tall_crop_preview", value.extendTallCropPreview)
+            .putBoolean("rounded_viewfinder", value.roundedViewfinder)
             .putBoolean("selfie_button", value.selfieButton)
             .putFloat("control_opacity", normalizeControlOpacity(value.controlOpacity))
             .putStringSet("expanded_preview_sliders", value.expandedPreviewSliders.map { it.name }.toSet())

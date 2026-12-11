@@ -1,0 +1,35 @@
+#version 450
+#extension GL_EXT_control_flow_attributes : require
+// Pass 2a: two pyramid levels at once without shared memory. Every thread
+// reads 4x4 texels of the source level and writes the 2x2 texels above them
+// and the one texel above those.
+#include "hr_common.glsl"
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(binding = 7) uniform sampler2D pyramid; // source level, pc.misc.y
+layout(binding = 3, rgba16f) writeonly uniform image2D lv1;
+layout(binding = 4, rgba16f) writeonly uniform image2D lv2;
+
+void main() {
+    const ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    const ivec2 size2 = imageSize(lv2);
+    if (p.x >= size2.x || p.y >= size2.y) return;
+    const int src = pc.misc.y;
+    const ivec2 srcSize = textureSize(pyramid, src);
+    vec4 t[16];
+    [[unroll]] for (int y = 0; y < 4; ++y)
+        [[unroll]] for (int x = 0; x < 4; ++x) {
+            ivec2 s = p * 4 + ivec2(x, y);
+            t[y * 4 + x] = all(lessThan(s, srcSize)) ? texelFetch(pyramid, s, src) : vec4(0.0);
+        }
+    vec4 a = merge4(t[0], t[1], t[4], t[5]);
+    vec4 b = merge4(t[2], t[3], t[6], t[7]);
+    vec4 c = merge4(t[8], t[9], t[12], t[13]);
+    vec4 d = merge4(t[10], t[11], t[14], t[15]);
+    imageStore(lv1, p * 2, a);
+    imageStore(lv1, p * 2 + ivec2(1, 0), b);
+    imageStore(lv1, p * 2 + ivec2(0, 1), c);
+    imageStore(lv1, p * 2 + ivec2(1, 1), d);
+    imageStore(lv2, p, merge4(a, b, c, d));
+}

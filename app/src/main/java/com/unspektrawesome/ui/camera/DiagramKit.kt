@@ -238,6 +238,11 @@ internal class DiagramPen(val scope: DrawScope) {
         scope.drawCircle(color, r.px(), Offset(cx.px(), cy.px()), style = Stroke(stroke.px(), pathEffect = dash(dashed)))
     }
 
+    fun oval(cx: Dp, cy: Dp, rx: Dp, ry: Dp, color: Color = Diagram.Ink, stroke: Dp = 1.5.dp, dashed: Boolean = false) {
+        scope.drawOval(color, Offset((cx - rx).px(), (cy - ry).px()), Size((rx * 2).px(), (ry * 2).px()),
+            style = Stroke(stroke.px(), pathEffect = dash(dashed)))
+    }
+
     fun dot(cx: Dp, cy: Dp, r: Dp = 3.dp, color: Color = CameraColors.Accent) =
         scope.drawCircle(color, r.px(), Offset(cx.px(), cy.px()))
 

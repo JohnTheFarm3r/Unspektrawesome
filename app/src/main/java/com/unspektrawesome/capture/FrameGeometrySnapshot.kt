@@ -53,17 +53,29 @@ data class FrameGeometrySnapshot(
     val outputSize: Size2d,
     val calibrationArray: NormalizedRect = activeArray,
     val rawBounds: Rect2d = Rect2d(0, 0, sourceSize.width, sourceSize.height),
+    // How much wider than tall each output pixel covers on the sensor: an anamorphic lens squeezes the picture
+    // along the sensor's long side, and the output stretches it back. 1 for ordinary lenses.
+    val desqueeze: Float = 1f,
 ) {
     val targetAspect: Float = targetViewport.width.toFloat() / targetViewport.height.toFloat()
 
-    val cropAspect: Float get() = transform.outputSize(Size2d(cropPixels.width, cropPixels.height)).let {
-        it.width.toFloat() / it.height
+    val cropAspect: Float get() {
+        val aspect = cropPixels.width * desqueeze / cropPixels.height
+        return if (transform.swapsAxes) 1f / aspect else aspect
     }
 
     val activeAspect: Float get() {
-        val aspect = activeArray.width * sourceSize.width / (activeArray.height * sourceSize.height)
+        val aspect = activeArray.width * sourceSize.width * desqueeze / (activeArray.height * sourceSize.height)
         return if (transform.swapsAxes) 1f / aspect else aspect
     }
+
+    /** A sensor area at full height, stretched to its true width. Used for photos and the viewfinder. */
+    fun stretched(width: Int, height: Int): Size2d =
+        if (desqueeze == 1f) Size2d(width, height) else Size2d(evenFloor(width * desqueeze.toDouble()).coerceAtLeast(2), height)
+
+    /** A sensor area at full width, made less tall instead. Used for video, whose width the encoder limits. */
+    fun narrowed(width: Int, height: Int): Size2d =
+        if (desqueeze == 1f) Size2d(width, height) else Size2d(width, evenFloor(height / desqueeze.toDouble()).coerceAtLeast(2))
 
     fun atSize(size: Size2d, cropToPixels: Boolean = false): FrameGeometrySnapshot {
         require(size.width in 2..cropPixels.width && size.height in 2..cropPixels.height)
@@ -82,7 +94,7 @@ data class FrameGeometrySnapshot(
     }
 
     fun limitedTo(processingLimit: Size2d): FrameGeometrySnapshot =
-        copy(outputSize = transform.outputSize(fitWithin(cropPixels, processingLimit)))
+        copy(outputSize = transform.outputSize(fitWithin(stretched(cropPixels.width, cropPixels.height), processingLimit)))
 
     fun covering(other: FrameGeometrySnapshot, processingLimit: Size2d): FrameGeometrySnapshot {
         require(sourceSize == other.sourceSize && activeArray == other.activeArray && transform == other.transform &&
@@ -93,8 +105,8 @@ data class FrameGeometrySnapshot(
         val bottom = maxOf(cropPixels.top + cropPixels.height, other.cropPixels.top + other.cropPixels.height)
         val crop = PixelCrop(left, top, right - left, bottom - top)
         return copy(sourceCrop = crop.normalized(sourceSize), cropPixels = crop,
-            targetViewport = transform.outputSize(Size2d(crop.width, crop.height)),
-            outputSize = transform.outputSize(fitWithin(crop, processingLimit)))
+            targetViewport = transform.outputSize(stretched(crop.width, crop.height)),
+            outputSize = transform.outputSize(fitWithin(stretched(crop.width, crop.height), processingLimit)))
     }
 
     init {
@@ -228,8 +240,11 @@ data class FrameGeometrySnapshot(
             val crop = if (keepNative) mappedActive else centerCrop(mappedActive, desiredSourceAspect)
             val normalizedActive = mappedActive.normalized(output.size)
             val normalizedCrop = crop.normalized(output.size)
-            val rawOutputSize = processingLimit?.let { limit -> fitWithin(crop, limit) }
-                ?: Size2d(crop.width, crop.height)
+            val desqueeze = rawEdgeCrop.desqueezeFactor
+            val stretched = if (desqueeze == 1f) Size2d(crop.width, crop.height)
+                else Size2d(evenFloor(crop.width * desqueeze.toDouble()).coerceAtLeast(2), crop.height)
+            val rawOutputSize = processingLimit?.let { limit -> fitWithin(stretched, limit) } ?: if (desqueeze == 1f) stretched
+                else limitPixels(stretched, maxOf(MAX_STRETCHED_PIXELS, crop.width.toLong() * crop.height))
             val orientedOutput = transform.outputSize(rawOutputSize)
             return FrameGeometrySnapshot(
                 sourceSize = output.size,
@@ -237,11 +252,23 @@ data class FrameGeometrySnapshot(
                 sourceCrop = normalizedCrop,
                 cropPixels = crop,
                 transform = transform,
-                targetViewport = if (keepNative) transform.outputSize(Size2d(crop.width, crop.height)) else targetViewport,
+                targetViewport = if (keepNative) transform.outputSize(stretched) else targetViewport,
                 outputSize = orientedOutput,
                 calibrationArray = calibration.normalized(output.size),
                 rawBounds = bounds,
+                desqueeze = desqueeze,
             )
+        }
+
+        // A desqueezed photo grows wider than the sensor. Past this size, or the sensor's own size if larger, it is
+        // scaled down evenly to fit in memory.
+        const val MAX_STRETCHED_PIXELS = 100_000_000L
+
+        private fun limitPixels(size: Size2d, limit: Long): Size2d {
+            val pixels = size.width.toLong() * size.height
+            if (pixels <= limit) return size
+            val scale = kotlin.math.sqrt(limit.toDouble() / pixels)
+            return Size2d(evenFloor(size.width * scale).coerceAtLeast(2), evenFloor(size.height * scale).coerceAtLeast(2))
         }
 
         private fun validateActiveArray(active: Rect2d, pixelArray: Size2d) {
@@ -286,7 +313,7 @@ data class FrameGeometrySnapshot(
             return PixelCrop(left, top, width, height)
         }
 
-        private fun fitWithin(crop: PixelCrop, limit: Size2d): Size2d {
+        private fun fitWithin(crop: Size2d, limit: Size2d): Size2d {
             require(limit.width >= 2 && limit.height >= 2) {
                 "Processing limit must be at least 2 by 2"
             }

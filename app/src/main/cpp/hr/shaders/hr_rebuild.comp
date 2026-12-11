@@ -1,0 +1,98 @@
+#version 450
+#extension GL_EXT_control_flow_attributes : require
+// Pass 4: rebuilds clipped samples, dispatched indirectly over the listed
+// tiles only, two workgroups per 64x64 tile (gl_WorkGroupID.y picks the
+// half), 4x2 samples (two quads) per thread.
+//
+// For a quad with clipped channels:
+//  1. Chromaticity C of the highlight: from the color pass, interpolated.
+//  2. Brightness: the scale s that fits the unclipped channels, s * C ~ value.
+//     A clipped channel only says that its true value is at least the clip
+//     level, which bounds s from below.
+//  3. Clipped samples become s * C of their channel, never less than before.
+// Where every channel is clipped nothing is known about the color; deep
+// inside such areas the color fades to neutral.
+#define HR_CFA_WRITE
+#include "hr_common.glsl"
+
+layout(local_size_x = 16, local_size_y = 16) in;
+
+// A thread reads and writes only its own samples.
+layout(std430, binding = 1) readonly buffer Tiles { uint cmd[4]; uint tiles[]; };
+layout(binding = 14) uniform sampler2D chroma; // chromaticity, depth in pyramid levels
+layout(binding = 7) uniform sampler2D pyramid;
+
+// New values of quad v (x + 2y order), ch the color there. The rebuild
+// math runs at half precision, which mobile GPUs do at twice the rate; the
+// samples themselves stay at full precision.
+vec4 rebuildQuad(vec4 v, mediump vec4 ch, mediump vec3 global) {
+    const float r = pick(v, pc.pos.x), g1 = pick(v, pc.pos.y), g2 = pick(v, pc.pos.z), b = pick(v, pc.pos.w);
+    const float lo = pc.level.y, hi = pc.level.z;
+    if (max(max(r, b), max(g1, g2)) < lo) return v;
+
+    // How clipped each channel is, 0 = fully valid, 1 = clipped.
+    const mediump vec3 top = vec3(r, max(g1, g2), b);
+    const mediump vec3 a = smoothstep(vec3(lo), vec3(hi), top);
+    const mediump float allClipped = min(a.r, min(a.g, a.b));
+    // Stage 1 rebuilds quads with one clipped channel, stage 2 the rest, with
+    // colors that include what stage 1 rebuilt next to them.
+    const int clipped = int(a.r > 0.0) + int(a.g > 0.0) + int(a.b > 0.0);
+    if ((pc.misc.z == 2) != (clipped > 1)) return v;
+    // 1. Chromaticity. Deep inside areas where every channel clipped (depth
+    // in pyramid levels, level 0 being 8 samples, each level twice the one
+    // below) nothing nearby says what color they are; there the color goes
+    // to that of the frame's highlights overall.
+    mediump vec3 C = mix(ch.rgb, global, allClipped * smoothstep(0.0, 3.0, ch.w));
+    C = max(C, vec3(1e-3));
+
+    // 2. Brightness scale, fitted to the unclipped channels after white
+    // balance so that each counts alike.
+    const mediump vec3 val = vec3(r, 0.5 * (g1 + g2), b);
+    const mediump vec3 known = 1.0 - a;
+    const mediump vec3 floorV = top * a / C;
+    mediump float s = max(floorV.r, max(floorV.g, floorV.b));
+    const mediump vec3 kb = known / pc.neutral.rgb;
+    const mediump float den = dot(kb, C);
+    if (den > 1e-3) s = max(s, dot(kb, val) / den);
+
+    // A channel clips because its signal is the strongest, so after white
+    // balance a rebuilt channel is never darker than the darkest unclipped
+    // one. Keeps highlights from turning the opposite hue (magenta where
+    // green clipped).
+    const mediump vec3 balanced = mix(vec3(60000.0), val / pc.neutral.rgb, step(0.5, known));
+    const mediump float darkest = min(balanced.r, min(balanced.g, balanced.b));
+    mediump vec3 rebuilt = s * C;
+    if (darkest < 50000.0) rebuilt = max(rebuilt, darkest * pc.neutral.rgb);
+
+    // 3. Clipped samples move up to the rebuilt value of their channel.
+    const vec3 target = min(vec3(rebuilt), vec3(pc.level.w));
+    const vec4 isR = vec4(equal(ivec4(pc.pos.x), ivec4(0, 1, 2, 3)));
+    const vec4 isB = vec4(equal(ivec4(pc.pos.w), ivec4(0, 1, 2, 3)));
+    const vec4 tq = isR * target.r + isB * target.b + (1.0 - isR - isB) * target.g;
+    return mix(v, max(v, tq), smoothstep(vec4(lo), vec4(hi), v));
+}
+
+void main() {
+    const uint tid = tiles[gl_WorkGroupID.x];
+    const ivec2 tile = ivec2(int(tid & 0xFFFFu), int(tid >> 16));
+
+    const int x = tile.x * 64 + int(gl_LocalInvocationID.x) * 4;
+    const int y = tile.y * 64 + int(gl_WorkGroupID.y) * 32 + int(gl_LocalInvocationID.y) * 2;
+    if (x + 1 >= pc.size.x || y + 1 >= pc.size.y) return;
+    const vec4 a = loadRow(y, x), b = loadRow(y + 1, x);
+    const vec4 m = max(a, b);
+    if (max(max(m.x, m.y), max(m.z, m.w)) < pc.level.y) return;
+    // Color at the center of the two quads, level 0 texels being 8x8 samples.
+    const mediump vec4 ch = textureLod(chroma, vec2(x + 2, y + 1) * 0.125 / vec2(pc.grid), 0.0);
+    // Highlight color of the whole frame: the top of the pyramid, white where
+    // it has no confidence.
+    const vec4 topLevel = textureLod(pyramid, vec2(0.5), pc.neutral.w - 1.0);
+    const mediump vec3 global = topLevel.rgb + (1.0 - clamp(topLevel.w, 0.0, 1.0)) * pc.neutral.rgb;
+    const vec4 o1 = vec4(a.xy, b.xy), o2 = vec4(a.zw, b.zw);
+    const vec4 q1 = rebuildQuad(o1, ch, global);
+    const vec4 q2 = x + 3 < pc.size.x ? rebuildQuad(o2, ch, global) : o2;
+    const vec4 na = vec4(q1.xy, q2.xy), nb = vec4(q1.zw, q2.zw);
+    if ((pc.misc.w & 2) != 0) return;
+    if (any(notEqual(na, a))) storeRow(y, x, na);
+    if (any(notEqual(nb, b))) storeRow(y + 1, x, nb);
+}

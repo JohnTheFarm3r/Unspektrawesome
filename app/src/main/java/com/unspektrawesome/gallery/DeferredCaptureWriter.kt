@@ -50,7 +50,9 @@ internal class DeferredCaptureWriter(private val context: Context) {
         val compatibilityWriter = result == null || characteristics == null ||
             com.unspektrawesome.vulkan.params.RawMosaic(saved.raw).blockSize > 1 ||
             saved.raw.getInt(24) != com.unspektrawesome.camera.CfaPattern.fromCamera2(
-                characteristics[CameraCharacteristics.SENSOR_INFO_COLOR_FILTER_ARRANGEMENT]).ordinal || region.width() != width || region.height() != height || CalibrationDngWriter.needed(characteristics, size)
+                characteristics[CameraCharacteristics.SENSOR_INFO_COLOR_FILTER_ARRANGEMENT]).ordinal || region.width() != width || region.height() != height || CalibrationDngWriter.needed(characteristics, size) ||
+            // Only this app's writer records an anamorphic lens's desqueeze.
+            com.unspektrawesome.vulkan.params.GeometryShaderParameters.desqueeze(saved.geometry, saved.raw.getInt(0), saved.raw.getInt(4)) != 1f
         InternalLogRecorder.event("DeferredCapture", "saving_dng id=$id raster=$size writer=${if (compatibilityWriter) "compatibility" else "android"}")
         val startedAt = SystemClock.elapsedRealtime()
         var stepAt = startedAt
@@ -132,8 +134,10 @@ internal class DeferredCaptureWriter(private val context: Context) {
         val top = (capture.geometry.getFloat(4) * height).roundToInt() and -2
         val cropWidth = (capture.geometry.getFloat(8) * width).roundToInt().coerceAtLeast(2)
         val cropHeight = (capture.geometry.getFloat(12) * height).roundToInt().coerceAtLeast(2)
-        val scale = (maximumDimension.toFloat() / maxOf(cropWidth, cropHeight)).let { if (upscale) it else minOf(1f, it) }
-        val w = (cropWidth * scale).toInt().coerceAtLeast(1)
+        // A desqueezed picture is shown at its true width.
+        val stretch = com.unspektrawesome.vulkan.params.GeometryShaderParameters.desqueeze(capture.geometry, width, height)
+        val scale = (maximumDimension.toFloat() / maxOf(cropWidth * stretch, cropHeight.toFloat())).let { if (upscale) it else minOf(1f, it) }
+        val w = (cropWidth * scale * stretch).toInt().coerceAtLeast(1)
         val h = (cropHeight * scale).toInt().coerceAtLeast(1)
         val channels = when (capture.raw.getInt(24)) {
             1 -> intArrayOf(1, 0, 3, 2)
@@ -151,7 +155,7 @@ internal class DeferredCaptureWriter(private val context: Context) {
         // brightness. Limiting all channels to the lowest clip level turns blown highlights neutral instead of tinted.
         val clip = gains.min().coerceAtLeast(1e-3f)
         val matrix = FloatArray(9) { capture.color.getFloat(16 + it % 3 * 16 + it / 3 * 4) }
-        val columns = IntArray(w) { (left + ((it / scale).toInt() and -2)).coerceIn(0, (width - 2) and -2) }
+        val columns = IntArray(w) { (left + ((it / (scale * stretch)).toInt() and -2)).coerceIn(0, (width - 2) and -2) }
         val dcp = DcpHueSatTransform.from(capture.color, capture.shading)
         val lastRow = (height - 2) and -2
         if (sampler == null) {

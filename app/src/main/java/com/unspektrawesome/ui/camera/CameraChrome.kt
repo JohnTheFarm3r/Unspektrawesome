@@ -384,6 +384,7 @@ internal fun CaptureActions(viewfinderSpektraEnabled: Boolean, busy: Boolean, la
     selfieButton: Boolean = false,
     burst: com.unspektrawesome.burst.BurstStatus? = null,
     finishPulse: Boolean = false,
+    rawPreviewToggle: Boolean = false,
     onGuideTarget: (String, androidx.compose.ui.geometry.Rect) -> Unit = { _, _ -> }) {
     val burstDisplay = burst?.let { rememberBurstShutterDisplay(it) }
     val videoMode = mode == CaptureMode.VIDEO
@@ -423,16 +424,16 @@ internal fun CaptureActions(viewfinderSpektraEnabled: Boolean, busy: Boolean, la
             }
         }
         val viewfinderToggle: @Composable () -> Unit = {
-            // A raised pill with the VF-S name and a small switch that turns orange when the look is shown live.
+            // A raised pill with a small switch: VF-S shows the look live, VF-R swaps the camera's own preview for RAW.
             val toggleStyle = LocalTextStyle.current.copy(fontSize = 10.5.sp, lineHeight = 13.sp, fontWeight = FontWeight.Bold,
                 letterSpacing = .5.sp)
             RotatingCameraPanel(LocalCameraRotation.current, unboundedHeight = true) {
                 Row(Modifier.heightIn(min = 34.dp).paperRaised(CircleShape, overPicture = OverPicture.SOLID)
                     .clickable(role = Role.Switch, onClick = onViewfinderSpektra)
-                    .languageSemantics { language -> contentDescription = language.text("Viewfinder spektrafilm"); stateDescription = language.text(if (viewfinderSpektraEnabled) "On" else "Off") }
+                    .languageSemantics { language -> contentDescription = language.text(if (rawPreviewToggle) "Viewfinder RAW preview" else "Viewfinder spektrafilm"); stateDescription = language.text(if (viewfinderSpektraEnabled) "On" else "Off") }
                     .padding(start = 11.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                    OutlinedCameraText(AppLanguage.text("VF-S"), CameraColors.Text, toggleStyle, translate = false)
+                    OutlinedCameraText(AppLanguage.text(if (rawPreviewToggle) "VF-R" else "VF-S"), CameraColors.Text, toggleStyle, translate = false)
                     PaperSwitchMark(viewfinderSpektraEnabled)
                 }
             }
@@ -598,7 +599,8 @@ internal fun CaptureActions(viewfinderSpektraEnabled: Boolean, busy: Boolean, la
             CaptureActionsLayout.LENS_SIDE -> Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp),
                 horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
                 viewfinderToggle()
-                if (onControlsLock != null) controlsLock()
+                // In panorama modes the shutter column already carries the auto button.
+                if (onControlsLock != null && !panoramaMode) controlsLock()
                 settings()
             }
             CaptureActionsLayout.ROW -> {
@@ -609,7 +611,7 @@ internal fun CaptureActions(viewfinderSpektraEnabled: Boolean, busy: Boolean, la
                     shutter()
                 }
                 Box(Modifier.weight(1f), contentAlignment = Alignment.Center) { if (onControlsLock != null) controlsLock() else flip() }
-                Box(Modifier.weight(1f), contentAlignment = Alignment.Center) { if (onControlsLock != null && selfieButton) flip() else settings() }
+                Box(Modifier.weight(1f), contentAlignment = Alignment.Center) { if (onControlsLock != null && selfieButton && !panoramaMode) flip() else settings() }
             }
             }
         }

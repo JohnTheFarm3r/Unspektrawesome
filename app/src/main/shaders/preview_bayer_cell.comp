@@ -105,7 +105,7 @@ void main()
     vec4 shading = rawLensGains(geometryLensShadingUv(sourceUv, rawParams.dimensions.xy));
     vec4 balanced = normalized * shading * rawColor.whiteBalanceExposure.rggb;
     vec3 rgb = vec3(balanced.r, 0.5 * (balanced.g + balanced.b), balanced.a);
-    vec3 processed = rawColor.reserved1.w > 0.001 || rawColor.geometryControls.x > 0.5 ? rgb :
+    vec3 processed = rawColor.reserved1.w > 0.001 ? rgb :
         rawColorProcessWithShading(rgb, shading, true);
     vec4 result = vec4(processed, 1.0 + clipped);
 #ifdef UNSPEKTRA_PREVIEW_FRAGMENT

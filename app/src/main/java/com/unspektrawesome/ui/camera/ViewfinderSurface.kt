@@ -1,5 +1,6 @@
 package com.unspektrawesome.ui.camera
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -63,5 +64,22 @@ internal fun ViewfinderSurface(
             translationY = (target.height / 2 - (source.top + source.height / 2) * scale).dp.toPx()
         }, content = content)
         }
+    }
+}
+
+/**
+ * Rounds the viewfinder's corners. The picture is a separate surface that cannot be clipped to a rounded shape, so
+ * the corners are covered with the color around the picture instead.
+ */
+@Composable
+internal fun ViewfinderCorners(modifier: Modifier, radius: Dp, color: androidx.compose.ui.graphics.Color) {
+    Canvas(modifier) {
+        val bounds = androidx.compose.ui.geometry.Rect(androidx.compose.ui.geometry.Offset.Zero, size)
+        val corners = androidx.compose.ui.graphics.Path().apply {
+            fillType = androidx.compose.ui.graphics.PathFillType.EvenOdd
+            addRect(bounds)
+            addRoundRect(androidx.compose.ui.geometry.RoundRect(bounds, androidx.compose.ui.geometry.CornerRadius(radius.toPx())))
+        }
+        drawPath(corners, color)
     }
 }

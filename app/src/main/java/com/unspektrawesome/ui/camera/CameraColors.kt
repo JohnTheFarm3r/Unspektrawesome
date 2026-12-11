@@ -92,6 +92,12 @@ internal object CameraColors {
     /** Focus target once autofocus has locked, as in camera apps. */
     val FocusLocked = Color(0xFF4ADE80)
     val SlowShutter = FocusFailed
+    /** Exposure compensation below zero (darker) and above zero (brighter). */
+    val EvMinus = FocusFailed
+    val EvPlus = FocusLocked
+    /** White balance tint toward green and toward magenta. */
+    val TintGreen = Color(0xFF8DDB7B)
+    val TintMagenta = Color(0xFFE48BD8)
     /** Amber for things to correct, such as capture guide warnings. */
     val Warning = Color(0xFFFFB547)
     /** Capture guide chips: see-through over the picture, solid in the empty band above it. */

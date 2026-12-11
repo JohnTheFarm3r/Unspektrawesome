@@ -78,7 +78,6 @@ class RawColorShaderParameters private constructor(
         const val SHADOW_NOISE_O_OFFSET = 44
         const val HIGHLIGHT_THRESHOLD_OFFSET = TEXTURE_CONTROLS_OFFSET + 12
         const val GEOMETRY_CONTROLS_OFFSET = 128
-        const val PREVIEW_HIGHLIGHT_RECOVERY_OFFSET = GEOMETRY_CONTROLS_OFFSET
         const val VIDEO_CHROMA_DENOISE_OFFSET = GEOMETRY_CONTROLS_OFFSET + 4
         const val SIZE_BYTES = 144
         const val STD140_ALIGNMENT_BYTES = 16
@@ -96,7 +95,6 @@ class RawColorShaderParameters private constructor(
             focusPeakingStrength: Float = 0f,
             captureMetadata: RawCaptureMetadata? = null,
             exposureZebraEnabled: Boolean = false,
-            previewHighlightRecovery: Boolean = false,
             videoMode: Boolean = false,
             videoChromaDenoise: Boolean = false,
             videoChromaDenoiseStrength: Float = 1f,
@@ -110,7 +108,6 @@ class RawColorShaderParameters private constructor(
             focusPeakingStrength = focusPeakingStrength,
             captureMetadata = captureMetadata,
             exposureZebraEnabled = exposureZebraEnabled,
-            previewHighlightRecovery = previewHighlightRecovery && !videoMode,
             videoMode = videoMode,
             videoChromaDenoise = videoMode && videoChromaDenoise,
             videoChromaDenoiseStrength = videoChromaDenoiseStrength,
@@ -180,7 +177,6 @@ class RawColorShaderParameters private constructor(
             whiteBalance: WhiteBalanceGains,
             lensShadingMap: LensShadingMapParameters?,
             color: ResolvedLensColor? = null,
-            previewHighlightRecovery: Boolean = false,
             videoMode: Boolean = false,
             videoChromaDenoise: Boolean = false,
             videoChromaDenoiseStrength: Float = 1f,
@@ -214,7 +210,7 @@ class RawColorShaderParameters private constructor(
                     if (photoPeaking) 0f else state.params.inputShadows,
                     if (denoise) state.params.chromaDenoiseStrength else 0f, noise[0], noise[1],
                     1f + state.params.inputHighlightThreshold,
-                    if (!capture && focusPeakingStrength <= 0f && previewHighlightRecovery) 1f else 0f,
+                    0f,
                     if (videoChromaDenoise) videoChromaDenoiseStrength else 0f,
                     lensShadingMap?.width?.toFloat() ?: 0f,
                     lensShadingMap?.height?.toFloat() ?: 0f,

@@ -79,7 +79,6 @@ function(embed_shader source_file shader_stage symbol_name output_variable)
             "${SHADER_SOURCE_DIR}/raw_dcp.glsl"
             "${SHADER_SOURCE_DIR}/frame_geometry.glsl"
             "${SHADER_SOURCE_DIR}/amaze/amaze_common.glsl"
-            "${SHADER_SOURCE_DIR}/highlight_recovery.glsl"
             "${CMAKE_CURRENT_LIST_DIR}/EmbedSpirv.cmake"
         VERBATIM)
 
@@ -91,7 +90,7 @@ function(embed_shader_variant source_file shader_stage symbol_name variant_name 
     set(spirv_file "${SHADER_OUTPUT_DIR}/${shader_name}_${variant_name}_${shader_stage}.spv")
     set(header_file "${SHADER_OUTPUT_DIR}/${shader_name}_${variant_name}_${shader_stage}_spv.h")
     set(shader_optimization)
-    if(source_file STREQUAL "bayer_remosaic.comp" OR source_file STREQUAL "recording_native.comp" OR source_file STREQUAL "recording_downsample.comp" OR source_file STREQUAL "preview_bayer_cell.comp" OR source_file STREQUAL "preview_bilinear.comp" OR source_file STREQUAL "preview_native.comp" OR source_file STREQUAL "raw_unpack.comp" OR source_file STREQUAL "raw_area.comp" OR source_file STREQUAL "post_chroma_denoise.comp" OR source_file STREQUAL "focus_peaking.comp" OR source_file STREQUAL "preview_hr.comp" OR source_file STREQUAL "amaze/amz_demosaic.comp")
+    if(source_file STREQUAL "bayer_remosaic.comp" OR source_file STREQUAL "recording_native.comp" OR source_file STREQUAL "recording_downsample.comp" OR source_file STREQUAL "preview_bayer_cell.comp" OR source_file STREQUAL "preview_bilinear.comp" OR source_file STREQUAL "preview_native.comp" OR source_file STREQUAL "raw_unpack.comp" OR source_file STREQUAL "raw_area.comp" OR source_file STREQUAL "post_chroma_denoise.comp" OR source_file STREQUAL "focus_peaking.comp" OR source_file STREQUAL "amaze/amz_demosaic.comp")
         set(shader_optimization -O)
     endif()
     # Resolve the scalar remosaic options before optimizing this fallback.
@@ -145,7 +144,6 @@ function(embed_shader_variant source_file shader_stage symbol_name variant_name 
             "${SHADER_SOURCE_DIR}/raw_dcp.glsl"
             "${SHADER_SOURCE_DIR}/frame_geometry.glsl"
             "${SHADER_SOURCE_DIR}/amaze/amaze_common.glsl"
-            "${SHADER_SOURCE_DIR}/highlight_recovery.glsl"
             "${CMAKE_CURRENT_LIST_DIR}/EmbedSpirv.cmake"
         VERBATIM)
 
@@ -178,9 +176,6 @@ embed_shader_variant(raw_hot_pixels.comp compute kRawHotPixelsImageSpirv image
 embed_shader(shadhi_luma.comp compute kShadowLumaSpirv SHADOW_LUMA_SHADER_HEADER)
 embed_shader(shadhi_bilateral.comp compute kShadowBilateralSpirv SHADOW_BILATERAL_SHADER_HEADER)
 embed_shader(shadow_color.comp compute kShadowColorSpirv SHADOW_COLOR_SHADER_HEADER)
-embed_shader_variant(preview_hr.comp compute kPreviewHrSeedSpirv seed PREVIEW_HR_STAGE=0 PREVIEW_HR_SEED_SHADER_HEADER)
-embed_shader_variant(preview_hr.comp compute kPreviewHrReduceSpirv reduce PREVIEW_HR_STAGE=1 PREVIEW_HR_REDUCE_SHADER_HEADER)
-embed_shader_variant(preview_hr.comp compute kPreviewHrApplySpirv apply PREVIEW_HR_STAGE=2 PREVIEW_HR_APPLY_SHADER_HEADER)
 embed_shader(preview_average.comp compute kPreviewAverageSpirv PREVIEW_AVERAGE_SHADER_HEADER)
 embed_shader(histogram.comp compute kHistogramSpirv HISTOGRAM_SHADER_HEADER)
 set(PANORAMA_SHADER_HEADERS)
@@ -558,12 +553,9 @@ foreach(amz_pass RANGE 1 12)
         "AMZ_PASS=${amz_pass};AMZ_TEXEL_READS=1" amz_texel_header)
     list(APPEND AMZ_SHADER_HEADERS "${amz_plain_header}" "${amz_texel_header}")
 endforeach()
-embed_shader(amaze/amaze_hr_opposed_seed.comp compute kAmazeHrSeedBufferSpirv AMAZE_HRSEED_BUFFER_SHADER_HEADER)
-embed_shader_variant(amaze/amaze_hr_opposed_seed.comp compute kAmazeHrSeedImageSpirv raw_image UNSPEKTRA_RAW_IMAGE_INPUT=1 AMAZE_HRSEED_IMAGE_SHADER_HEADER)
-embed_shader(amaze/amaze_hr_opposed_reduce.comp compute kAmazeHrReduceBufferSpirv AMAZE_HRREDUCE_BUFFER_SHADER_HEADER)
-embed_shader_variant(amaze/amaze_hr_opposed_reduce.comp compute kAmazeHrReduceImageSpirv raw_image UNSPEKTRA_RAW_IMAGE_INPUT=1 AMAZE_HRREDUCE_IMAGE_SHADER_HEADER)
-embed_shader(amaze/amaze_recovery.comp compute kAmazeRecoveryBufferSpirv AMAZE_RECOVERY_BUFFER_SHADER_HEADER)
-embed_shader_variant(amaze/amaze_recovery.comp compute kAmazeRecoveryImageSpirv raw_image UNSPEKTRA_RAW_IMAGE_INPUT=1 AMAZE_RECOVERY_IMAGE_SHADER_HEADER)
+# Copies the photo's mosaic into the 16-bit layout that highlight recovery works on.
+embed_shader(amaze/hr_input.comp compute kHrInputBufferSpirv HR_INPUT_BUFFER_SHADER_HEADER)
+embed_shader_variant(amaze/hr_input.comp compute kHrInputImageSpirv raw_image UNSPEKTRA_RAW_IMAGE_INPUT=1 HR_INPUT_IMAGE_SHADER_HEADER)
 embed_shader(
     capture_color.comp
     compute
@@ -849,9 +841,6 @@ set_source_files_properties(
 set(PIPELINE_CACHE_SHADER_HEADERS
     ${PANORAMA_SHADER_HEADERS}
     "${GPU_PERFORMANCE_SHADER_HEADER}"
-    "${PREVIEW_HR_SEED_SHADER_HEADER}"
-    "${PREVIEW_HR_REDUCE_SHADER_HEADER}"
-    "${PREVIEW_HR_APPLY_SHADER_HEADER}"
     "${SHADOW_LUMA_SHADER_HEADER}"
     "${SHADOW_BILATERAL_SHADER_HEADER}"
     "${SHADOW_COLOR_SHADER_HEADER}"
@@ -889,12 +878,8 @@ set(PIPELINE_CACHE_SHADER_HEADERS
     "${PREVIEW_SHADING_IMAGE_SHADER_HEADER}"
     ${PREVIEW_FAST_SHADER_HEADERS}
     ${AMZ_SHADER_HEADERS}
-    "${AMAZE_HRSEED_BUFFER_SHADER_HEADER}"
-    "${AMAZE_HRSEED_IMAGE_SHADER_HEADER}"
-    "${AMAZE_HRREDUCE_BUFFER_SHADER_HEADER}"
-    "${AMAZE_HRREDUCE_IMAGE_SHADER_HEADER}"
-    "${AMAZE_RECOVERY_BUFFER_SHADER_HEADER}"
-    "${AMAZE_RECOVERY_IMAGE_SHADER_HEADER}"
+    "${HR_INPUT_BUFFER_SHADER_HEADER}"
+    "${HR_INPUT_IMAGE_SHADER_HEADER}"
     "${CAPTURE_COLOR_SHADER_HEADER}"
     "${PRESENT_VERTEX_SHADER_HEADER}"
     "${PRESENT_FRAGMENT_SHADER_HEADER}"
@@ -934,9 +919,6 @@ add_library(
     unspektrawesome_vulkan
     SHARED
     "${GPU_PERFORMANCE_SHADER_HEADER}"
-    "${PREVIEW_HR_SEED_SHADER_HEADER}"
-    "${PREVIEW_HR_REDUCE_SHADER_HEADER}"
-    "${PREVIEW_HR_APPLY_SHADER_HEADER}"
     "${SHADOW_LUMA_SHADER_HEADER}"
     "${SHADOW_BILATERAL_SHADER_HEADER}"
     "${SHADOW_COLOR_SHADER_HEADER}"
@@ -984,12 +966,8 @@ add_library(
     "${PREVIEW_SHADING_SHADER_HEADER}"
     "${PREVIEW_SHADING_IMAGE_SHADER_HEADER}"
     ${AMZ_SHADER_HEADERS}
-    "${AMAZE_HRSEED_BUFFER_SHADER_HEADER}"
-    "${AMAZE_HRSEED_IMAGE_SHADER_HEADER}"
-    "${AMAZE_HRREDUCE_BUFFER_SHADER_HEADER}"
-    "${AMAZE_HRREDUCE_IMAGE_SHADER_HEADER}"
-    "${AMAZE_RECOVERY_BUFFER_SHADER_HEADER}"
-    "${AMAZE_RECOVERY_IMAGE_SHADER_HEADER}"
+    "${HR_INPUT_BUFFER_SHADER_HEADER}"
+    "${HR_INPUT_IMAGE_SHADER_HEADER}"
     "${CAPTURE_COLOR_SHADER_HEADER}"
     "${PRESENT_VERTEX_SHADER_HEADER}"
     "${PRESENT_FRAGMENT_SHADER_HEADER}"
@@ -1015,9 +993,16 @@ target_link_libraries(unspektra_archive PRIVATE unspektra_raw "${JNIGRAPHICS_LIB
 find_library(EGL_LIBRARY EGL REQUIRED)
 find_library(GLES_LIBRARY GLESv3 REQUIRED)
 
+# Highlight recovery for saved photos.
+include("${CMAKE_CURRENT_SOURCE_DIR}/hr/hr.cmake")
+hr_add_library(unspektra_hr "${GLSLC}")
+set_target_properties(unspektra_hr PROPERTIES POSITION_INDEPENDENT_CODE ON)
+target_compile_options(unspektra_hr PRIVATE -O3 -fno-fast-math -Wall -Wextra -Wno-missing-field-initializers)
+
 target_link_libraries(
     unspektrawesome_vulkan
     PRIVATE
+    unspektra_hr
     "${ANDROID_LIBRARY}"
     "${NATIVE_WINDOW_LIBRARY}"
     "${LOG_LIBRARY}"

@@ -185,6 +185,8 @@ data class CameraControlState(
     val manualWhiteBalanceSupported: Boolean = false,
     val autoWhiteBalance: Boolean = true,
     val whiteBalanceTemperatureKelvin: Int? = null,
+    /** Green-magenta shift, positive toward magenta. */
+    val whiteBalanceTint: Int? = null,
     val whiteBalanceRedGain: Float? = null,
     val whiteBalanceGreenGain: Float? = null,
     val whiteBalanceBlueGain: Float? = null,
@@ -220,6 +222,7 @@ data class CameraControlState(
             manualWhiteBalanceSupported = state.manualWhiteBalanceSupported,
             autoWhiteBalance = state.autoWhiteBalance,
             whiteBalanceTemperatureKelvin = state.whiteBalanceTemperatureKelvin,
+            whiteBalanceTint = state.whiteBalanceTint,
             whiteBalanceRedGain = state.whiteBalanceRedGain,
             whiteBalanceGreenGain = state.whiteBalanceGreenGain,
             whiteBalanceBlueGain = state.whiteBalanceBlueGain,
@@ -964,6 +967,19 @@ class RawVulkanPreviewController(
         mutableViewfinderSpektraEnabled.value = enabled
         previewSpektraRevision = Long.MIN_VALUE
     }
+
+    // With the camera's own preview chosen, VF-R shows the RAW preview instead, from the next frame.
+    private val mutableViewfinderRawPreview = MutableStateFlow(viewfinderPreferences.getBoolean("raw_preview", false))
+    val viewfinderRawPreview: StateFlow<Boolean> = mutableViewfinderRawPreview.asStateFlow()
+
+    fun setViewfinderRawPreview(enabled: Boolean) { commands.submit { setViewfinderRawPreviewOnWorker(enabled) } }
+
+    private fun setViewfinderRawPreviewOnWorker(enabled: Boolean) = synchronized(lock) {
+        if (mutableViewfinderRawPreview.value != enabled) resetPerformanceLocked()
+        InternalLogRecorder.event("Preview", "raw_preview=$enabled")
+        viewfinderPreferences.edit().putBoolean("raw_preview", enabled).apply()
+        mutableViewfinderRawPreview.value = enabled
+    }
     private var lensShadingBuffer: ByteBuffer? = null
     private var serializedLensShadingMap: LensShadingMapParameters? = null
     private var lastSuccessPublishAtMs = 0L
@@ -1152,7 +1168,10 @@ class RawVulkanPreviewController(
         }
         if (restore.whiteBalance) {
             if (controls.autoWhiteBalance) owner.session.setAutoWhiteBalance()
-            else controls.whiteBalanceTemperatureKelvin?.let { owner.session.setWhiteBalanceTemperatureKelvin(it) }
+            else controls.whiteBalanceTemperatureKelvin?.let {
+                owner.session.setWhiteBalanceTemperatureKelvin(it)
+                controls.whiteBalanceTint?.let { tint -> owner.session.setWhiteBalanceTint(tint) }
+            }
         }
     }
 
@@ -1581,6 +1600,13 @@ class RawVulkanPreviewController(
         active?.session?.setWhiteBalanceTemperatureKelvin(value) ?: false
     }
 
+    fun setWhiteBalanceTint(value: Int): Boolean = commands.submit { setWhiteBalanceTintOnWorker(value) }
+
+    private fun setWhiteBalanceTintOnWorker(value: Int): Boolean = synchronized(lock) {
+        if (panoramaState.value.busy) return@synchronized false
+        active?.session?.setWhiteBalanceTint(value) ?: false
+    }
+
     fun tapToMeter(normalizedX: Float, normalizedY: Float): Boolean = commands.submit {
         val exposure = tapToMeterOnWorker(normalizedX, normalizedY, exposure = true)
         val focus = mutableCameraControls.value.autoFocus && tapToMeterOnWorker(normalizedX, normalizedY, exposure = false)
@@ -1974,7 +2000,7 @@ class RawVulkanPreviewController(
                 owner.key.rawLayoutOverride.output(captureOutput),
                 transform,
                 crop,
-                rawEdgeCrop = configuredPreferences.rawEdgeCrop(),
+                rawEdgeCrop = configuredPreferences.rawEdgeCrop(panoramaState.value.enabled),
             )
             PendingCapture(
                 owner,
@@ -2967,7 +2993,7 @@ class RawVulkanPreviewController(
                     // The ISP stream feeds the viewfinder; RAW frames are kept only for capture features.
                     if (ispRendering(owner)) return active === owner && owner.acceptsFrames &&
                         (mergeRingSettings(owner).enabled || burstRecorder.status.value.enabled ||
-                            panoramaRecorder.needsFrame(sensorTimestampNs))
+                            panoramaRecorder.needsFrame(sensorTimestampNs) || ispMatchDue(owner, sensorTimestampNs))
                     val preview = shouldProcessPreviewFrame(owner, sensorTimestampNs)
                     return preview || (active === owner && owner.acceptsFrames &&
                         (burstRecorder.status.value.enabled || panoramaRecorder.needsFrame(sensorTimestampNs)))
@@ -2996,7 +3022,10 @@ class RawVulkanPreviewController(
                             else prepareCaptureLocked()?.let { preparePersistedCapture(it, frame, log = false) }
                         }
                     }
-                    if (ispRendering(owner)) return
+                    if (ispRendering(owner)) {
+                        if (frame.metadata.sensorTimestampNs == owner.ispMatchFrameNs) submitIspMatchFrame(owner, frame)
+                        return
+                    }
                     val metadata = frame.metadata
                     // Photo processing gets some frames' GPU time when the viewfinder alone fills the GPU.
                     // Recordings keep every frame.
@@ -3564,6 +3593,8 @@ class RawVulkanPreviewController(
         hardwareBuffer: android.hardware.HardwareBuffer? = null,
         sample: RawFrameDecimator.Sample,
         isp: com.unspektrawesome.camera.session.IspHardwareFrame? = null,
+        /** Measures the RAW frame's brightness for the camera preview without showing it. */
+        measureRaw: Boolean = false,
     ) = synchronized(renderLock) renderWork@ {
         val startedNs = SystemClock.elapsedRealtimeNanos()
         var submittedGeneration: Long? = null
@@ -3600,8 +3631,10 @@ class RawVulkanPreviewController(
                     val peakingStrength = configuredPreferences.peakingStrengthFor(mutableCameraControls.value.autoFocus)
                         .takeIf { focusPeakingVisible }
                     val focusPeaking = peakingStrength != null
+                    // With the camera's own preview chosen, the photo modes' button is VF-R, so the look stays on.
+                    val ispPhotoModes = owner.key.ispViewfinder && !video.enabled && !panoramaState.value.enabled
                     val previewState = viewfinderSpektraState(state.state,
-                        mutableViewfinderSpektraEnabled.value && (!focusPeaking || video.enabled), videoMode = video.enabled)
+                        (mutableViewfinderSpektraEnabled.value || ispPhotoModes) && (!focusPeaking || video.enabled), videoMode = video.enabled)
                         .let { if (focusPeaking && !video.enabled) it.copy(params = it.params.copy(inputHighlights = 0f, inputShadows = 0f)) else it }
                     val recordingAttached = videoRenderer === currentRenderer
                     val crop = if (recordingAttached) recordingCrop ?: return@prepare null
@@ -3626,7 +3659,7 @@ class RawVulkanPreviewController(
                                 owner.camera.facing,
                             ),
                             crop,
-                            rawEdgeCrop = configuredPreferences.rawEdgeCrop(),
+                            rawEdgeCrop = configuredPreferences.rawEdgeCrop(panoramaState.value.enabled),
                         )
                     val sourceGeometry = if (video.enabled) VideoFraming.source(owner.camera.sensorMetadata,
                         output, photoGeometry.transform, crop,
@@ -3649,7 +3682,7 @@ class RawVulkanPreviewController(
                     // The Camera ISP viewfinder has no RAW frame to magnify.
                     val loupeRequest = focusLoupeRequest
                     val loupeGeometry = framing.target
-                    val loupeValues = loupeRequest?.takeIf { isp == null }?.nativeValues(loupeGeometry,
+                    val loupeValues = loupeRequest?.takeIf { isp == null && !measureRaw }?.nativeValues(loupeGeometry,
                         com.unspektrawesome.vulkan.params.ChromaNoiseProfile.resolveNoiseProfilePair(
                             metadata.noiseProfile(), metadata.sensitivityIso ?: 100), focusLoupeGeneration)
                     if (serializedPreviewGeometry !== geometry) {
@@ -3675,8 +3708,6 @@ class RawVulkanPreviewController(
                         requireNotNull(configuredColor).getOrThrow(),
                         focusPeakingStrength = peakingStrength?.shaderValue ?: 0f,
                         exposureZebraEnabled = configuredPreferences.exposureZebraEnabled,
-                        // The viewfinder follows the photo export's highlight recovery switch.
-                        previewHighlightRecovery = previewState.params.exportHighlightRecovery,
                         videoMode = video.enabled,
                         videoChromaDenoise = video.chromaDenoise,
                         videoChromaDenoiseStrength = video.chromaDenoiseStrength,
@@ -3727,7 +3758,16 @@ class RawVulkanPreviewController(
                     val spektraParameters = previewSpektraParameters(previewState)
                     val shadingParameters = lensShadingByteBuffer()
                     val timingOutput = performanceOutput.takeIf { measuresPerformanceLocked() || focusPeaking }
-                    val meter = prepareCustomMeterLocked(owner, metadata, isp != null)
+                    val ispGainEv = ispMatchEv(owner)
+                    val meter = if (measureRaw) ispMatchMeter(owner, metadata, raw = true, gainEv = 0.0)
+                        else prepareCustomMeterLocked(owner, metadata, isp != null).let { exposure ->
+                            if (isp == null) exposure
+                            else if (exposure != null) ispMatchMeter(owner, metadata, raw = false, gainEv = ispGainEv).let { match ->
+                                { ev: Double -> match(ev); exposure(ev) }
+                            }
+                            else if (ispMatchMeterDue(owner)) ispMatchMeter(owner, metadata, raw = false, gainEv = ispGainEv)
+                            else null
+                        }
                     val meterId = if (meter != null) ++exposureMeterSequence else 0L
                     val meterMethod = configuredPreferences.aeMeter.ordinal
                     val meterPoint = owner.exposurePoint ?: faceMeterPointLocked(owner)
@@ -3789,7 +3829,7 @@ class RawVulkanPreviewController(
                             gpuReorderDepth = sample.count - 1)
                         // The viewfinder's GPU time is always measured, so photo processing can be given room.
                         val frameTimingOutput = timingOutput ?: performanceOutput
-                        val ispPlanes = isp?.let { prepareIspParameters(owner, it) }
+                        val ispPlanes = isp?.let { prepareIspParameters(owner, it, ispGainEv) }
                         currentRenderer.setFocusLoupe(loupeValues ?: FocusLoupeRequest.DISABLED)
                         currentRenderer.setGpuPerformanceAllowed(video.enabled)
                         currentRenderer.setFrameBudgetNs(hintTargetNs)
@@ -3804,7 +3844,7 @@ class RawVulkanPreviewController(
                             rawUpload,
                             averageGroup = sample.group,
                             averageIndex = sample.index,
-                            averageCount = sample.count,
+                            averageCount = if (measureRaw) 0 else sample.count,
                             averageRevision = averageRevision,
                             previewTimestampNs = metadata.sensorTimestampNs,
                             ispHardwareBuffer = isp?.hardwareBuffer?.takeIf { ispPlanes == null },
@@ -3820,7 +3860,7 @@ class RawVulkanPreviewController(
                             val result = if (loupeValues != null) currentRenderer.focusLoupeResult() else FloatArray(FocusLoupeResult.SIZE)
                             result?.let { publishFocusLoupe(it, loupeGeometry, focusLoupeFocalPixels(owner, loupeGeometry)) }
                         }
-                        presented = sample.count == 1 || currentRenderer.presentedFrames() > previousPresented
+                        presented = !measureRaw && (sample.count == 1 || currentRenderer.presentedFrames() > previousPresented)
                         if (rendered && timestamp > 0L && timingOutput != null)
                             recording?.encoderInputWait(performanceOutput.getLong(16), performanceOutput.getLong(24).toInt())
                         if (recording?.traceFrames == true && timestamp > 0L) InternalLogRecorder.event("VideoFrame",
@@ -4009,11 +4049,12 @@ class RawVulkanPreviewController(
 
     /** The ISP stream feeds the viewfinder only in photo mode; video and panoramas keep the RAW viewfinder. */
     private fun ispRendering(owner: ActiveSession): Boolean =
-        owner.key.ispViewfinder && !owner.ispRejected && !mutableVideoState.value.enabled &&
+        owner.key.ispViewfinder && !owner.ispRejected && !mutableViewfinderRawPreview.value && !mutableVideoState.value.enabled &&
             !panoramaState.value.enabled && owner.session.ispViewfinderStreaming()
 
     /** Fills the ISP shader parameters and returns copied planes when the hardware image cannot be sampled. */
-    private fun prepareIspParameters(owner: ActiveSession, frame: com.unspektrawesome.camera.session.IspHardwareFrame): ByteBuffer? {
+    private fun prepareIspParameters(owner: ActiveSession, frame: com.unspektrawesome.camera.session.IspHardwareFrame,
+        matchEv: Double): ByteBuffer? {
         val tenBit = frame.tenBit()
         val yuv = frame.format == android.graphics.ImageFormat.YUV_420_888 || tenBit
         // 10-bit camera frames report their range and curve; without a data space they are full-range HLG.
@@ -4033,8 +4074,10 @@ class RawVulkanPreviewController(
         ispShaderParameters.setSource(frame.width, frame.height, fullRange = fullRange, rangeFromBuffer = !yuv,
             sixteenBit = tenBit, hlg = hlg, bt2020Matrix = tenBit)
         val boost = frame.captureResult?.get(android.hardware.camera2.CaptureResult.CONTROL_POST_RAW_SENSITIVITY_BOOST)
-        // Match the RAW viewfinder, which never sees the digital gain the ISP adds after RAW.
-        ispShaderParameters.setExposureGain(if (boost != null && boost > 0) 100f / boost else 1f)
+        // Match the RAW viewfinder, which never sees the digital gain the ISP adds after RAW, and the brightness
+        // difference measured against the RAW frames.
+        ispShaderParameters.setExposureGain((if (boost != null && boost > 0) 100f / boost else 1f) *
+            Math.pow(2.0, matchEv).toFloat())
         val curve = frame.captureResult?.get(android.hardware.camera2.CaptureResult.TONEMAP_CURVE)
         if (curve != loggedIspCurve || owner !== loggedIspOwner) {
             loggedIspCurve = curve
@@ -4263,6 +4306,83 @@ class RawVulkanPreviewController(
         }
     }
 
+    /** A brightness reading of one frame, with the camera preview correction it was taken with. */
+    private data class IspMatchReading(val sensorNs: Long, val iso: Int?, val exposureNs: Long?, val ev: Double, val gainEv: Double)
+
+    /** The last correction measured for each camera, so a new session starts from it. */
+    private val ispMatchByRoute = java.util.concurrent.ConcurrentHashMap<String, Double>()
+
+    private fun ispMatchEv(owner: ActiveSession): Double =
+        if (owner.ispMatched) owner.ispMatchEv else ispMatchByRoute[owner.camera.route.routeId] ?: 0.0
+
+    /** Whether this RAW frame should be measured against the camera preview: a few times a second. */
+    private fun ispMatchDue(owner: ActiveSession, sensorTimestampNs: Long): Boolean {
+        if (IspMatchDebug.disabled) return false
+        val now = SystemClock.elapsedRealtime()
+        if (now - owner.ispMatchRawAtMs < ISP_MATCH_INTERVAL_MS) return false
+        owner.ispMatchRawAtMs = now
+        owner.ispMatchFrameNs = sensorTimestampNs
+        return true
+    }
+
+    private fun ispMatchMeterDue(owner: ActiveSession): Boolean {
+        val now = SystemClock.elapsedRealtime()
+        if (now - owner.ispMatchIspAtMs < ISP_MATCH_INTERVAL_MS) return false
+        owner.ispMatchIspAtMs = now
+        return true
+    }
+
+    private fun ispMatchMeter(owner: ActiveSession, metadata: com.unspektrawesome.camera.session.RawCaptureMetadata,
+        raw: Boolean, gainEv: Double): (Double) -> Unit = { ev ->
+        if (ev.isFinite()) recordIspMatch(owner, raw,
+            IspMatchReading(metadata.sensorTimestampNs, metadata.sensitivityIso, metadata.exposureTimeNs, ev, gainEv))
+    }
+
+    /** Moves the camera preview's brightness toward the RAW frame's, from readings of nearly the same moment. */
+    private fun recordIspMatch(owner: ActiveSession, raw: Boolean, reading: IspMatchReading) = synchronized(lock) {
+        if (raw) owner.ispMatchRaw = reading else owner.ispMatchIsp = reading
+        val rawReading = owner.ispMatchRaw ?: return@synchronized
+        val ispReading = owner.ispMatchIsp ?: return@synchronized
+        if (kotlin.math.abs(rawReading.sensorNs - ispReading.sensorNs) > ISP_MATCH_WINDOW_NS ||
+            rawReading.iso != ispReading.iso || rawReading.exposureNs != ispReading.exposureNs) return@synchronized
+        owner.ispMatchRaw = null
+        owner.ispMatchIsp = null
+        val target = (ispReading.gainEv + ispReading.ev - rawReading.ev).coerceIn(-ISP_MATCH_LIMIT_EV, ISP_MATCH_LIMIT_EV)
+        // The first reading of a session is taken in full; later ones are smoothed.
+        val previous = owner.ispMatchEv
+        owner.ispMatchEv = if (owner.ispMatched) previous + (target - previous) * .5 else target
+        owner.ispMatched = true
+        ispMatchByRoute[owner.camera.route.routeId] = owner.ispMatchEv
+        val now = SystemClock.elapsedRealtime()
+        if (now - owner.ispMatchLoggedAtMs >= 2_000L) {
+            owner.ispMatchLoggedAtMs = now
+            InternalLogRecorder.event("IspMatch", "route=${owner.camera.route.routeId} raw_ev=${rawReading.ev} " +
+                "isp_ev=${ispReading.ev} isp_gain_ev=${ispReading.gainEv} target_ev=$target match_ev=${owner.ispMatchEv} " +
+                "iso=${rawReading.iso} exposure_ns=${rawReading.exposureNs}")
+        }
+    }
+
+    /** Sends a RAW frame to be measured, without showing it, while the camera preview fills the viewfinder. */
+    private fun submitIspMatchFrame(owner: ActiveSession, frame: RawHardwareFrame) {
+        val metadata = frame.metadata
+        val output = frame.output
+        val rowStrideBytes = frame.rowStrideBytes
+        val queuedAtNs = SystemClock.elapsedRealtimeNanos()
+        val sample = RawFrameDecimator.Sample(0L, 0, 1)
+        if (previewFrames.submitLease(frame::retain, null) { lease ->
+                renderFrame(owner, metadata, output, rowStrideBytes, lease.frame.packedRawBytes,
+                    queuedAtNs, hardwareBuffer = lease.frame.hardwareBuffer, sample = sample, measureRaw = true)
+            }) return
+        val uploads = synchronized(lock) {
+            renderer?.rawUploads.takeIf { !closed && active === owner && owner.acceptsFrames }
+        }
+        previewFrames.submitLease({
+            uploads?.copy(frame.packedRawBytes, rowStrideBytes.toLong() * output.size.height)
+        }, null, retainsCameraImage = false) {
+            renderFrame(owner, metadata, output, rowStrideBytes, null, queuedAtNs, it, sample = sample, measureRaw = true)
+        }
+    }
+
     private data class ActiveSession(
         val session: Camera2RawSession,
         val camera: CameraDescriptor,
@@ -4284,6 +4404,16 @@ class RawVulkanPreviewController(
         @Volatile var rawHighlights: RawSceneSampler.Highlights? = null,
         /** Running ratio of metered brightness to RAW brightness, to spot a meter reading the wrong picture. */
         var aeLumaPerRawGreen: Double? = null,
+        /** Brightness correction in stops that makes the camera's own preview as bright as the RAW image. */
+        @Volatile var ispMatchEv: Double = 0.0,
+        @Volatile var ispMatched: Boolean = false,
+        /** The RAW frame being measured against the camera preview. */
+        @Volatile var ispMatchFrameNs: Long = 0L,
+        var ispMatchRawAtMs: Long = 0L,
+        var ispMatchIspAtMs: Long = 0L,
+        var ispMatchRaw: IspMatchReading? = null,
+        var ispMatchIsp: IspMatchReading? = null,
+        var ispMatchLoggedAtMs: Long = 0L,
         var exposurePoint: Pair<Float, Float>? = null,
         /** Face that focus and exposure follow, as active-array fractions. */
         var trackedFace: FloatArray? = null,
@@ -4341,6 +4471,9 @@ class RawVulkanPreviewController(
 
     private companion object {
         const val STATUS_PUBLISH_INTERVAL_MS = 1_000L
+        private const val ISP_MATCH_INTERVAL_MS = 250L
+        private const val ISP_MATCH_WINDOW_NS = 150_000_000L
+        private const val ISP_MATCH_LIMIT_EV = 4.0
         const val SHORT_PAUSE_GRACE_MS = 500L
         const val NANOSECONDS_TO_SECONDS = 1e-9
         const val MERGE_COPY_WAIT_MS = 120L

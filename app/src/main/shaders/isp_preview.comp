@@ -212,7 +212,7 @@ void main()
     meterOutput.pixels[samplePosition.y * meterRegion.samples.x + samplePosition.x] = vec4(working, 1.0);
 #else
     // Shadows and highlight passes finish the color like the RAW preview.
-    vec3 processed = rawColor.reserved1.w > 0.001 || rawColor.geometryControls.x > 0.5 ? working : ispFinish(working);
+    vec3 processed = rawColor.reserved1.w > 0.001 ? working : ispFinish(working);
     float warning = rawColor.reserved1.z > 0.5 && any(greaterThanEqual(encoded, vec3(0.996))) ? 1.0 : 0.0;
     imageStore(previewOutput, outputPosition, vec4(processed, 1.0 + warning));
 #endif

@@ -235,6 +235,7 @@
     "Unspektrawesome RAW",
     "Unspektrawesome {VERSION_NAME}",
     "VF-S",
+    "VF-R",
     "VF: {viewfinder}",
     "VP8",
     "VP9",
@@ -319,7 +320,9 @@
     "UNSP",
     "Crystal\nArchive",
     "Type II",
-    "HD"
+    "HD",
+    "TINT",
+    "AT"
   ],
   "strings": {
     "Crystal\nArchive": "Crystal\nArchive",
@@ -1621,6 +1624,14 @@
     "Photo": "Фотографія",
     "Photo Mode": "Режим фото",
     "Photo OIS": "OIS для фото",
+    "Anamorphic lens": "Анаморфотний об'єктив",
+    "DESQUEEZE": "ДЕСКВІЗ",
+    "Desqueeze": "Десквіз",
+    "Desqueeze factor": "Коефіцієнт десквізу",
+    "Enter a desqueeze factor from 1.05 to 2.5.": "Введіть коефіцієнт десквізу від 1,05 до 2,5.",
+    "For an anamorphic clip-on lens. Stretches the picture back to its true width in the viewfinder, videos and photos. Videos keep their width and become less tall; photos keep their height and become wider. Panoramas are not stretched.": "Для накладної анаморфотної насадки. Повертає зображенню справжню ширину у видошукачі, відео та фото. Відео зберігають ширину й стають нижчими; фото зберігають висоту й стають ширшими. Панорами не розтягуються.",
+    "Squeezed by the lens": "Стиснуто об'єктивом",
+    "Stretched back": "Розтягнуто назад",
     "Photo crop": "Кадрування фотографії",
     "Photo crop ratios": "Коефіцієнт кадрування фото",
     "Photo error details": "Деталі помилки фото",
@@ -3615,6 +3626,16 @@
     "Up to its frames per second": "До його кількості кадрів за секунду",
     "Hl. Compression": "Стиснення світел",
     "Highlight Recovery": "Відновлення світел",
-    "Photo highlight recovery": "Відновлення світел на фото"
+    "Photo highlight recovery": "Відновлення світел на фото",
+    "TINT": "TINT",
+    "AT": "AT",
+    "Highlight recovery failed: ": "Помилка відновлення світлих ділянок: ",
+    "Rounded viewfinder": "Заокруглений видошукач",
+    "Rounds the picture's corners and leaves a small margin at its sides": "Заокруглює кути зображення й залишає невеликі поля з боків",
+    "Rounded corners with a small side margin": "Заокруглені кути й невеликі поля з боків",
+    "Square corners, edge to edge": "Прямі кути, від краю до краю",
+    "Viewfinder RAW preview": "RAW-перегляд видошукача",
+    "VF-R": "VF-R",
+    "In photo and burst mode the VF-S button becomes VF-R. It switches between the camera preview and the RAW preview, both with your film look.": "У режимах фото й серії кнопка VF-S стає VF-R. Вона перемикає між переглядом камери та RAW-переглядом, обидва з вашим плівковим стилем."
   }
 }

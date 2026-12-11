@@ -346,8 +346,6 @@ internal fun FocusLoupeLayer(
                     meter = status.meter,
                     hideProgress = if (hiding) hideProgress.value else null,
                     unavailable = unavailable,
-                    viewAspect = if (sideways) boxHeight / boxWidth else boxWidth / boxHeight,
-                    mapPoint = if (sideways) rotatedPoint(shownCenter, rotation) else shownCenter,
                     onZoom = { onZoomChange(zoom.next()) },
                     onClose = { if (tapVisible) { tapVisible = false; pinned = false } else manualDismissed = true },
                     onMove = { local ->
@@ -385,10 +383,6 @@ internal fun FocusLoupeLayer(
     }
 }
 
-// Mini-map coordinates in the rotated chrome for a viewport point.
-private fun rotatedPoint(point: Offset, rotation: Float): Offset =
-    if (rotation > 0f) Offset(point.y, 1f - point.x) else Offset(1f - point.y, point.x)
-
 @Composable
 private fun LoupeChrome(
     magnification: Float,
@@ -398,8 +392,6 @@ private fun LoupeChrome(
     meter: FocusMeterState,
     hideProgress: Float?,
     unavailable: Boolean,
-    viewAspect: Float,
-    mapPoint: Offset,
     onZoom: () -> Unit,
     onClose: () -> Unit,
     onMove: (Offset) -> Unit,
@@ -478,16 +470,6 @@ private fun LoupeChrome(
                         drawLine(Color.White, Offset(size.width, 0f), Offset(0f, size.height), 1.6.dp.toPx(), StrokeCap.Round)
                     }
                 }
-            }
-            // Where the loupe is looking within the frame.
-            val mapHeight = 26.dp
-            val mapWidth = (mapHeight * viewAspect.coerceIn(.4f, 2.5f))
-            Canvas(Modifier.size(mapWidth, mapHeight)) {
-                drawRoundRect(Color.Black.copy(alpha = .45f), cornerRadius = CornerRadius(3.dp.toPx()))
-                drawRoundRect(Color.White.copy(alpha = .7f), cornerRadius = CornerRadius(3.dp.toPx()), style = Stroke(1.dp.toPx()))
-                val dot = Size(4.dp.toPx(), 3.dp.toPx())
-                val center = Offset(mapPoint.x.coerceIn(0f, 1f) * size.width, mapPoint.y.coerceIn(0f, 1f) * size.height)
-                drawRect(CameraColors.Accent, center - Offset(dot.width / 2, dot.height / 2), dot)
             }
         }
         // Manual focus shows the focus meter; tap to focus shows how to keep the loupe open.

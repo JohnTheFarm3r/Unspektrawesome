@@ -1,0 +1,86 @@
+#version 450
+#extension GL_EXT_control_flow_attributes : require
+// Pass 1: reads the CFA image once and writes pyramid level 0, one texel per
+// 8x8 samples (4x4 Bayer quads). A workgroup covers a 64x64 sample tile.
+// Neighboring threads read neighboring 16 bytes, the pattern mobile GPUs read
+// fastest: each thread reads a strip 4 samples wide and 8 tall, and two
+// neighboring strips make one texel. Tiles
+// with any sample close to clipping are appended to the tile list, so the
+// rebuild pass runs only there.
+#include "hr_common.glsl"
+
+layout(local_size_x = 16, local_size_y = 8) in;
+
+layout(std430, binding = 1) buffer Tiles { uint cmd[4]; uint tiles[]; };
+layout(binding = 2, rgba16f) writeonly uniform image2D lv0;
+
+shared vec4 half_[128];
+shared uint hotTile;
+
+float peak(vec4 q) {
+    return max(max(q.x, q.y), max(q.z, q.w));
+}
+
+// True when quads q and n (same CFA layout) match in every
+// sample within 6%, or n is missing (all 0). Tested without divisions, which are slow
+// on GPUs.
+bool alike(vec4 q, vec4 n) {
+    return all(greaterThanEqual(min(q, n), 0.94 * max(q, n))) || n == vec4(0.0);
+}
+
+// Color sample of quad q given its neighbors in the strip. It counts only
+// when it matches each of them in every channel: a quad straddling an
+// object edge, a treetop sample next to a sky sample, does not.
+vec4 quad(vec4 q, vec4 n0, vec4 n1) {
+    const bool even = alike(q, n0) && alike(q, n1);
+    return quadSample(pick(q, pc.pos.x), pick(q, pc.pos.y), pick(q, pc.pos.z), pick(q, pc.pos.w), even);
+}
+
+void main() {
+    const ivec2 l = ivec2(gl_LocalInvocationID.xy);
+    const uint li = gl_LocalInvocationIndex;
+    if (li == 0u) hotTile = 0u;
+
+    // Stage 1 covers the whole frame and lists the tiles with clipping;
+    // stage 2 runs on the listed tiles only (two workgroups are dispatched
+    // per tile, the second has nothing to do).
+    const bool stage2 = pc.misc.z == 2;
+    if (stage2 && gl_WorkGroupID.y != 0u) return;
+    const uint tid = stage2 ? tiles[gl_WorkGroupID.x] : 0u;
+    const ivec2 tile = stage2 ? ivec2(int(tid & 0xFFFFu), int(tid >> 16)) : ivec2(gl_WorkGroupID.xy);
+    const ivec2 p0 = tile * 64 + l * ivec2(4, 8);
+    vec4 acc = vec4(0.0);
+    float mx = 0.0;
+    // Quads are compared with their horizontal neighbor and the quad above
+    // within the strip. Rows are streamed, keeping only the previous row.
+    if (p0.x < pc.size.x && p0.y < pc.size.y) {
+        // Quads cut by the right or bottom edge only count for the flag.
+        const bool fullX0 = p0.x + 1 < pc.size.x, fullX1 = p0.x + 3 < pc.size.x;
+        vec4 prev0 = vec4(0.0), prev1 = vec4(0.0); // the quads above
+        [[unroll]] for (int y = 0; y < 4; ++y) {
+            const vec4 a = loadRow(p0.y + 2 * y, p0.x), b = loadRow(p0.y + 2 * y + 1, p0.x);
+            const vec4 q0 = vec4(a.xy, b.xy), q1 = vec4(a.zw, b.zw);
+            mx = max(mx, max(peak(q0), peak(q1)));
+            if (p0.y + 2 * y + 1 < pc.size.y) {
+                if (fullX0) acc += quad(q0, q1, prev0);
+                if (fullX1) acc += quad(q1, q0, prev1);
+            }
+            prev0 = q0;
+            prev1 = q1;
+        }
+    }
+    half_[li] = acc;
+    barrier();
+    if (mx >= pc.level.y) hotTile = 1u;
+    // Neighboring strips pair up into one texel.
+    if ((l.x & 1) == 0) {
+        vec4 t = acc + half_[li + 1u];
+        if (t.w > 1.0) t /= t.w;
+        imageStore(lv0, tile * 8 + ivec2(l.x >> 1, l.y), t);
+    }
+    barrier();
+    if (li == 0u && hotTile != 0u && !stage2) {
+        uint slot = atomicAdd(cmd[0], 1u);
+        tiles[slot] = gl_WorkGroupID.x | (gl_WorkGroupID.y << 16);
+    }
+}

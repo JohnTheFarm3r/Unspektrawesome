@@ -261,6 +261,7 @@
     "Unspektrawesome RAW",
     "Unspektrawesome {VERSION_NAME}",
     "VF-S",
+    "VF-R",
     "VF: {viewfinder}",
     "VP8",
     "VP9",
@@ -349,7 +350,9 @@
     "P",
     "Crystal\nArchive",
     "Type II",
-    "HD"
+    "HD",
+    "TINT",
+    "AT"
   ],
   "strings": {
     "Crystal\nArchive": "Crystal\nArchive",
@@ -1651,6 +1654,14 @@
     "Photo": "Fénykép",
     "Photo Mode": "Fotómód",
     "Photo OIS": "Fotó OIS",
+    "Anamorphic lens": "Anamorf objektív",
+    "DESQUEEZE": "VISSZANYÚJTÁS",
+    "Desqueeze": "Visszanyújtás",
+    "Desqueeze factor": "Visszanyújtási tényező",
+    "Enter a desqueeze factor from 1.05 to 2.5.": "Adjon meg 1,05 és 2,5 közötti visszanyújtási tényezőt.",
+    "For an anamorphic clip-on lens. Stretches the picture back to its true width in the viewfinder, videos and photos. Videos keep their width and become less tall; photos keep their height and become wider. Panoramas are not stretched.": "Csíptetős anamorf előtéthez. Visszanyújtja a képet a valódi szélességére a keresőben, a videókon és a fotókon. A videók megtartják a szélességüket és alacsonyabbak lesznek; a fotók megtartják a magasságukat és szélesebbek lesznek. A panorámákat nem nyújtja meg.",
+    "Squeezed by the lens": "Az objektív összenyomta",
+    "Stretched back": "Visszanyújtva",
     "Photo crop": "Fénykép kivágása",
     "Photo crop ratios": "Fénykép kivágási arányai",
     "Photo error details": "Fotó hiba részletei",
@@ -3645,6 +3656,16 @@
     "Up to its frames per second": "Legfeljebb a másodpercenkénti képkockáiig",
     "Hl. Compression": "Csúcsfény-tömör.",
     "Highlight Recovery": "Csúcsfény-visszaállítás",
-    "Photo highlight recovery": "Csúcsfény-visszaállítás fotókon"
+    "Photo highlight recovery": "Csúcsfény-visszaállítás fotókon",
+    "TINT": "TINT",
+    "AT": "AT",
+    "Highlight recovery failed: ": "A csúcsfény-visszaállítás sikertelen: ",
+    "Rounded viewfinder": "Lekerekített kereső",
+    "Rounds the picture's corners and leaves a small margin at its sides": "Lekerekíti a kép sarkait, és kis szegélyt hagy az oldalain",
+    "Rounded corners with a small side margin": "Lekerekített sarkok kis oldalszegéllyel",
+    "Square corners, edge to edge": "Szögletes sarkok, széltől szélig",
+    "Viewfinder RAW preview": "Kereső RAW-előnézet",
+    "VF-R": "VF-R",
+    "In photo and burst mode the VF-S button becomes VF-R. It switches between the camera preview and the RAW preview, both with your film look.": "Fotó és sorozat módban a VF-S gombból VF-R lesz. A kamera előnézete és a RAW-előnézet között vált, mindkettő a filmes megjelenéseddel."
   }
 }

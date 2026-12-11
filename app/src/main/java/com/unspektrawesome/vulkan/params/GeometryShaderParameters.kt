@@ -78,5 +78,24 @@ class GeometryShaderParameters private constructor(
         }
 
         fun from(snapshot: FrameGeometrySnapshot) = GeometryShaderParameters(snapshot)
+
+        /**
+         * How much wider than tall each output pixel covers on the sensor, from the crop and the output size of
+         * [geometry] for a RAW frame of [rawWidth] by [rawHeight]. Above 1 for an anamorphic lens's desqueezed
+         * picture; the rounding of ordinary output sizes counts as 1.
+         */
+        fun desqueeze(geometry: ByteBuffer, rawWidth: Int, rawHeight: Int): Float {
+            val values = geometry.duplicate().order(ByteOrder.nativeOrder())
+            val swapped = values.getInt(TRANSFORM_OFFSET) % 2 != 0
+            val width = values.getInt(TRANSFORM_OFFSET + 8).toFloat()
+            val height = values.getInt(TRANSFORM_OFFSET + 12).toFloat()
+            val outputX = if (swapped) height else width
+            val outputY = if (swapped) width else height
+            val cropX = values.getFloat(SOURCE_CROP_OFFSET + 8) * rawWidth
+            val cropY = values.getFloat(SOURCE_CROP_OFFSET + 12) * rawHeight
+            if (outputX <= 0f || outputY <= 0f || cropX <= 0f || cropY <= 0f) return 1f
+            val desqueeze = (outputX / cropX) / (outputY / cropY)
+            return if (desqueeze.isFinite() && kotlin.math.abs(desqueeze - 1f) >= .02f) desqueeze else 1f
+        }
     }
 }

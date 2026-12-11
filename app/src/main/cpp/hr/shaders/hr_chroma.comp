@@ -1,0 +1,38 @@
+#version 450
+// Pass 3: the color of every level 0 texel. The pyramid is read from level 0
+// upward, each level filling what the finer ones left open, until the
+// confidence is used up. This carries the color of the nearest unclipped
+// bright area into clipped ones. Also stores how many levels up the color
+// came from, the distance to it.
+#include "hr_common.glsl"
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(binding = 7) uniform sampler2D pyramid;
+layout(binding = 13, rgba16f) writeonly uniform image2D chroma;
+
+void main() {
+    const ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    if (p.x >= pc.grid.x || p.y >= pc.grid.y) return;
+    if ((pc.misc.w & 1) != 0) {
+        imageStore(chroma, p, vec4(pc.neutral.rgb, 0.0));
+        return;
+    }
+    const int levels = int(pc.neutral.w);
+    const vec2 uv = (vec2(p) + 0.5) / vec2(pc.grid);
+    vec3 acc = vec3(0.0);
+    float rest = 1.0, depth = 0.0;
+    for (int k = 0; k < levels; ++k) {
+        const vec4 s = textureLod(pyramid, uv, float(k));
+        const float w = clamp(s.w, 0.0, 1.0);
+        acc += rest * s.rgb;
+        depth += rest * w * float(k);
+        rest *= 1.0 - w;
+        if (rest < 0.004) break;
+    }
+    // Levels are normalized to weight 1 at most, so the weights used sum to
+    // 1 - rest; white fills the remainder.
+    acc += rest * pc.neutral.rgb;
+    depth += rest * float(levels);
+    imageStore(chroma, p, vec4(acc, depth));
+}

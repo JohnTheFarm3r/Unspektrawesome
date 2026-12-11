@@ -247,8 +247,11 @@ fun CameraScreen(
     onFocusLoupeChanged: (com.unspektrawesome.preview.FocusLoupeRequest?) -> Unit = {},
     onAutoWhiteBalance: () -> Boolean,
     onWhiteBalanceTemperatureChanged: (Int) -> Boolean,
+    onWhiteBalanceTintChanged: (Int) -> Boolean = { false },
     viewfinderSpektraEnabled: Boolean = true,
     onViewfinderSpektraChanged: (Boolean) -> Unit = {},
+    viewfinderRawPreview: Boolean = false,
+    onViewfinderRawPreviewChanged: (Boolean) -> Unit = {},
     modeSwipeHintPending: Boolean = false,
     onModeSwipeHintFinished: () -> Unit = {},
     guideStep: Int = CAMERA_GUIDE_STEPS,
@@ -362,8 +365,11 @@ fun CameraScreen(
         onFocusLoupeChanged = onFocusLoupeChanged,
         onAutoWhiteBalance = onAutoWhiteBalance,
         onWhiteBalanceTemperatureChanged = onWhiteBalanceTemperatureChanged,
+        onWhiteBalanceTintChanged = onWhiteBalanceTintChanged,
         viewfinderSpektraEnabled = viewfinderSpektraEnabled,
         onViewfinderSpektraChanged = onViewfinderSpektraChanged,
+        viewfinderRawPreview = viewfinderRawPreview,
+        onViewfinderRawPreviewChanged = onViewfinderRawPreviewChanged,
         modeSwipeHintPending = modeSwipeHintPending,
         onModeSwipeHintFinished = onModeSwipeHintFinished,
         guideStep = guideStep,
@@ -478,8 +484,11 @@ private class CameraScreenInputs(
     @JvmField val onFocusLoupeChanged: (com.unspektrawesome.preview.FocusLoupeRequest?) -> Unit,
     @JvmField val onAutoWhiteBalance: () -> Boolean,
     @JvmField val onWhiteBalanceTemperatureChanged: (Int) -> Boolean,
+    @JvmField val onWhiteBalanceTintChanged: (Int) -> Boolean,
     @JvmField val viewfinderSpektraEnabled: Boolean,
     @JvmField val onViewfinderSpektraChanged: (Boolean) -> Unit,
+    @JvmField val viewfinderRawPreview: Boolean,
+    @JvmField val onViewfinderRawPreviewChanged: (Boolean) -> Unit,
     @JvmField val modeSwipeHintPending: Boolean,
     @JvmField val onModeSwipeHintFinished: () -> Unit,
     @JvmField val guideStep: Int,
@@ -593,8 +602,11 @@ private fun CameraScreenContent(inputs: CameraScreenInputs) {
     val onFocusLoupeChanged = inputs.onFocusLoupeChanged
     val onAutoWhiteBalance = inputs.onAutoWhiteBalance
     val onWhiteBalanceTemperatureChanged = inputs.onWhiteBalanceTemperatureChanged
+    val onWhiteBalanceTintChanged = inputs.onWhiteBalanceTintChanged
     val viewfinderSpektraEnabled = inputs.viewfinderSpektraEnabled
     val onViewfinderSpektraChanged = inputs.onViewfinderSpektraChanged
+    val viewfinderRawPreview = inputs.viewfinderRawPreview
+    val onViewfinderRawPreviewChanged = inputs.onViewfinderRawPreviewChanged
     val modeSwipeHintPending = inputs.modeSwipeHintPending
     val onModeSwipeHintFinished = inputs.onModeSwipeHintFinished
     val guideStep = inputs.guideStep
@@ -826,8 +838,17 @@ private fun CameraScreenContent(inputs: CameraScreenInputs) {
     val loupeSelected = preferences.focusAssist == com.unspektrawesome.settings.FocusAssist.LOUPE
     val loupeControlsFree = !spektraVisible && !advancedSpektraVisible && !settingsVisible && !actionsVisible && !compositionToolsOpen
     // Opening FOCUS shows the loupe before the first adjustment, as manual focusing starts there.
+    // Sliding on the focus value opens the loupe too, and keeps it a moment after the finger lifts.
+    var focusSlideLoupe by remember { mutableStateOf(false) }
+    val focusSlideScope = rememberCoroutineScope()
+    var focusSlideJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    val onFocusSliding: (Boolean) -> Unit = { sliding ->
+        focusSlideJob?.cancel()
+        if (sliding) focusSlideLoupe = true
+        else focusSlideJob = focusSlideScope.launch { delay(1_200); focusSlideLoupe = false }
+    }
     val loupeManual = loupeSelected && preferences.loupeManualFocus && cameraControls.manualFocusSupported &&
-        activeCameraParameter == CameraParameter.FOCUS && loupeControlsFree
+        (activeCameraParameter == CameraParameter.FOCUS || focusSlideLoupe) && loupeControlsFree
     val loupeOnTap = loupeSelected && preferences.loupeOnTap && cameraControls.autoFocus && loupeControlsFree
     // While focusing manually with the loupe, a tap chooses the point to magnify instead of metering.
     var loupeTargetRequest by remember { mutableStateOf<LoupeTargetRequest?>(null) }
@@ -1221,7 +1242,13 @@ private fun CameraScreenContent(inputs: CameraScreenInputs) {
         }
     }
     val filmSwipeEnabled = !settingsVisible && !compositionToolsOpen && !resetLookConfirmationVisible && !panoramaState.busy
-    BoxWithConstraints(Modifier.fillMaxSize().background(CameraColors.Background)
+    // With the rounded viewfinder on a phone, the top bar and the margins around the picture take the paper
+    // of the controls below, so the picture sits in one seamless surface.
+    val screenPaper by animateColorAsState(
+        if (preferences.roundedViewfinder && !com.unspektrawesome.settings.AppDisplaySize.isLargeScreen(
+                androidx.compose.ui.platform.LocalConfiguration.current)) CameraColors.Sheet else CameraColors.Background,
+        tween(220))
+    BoxWithConstraints(Modifier.fillMaxSize().background(screenPaper)
         .traceLensInput("screen") { "pending=$pendingLensSelection busy=$lensChangeBusy" }
         .pointerInput(controlRotationDegrees, filmSwipeEnabled, filmSwipeThreshold) {
             if (!filmSwipeEnabled) return@pointerInput
@@ -1247,8 +1274,10 @@ private fun CameraScreenContent(inputs: CameraScreenInputs) {
         }) {
         val screenWidth = maxWidth
         val screenHeight = maxHeight
+        val viewfinderBounds = remember { ViewfinderBounds() }
         CompositionLocalProvider(LocalCameraRotation provides controlRotationDegrees,
             LocalCameraWindowRotation provides controlRotationDegrees,
+            LocalViewfinderBounds provides viewfinderBounds,
             LocalHapticFeedback provides cameraHaptics,
             LocalCameraControlBackground provides CameraColors.PictureShade.copy(alpha = preferences.controlOpacity.coerceIn(0f, 1f))) {
             CameraPageTransition(settingsVisible, Modifier.fillMaxSize(), order = { if (it) 1 else 0 }) { showSettings ->
@@ -1338,9 +1367,8 @@ private fun CameraScreenContent(inputs: CameraScreenInputs) {
                     tween(260, easing = FastOutSlowInEasing), label = "Manual slider expansion")
                 var lastManualParameter by remember { mutableStateOf(CameraParameter.ISO) }
                 LaunchedEffect(activeCameraParameter) { activeCameraParameter?.let { lastManualParameter = it } }
-                val phoneValueCount = if (cameraControls.customAe) 8 else 7
                 val manualCardHeight = manualValueRowHeight()
-                val manualRows = manualValueRows(maxWidth - splitSideWidth * 2 - 8.dp, LocalDensity.current.fontScale, phoneValueCount)
+                val manualRows = manualValueRows(LocalDensity.current.fontScale)
                 // Room above the values and a gap under them before the capture modes.
                 val manualBaseHeight = 6.dp + manualCardHeight * manualRows + 6.dp * (manualRows - 1) + 6.dp
                 var manualRulerHeight by remember { mutableStateOf(74.dp) }
@@ -1437,9 +1465,23 @@ private fun CameraScreenContent(inputs: CameraScreenInputs) {
                 val previewHeight = freeHeight - previewTop + (collapsedPreviewHeight - freeHeight) * previewBehindControls +
                     (screenHeight - topBand - collapsedPreviewHeight) * previewExtension
                 val panoramaSideSpace = if (panoramaSidePreview) (panoramaPreviewSize + 8.dp) * panoramaAnimation.progress else 0.dp
+                // The rounded viewfinder setting leaves a small margin at the picture's sides and rounds its corners,
+                // except while a tall frame fills the screen behind the controls.
+                val roundedFrame by animateFloatAsState(if (preferences.roundedViewfinder) 1f else 0f,
+                    tween(220, easing = FastOutSlowInEasing), label = "Rounded viewfinder")
+                val roundedAmount = roundedFrame * (1f - previewExtension)
+                val roundedMargin = ROUNDED_VIEWFINDER_MARGIN * roundedAmount
+                // On phones with the rounded viewfinder the look drawer is the same paper as the margins around the
+                // picture: square at the top, with the picture's corners rounded where the drawer meets it.
+                val phoneRounded = if (splitLayout) 0f else roundedAmount
+                val lookSheetCorner = LOOK_SHEET_CORNER * (1f - phoneRounded)
+                val lookSheetShape = remember(lookSheetCorner) { RoundedCornerShape(topStart = lookSheetCorner, topEnd = lookSheetCorner) }
+                var lookSheetTop by remember { mutableStateOf(Float.NaN) }
+                if (filmExpansion == 0f && !lookSheetTop.isNaN()) SideEffect { lookSheetTop = Float.NaN }
                 val layoutViewport = CameraLayout.fittedViewfinder(CameraArea(
-                    (previewLeft + if (panoramaSidePreview && controlRotationDegrees == 90f) panoramaSideSpace else 0.dp).value, previewTop.value,
-                    (previewWidth - panoramaSideSpace).coerceAtLeast(1.dp).value, previewHeight.value), animatedAspectRatio)
+                    (previewLeft + roundedMargin + if (panoramaSidePreview && controlRotationDegrees == 90f) panoramaSideSpace else 0.dp).value,
+                    previewTop.value,
+                    (previewWidth - panoramaSideSpace - roundedMargin * 2).coerceAtLeast(1.dp).value, previewHeight.value), animatedAspectRatio)
                     // A near-square screen keeps the picture at the top and gives the space below it to the controls.
                     // A tall frame that runs behind the controls also starts right under the camera band.
                     // On phones the window hangs from the top bar, with any spare height left below it.
@@ -1466,13 +1508,21 @@ private fun CameraScreenContent(inputs: CameraScreenInputs) {
                 val nativeViewport = run {
                     val extension = if (!splitLayout && !panoramaState.busy && preferences.extendTallCropPreview &&
                         maxWidth / viewfinderSurfaceAspectRatio > collapsedPreviewHeight + .5.dp) 1f else 0f
-                    val left = with(density) { -cameraInsets.getLeft(this, direction).toDp() } * extension + splitPreviewInset
-                    val width = maxWidth - splitPreviewInset * 2 + (screenWidth - maxWidth) * extension
+                    val margin = ROUNDED_VIEWFINDER_MARGIN * roundedFrame * (1f - extension)
+                    val left = with(density) { -cameraInsets.getLeft(this, direction).toDp() } * extension + splitPreviewInset + margin
+                    val width = maxWidth - splitPreviewInset * 2 + (screenWidth - maxWidth) * extension - margin * 2
                     val height = freeHeight - previewTop + (collapsedPreviewHeight - freeHeight) * previewBehindControls +
                         (screenHeight - topBand - collapsedPreviewHeight) * extension
                     CameraLayout.fittedViewfinder(CameraArea(left.value, previewTop.value, width.coerceAtLeast(1.dp).value,
                         height.coerceAtLeast(1.dp).value), viewfinderSurfaceAspectRatio)
                         .let { it.copy(top = it.top + (previewTop.value - it.top) * extension) }
+                }
+                SideEffect {
+                    viewfinderBounds.rect = with(density) {
+                        Rect(guideOrigin.x + viewport.left.dp.toPx(), guideOrigin.y + viewport.top.dp.toPx(),
+                            guideOrigin.x + (viewport.left + viewport.width).dp.toPx(),
+                            guideOrigin.y + (viewport.top + viewport.height).dp.toPx())
+                    }
                 }
                 val splitPanelTop = if (stackedSplit) (viewport.top + viewport.height).dp + 8.dp else freeHeight
                 val viewfinderBottom = splitPanelTop
@@ -1510,6 +1560,12 @@ private fun CameraScreenContent(inputs: CameraScreenInputs) {
                         viewfinder()
                     }
                 }
+                val cornerRadius = ROUNDED_VIEWFINDER_RADIUS * roundedAmount * (1f - editorProgress)
+                // The open drawer covers the bottom of the picture, so the rounded corners follow its top edge.
+                val cornerHeight = if (!splitLayout && filmExpansion > 0f && !lookSheetTop.isNaN())
+                    with(density) { lookSheetTop.toDp() }.value.minus(viewport.top).coerceIn(1f, viewport.height) else viewport.height
+                if (cornerRadius > .5.dp) ViewfinderCorners(Modifier.offset(viewport.left.dp, viewport.top.dp)
+                    .wrapContentSize(Alignment.TopStart, unbounded = true).size(viewport.width.dp, cornerHeight.dp), cornerRadius, screenPaper)
                 // The picture's guides, touch targets and overlays step aside while the phone editor is open.
                 if (editorProgress < 1f) CameraViewport(Modifier.offset(viewport.left.dp, viewport.top.dp).wrapContentSize(Alignment.TopStart, unbounded = true)
                     .size(viewport.width.dp, viewport.height.dp).graphicsLayer { alpha = chromeAlpha }.testTag("Camera viewport")
@@ -1622,10 +1678,12 @@ private fun CameraScreenContent(inputs: CameraScreenInputs) {
                         // picture between the controls and the screen edge is left unshaded.
                         .then(if (phoneShade > 0f) Modifier.drawBehind {
                             val below = (captureLift + 96.dp).toPx()
+                            // Below the open drawer's rounded top corners, so the picture beside them is not darkened.
+                            val top = lookSheetCorner.toPx() * filmExpansion
                             drawRect(Brush.verticalGradient(
                                 0f to Color.Black.copy(alpha = phoneShade * .55f), .18f to Color.Black.copy(alpha = phoneShade),
-                                1f to Color.Black.copy(alpha = phoneShade), endY = size.height),
-                                size = androidx.compose.ui.geometry.Size(size.width, size.height + below))
+                                1f to Color.Black.copy(alpha = phoneShade), startY = top, endY = size.height),
+                                Offset(0f, top), androidx.compose.ui.geometry.Size(size.width, size.height - top + below))
                         } else Modifier)
                         // Phones put the controls on the same paper as the look drawer, down to the screen edge,
                         // leaving the drawer's rounded top corners clear while it opens. With the drawer closed the
@@ -1636,7 +1694,7 @@ private fun CameraScreenContent(inputs: CameraScreenInputs) {
                                 if (fill > 0f) {
                                     val gap = (maxHeight - captureLift - drawnDockHeight - (viewport.top + viewport.height).dp)
                                         .coerceAtLeast(0.dp).toPx()
-                                    val top = 26.dp.toPx() * filmExpansion - gap * (1f - filmExpansion)
+                                    val top = lookSheetCorner.toPx() * filmExpansion - gap * (1f - filmExpansion)
                                     val below = (captureLift + 96.dp).toPx()
                                     drawRect(CameraColors.Sheet.copy(alpha = fill), Offset(0f, top),
                                         androidx.compose.ui.geometry.Size(size.width, size.height - top + below))
@@ -1646,7 +1704,7 @@ private fun CameraScreenContent(inputs: CameraScreenInputs) {
                         // drawn over the controls' own background so the band below them matches.
                         // It starts below the sheet's rounded top corners.
                         .then(if (!splitLayout && filmExpansion > 0f) Modifier.drawBehind {
-                            val top = 26.dp.toPx()
+                            val top = lookSheetCorner.toPx()
                             val below = (captureLift + 96.dp).toPx()
                             drawRect(CameraColors.Sheet.copy(alpha = filmExpansion), Offset(0f, top),
                                 androidx.compose.ui.geometry.Size(size.width, size.height - top + below))
@@ -1671,13 +1729,16 @@ private fun CameraScreenContent(inputs: CameraScreenInputs) {
                         }, cardWidth = viewport.width.dp)
                     if (spektraVisible || advancedSpektraVisible || filmExpansion > 0f) Box(
                         Modifier.fillMaxWidth().height(filmHeight * filmExpansion).clipToBounds()
+                            .onGloballyPositioned { lookSheetTop = it.positionInRoot().y - guideOrigin.y }
                             // The phone sheet slides open solid; fading it as a layer would make the card shadows
                             // and the selected glow pop in only when the fade ends.
                             .then(if (splitLayout) Modifier.graphicsLayer { alpha = filmExpansion } else Modifier)
                             // On phones the look drawer is a paper sheet with a grab handle, even over the picture.
                             // Large screens keep the controls' own shade.
                             .then(if (splitLayout) Modifier.background(remember(dockOverlap) { CameraColors.viewfinderDockBackground(dockOverlap) })
-                                else Modifier.paperRaised(LookSheetShape, CameraColors.Sheet, 0.dp, OverPicture.SOLID)
+                                // Joined to the margins it is flat paper, without the raised edge's highlight.
+                                else (if (phoneRounded > .5f) Modifier.clip(lookSheetShape).background(CameraColors.Sheet)
+                                    else Modifier.paperRaised(lookSheetShape, CameraColors.Sheet, 0.dp, OverPicture.SOLID))
                                     .drawBehind {
                                         val grab = androidx.compose.ui.geometry.Size(32.dp.toPx(), 4.dp.toPx())
                                         drawRoundRect(CameraColors.Track, Offset((size.width - grab.width) / 2, 8.dp.toPx()), grab,
@@ -1759,17 +1820,25 @@ private fun CameraScreenContent(inputs: CameraScreenInputs) {
                                 onAutoFocus = onAutoFocus, onAutoWhiteBalance = onAutoWhiteBalance,
                                 onAeBalance = { onPreferencesChanged(preferences.withAeBalance(it)) },
                                 onShadows = { value -> spektraRepository.updateParams { it.copy(inputShadows = value) } },
-                                onHighlights = { value -> spektraRepository.updateParams { it.copy(inputHighlights = value) } }),
+                                onHighlights = { value -> spektraRepository.updateParams { it.copy(inputHighlights = value) } },
+                                onIsoChanged = onIsoChanged, onExposureTimeChanged = onExposureTimeChanged,
+                                onFocusDistanceChanged = onFocusDistanceChanged,
+                                onWhiteBalanceTemperatureChanged = onWhiteBalanceTemperatureChanged,
+                                onWhiteBalanceTintChanged = onWhiteBalanceTintChanged,
+                                onFocusSliding = onFocusSliding),
                             onClose = { activeCameraParameter = null },
                             modifier = Modifier.fillMaxWidth().wrapContentHeight(Alignment.Top, unbounded = true).height(manualHeight)
                                 .onGloballyPositioned { guideTargets["manual"] = it.boundsInRoot() },
                         ) {
                             CameraParameterSlider(activeCameraParameter ?: lastManualParameter, cameraControls, onExposureCompensationChanged,
                                 onAutoExposure, onIsoChanged, onExposureTimeChanged, onAutoFocus, onFocusDistanceChanged,
-                                onAutoWhiteBalance, onWhiteBalanceTemperatureChanged, controlRotationDegrees, Modifier.fillMaxSize(),
+                                // The scale stays upright when the phone turns, so the drawer keeps its height; the values
+                                // in the row above turn instead.
+                                onAutoWhiteBalance, onWhiteBalanceTemperatureChanged, 0f, Modifier.fillMaxSize(),
                                 onContentHeightChanged = { manualRulerHeight = it },
                                 shutterWarningThresholdNs = shutterWarningThresholdNs, manualOnly = panoramaState.busy,
                                 compact = true,
+                                onWhiteBalanceTintChanged = onWhiteBalanceTintChanged,
                                 aeBalance = preferences.aeBalance(),
                                 onAeBalance = { onPreferencesChanged(preferences.withAeBalance(it)) },
                                 shadows = spektra.params.inputShadows,
@@ -1800,12 +1869,16 @@ private fun CameraScreenContent(inputs: CameraScreenInputs) {
                         cameraControls.customAe)
                     val captureActions: @Composable (CaptureActionsLayout, Modifier) -> Unit = { actionsLayout, actionsModifier ->
                     androidx.compose.runtime.CompositionLocalProvider(LocalControlsOverPicture provides (controlsOverPicture)) {
-                    CaptureActions(viewfinderSpektraEnabled, !hardwareShutterReady, lastPhotoUri, {
+                    // With the camera's own preview chosen, the photo modes' VF-R button switches to the RAW preview.
+                    val rawToggle = preferences.viewfinderSource == com.unspektrawesome.settings.ViewfinderSource.ISP &&
+                        (captureMode == CaptureMode.PHOTO || captureMode == CaptureMode.BURST)
+                    CaptureActions(if (rawToggle) viewfinderRawPreview else viewfinderSpektraEnabled, !hardwareShutterReady, lastPhotoUri, {
                         if (processingGuideActive && processingGuideStep == 3) openGalleryGuide()
                         else onOpenGallery()
                     },
                         {
-                            onViewfinderSpektraChanged(!viewfinderSpektraEnabled)
+                            if (rawToggle) onViewfinderRawPreviewChanged(!viewfinderRawPreview)
+                            else onViewfinderSpektraChanged(!viewfinderSpektraEnabled)
                             if (cameraGuide == CameraGuideStep.PREVIEW) onGuideStepChanged(CameraGuideStep.EXPOSURE.ordinal)
                         },
                         timedShutter.onPress, { flipTarget?.let { pendingLensSelection = it.route.routeId } }, flipTarget != null && !videoState.busy && !panoramaState.busy,
@@ -1825,6 +1898,7 @@ private fun CameraScreenContent(inputs: CameraScreenInputs) {
                         overlayFraction = dockOverlap,
                         thumbnailFeedback = visibleFeedback?.takeUnless { it.requiresAttention },
                         mode = captureMode,
+                        rawPreviewToggle = rawToggle,
                         burst = burstState.takeIf { it.enabled },
                         finishPulse = panoramaState.recording && panoramaState.grid == null &&
                             panoramaState.guide == com.unspektrawesome.panorama.PanoramaGuide.LIMIT,
@@ -1842,7 +1916,7 @@ private fun CameraScreenContent(inputs: CameraScreenInputs) {
                             onLockedRecording()
                         }) else null,
                         recordingLock = recordingLock,
-                        // Phones get the lock button beside the shutter. Large screens keep their own arrangement.
+                        // Phones get the lock button beside the shutter; large screens put it in the left column.
                         controlsLocked = controlsLocked,
                         onControlsLock = if (actionsLayout != CaptureActionsLayout.SHUTTER_SIDE &&
                             actionsLayout != CaptureActionsLayout.SHUTTER_STACK && !videoState.busy && !panoramaState.busy)
@@ -1937,7 +2011,7 @@ private fun CameraScreenContent(inputs: CameraScreenInputs) {
                                 }
                             }
                             if (!videoState.busy && !panoramaState.busy &&
-                                timedShutter.remaining == 0 && activeCameraParameter == null &&
+                                timedShutter.remaining == 0 &&
                                 cameraControls.pendingExposureTimeNs == null && !showLongShutterNotice) {
                             CameraLensRail(if (selectedFront) enabledCameras.filter { it.facing == LensFacing.FRONT } else rearCameras,
                                 selectedLensId, { pendingLensSelection = it }, preferences = preferences, glass = true,
@@ -2258,7 +2332,23 @@ private fun CameraScreenContent(inputs: CameraScreenInputs) {
 
 private fun manualCameraCardHeight(fontScale: Float) = 56.dp * fontScale + 24.dp * (fontScale - 1f).coerceAtLeast(0f)
 
-/** The phone's row of values, left to right: EV, ISO, S, F, WB, BAL (with the app's own exposure), SH and HC. */
+/** Corner rounding and side margin of the viewfinder with the rounded viewfinder setting on. */
+private val ROUNDED_VIEWFINDER_RADIUS = 14.dp
+private val ROUNDED_VIEWFINDER_MARGIN = 8.dp
+
+/** Fine steps per step of the ISO and shutter sliders when sliding on the value, and the slide each one takes. */
+private const val FINE_SWIPE_STEPS = 3
+private val FINE_SWIPE_STEP_DP = 5.dp
+
+/** Sliding on the tint value moves it one unit at a time across the whole tint range. */
+private val TINT_SWIPE_RANGE = -150..150
+private val TINT_SWIPE_STEP_DP = 3.dp
+
+/** Sliding on the white balance value moves it in steps of 10 K from 2000 K to 10000 K. */
+private const val WB_SWIPE_STEP = 10
+private val WB_SWIPE_STEP_DP = 2.dp
+
+/** The phone's row of values, left to right: EV, ISO, S, F, WB, TINT, BAL (with the app's own exposure), SH and HC. */
 private fun phoneManualValues(
     controls: CameraControlState,
     shutterWarningThresholdNs: Long,
@@ -2276,6 +2366,12 @@ private fun phoneManualValues(
     onAeBalance: (Float) -> Unit,
     onShadows: (Float) -> Unit,
     onHighlights: (Float) -> Unit,
+    onIsoChanged: (Int) -> Boolean,
+    onExposureTimeChanged: (Long) -> Boolean,
+    onFocusDistanceChanged: (Float) -> Boolean,
+    onWhiteBalanceTemperatureChanged: (Int) -> Boolean,
+    onWhiteBalanceTintChanged: (Int) -> Boolean,
+    onFocusSliding: (Boolean) -> Unit,
 ): List<ManualValue> {
     fun signed(value: Float, text: String) = when {
         value > 0f -> "+$text"
@@ -2285,7 +2381,8 @@ private fun phoneManualValues(
     val ev = controls.exposureCompensation * controls.exposureCompensationStepEv
     val evText = formatEv(abs(ev))
     val canLock = !manualOnly && controls.customAe
-    fun exposureValue(parameter: CameraParameter, label: String, value: String, auto: Boolean, slow: Boolean = false): ManualValue {
+    fun exposureValue(parameter: CameraParameter, label: String, value: String, auto: Boolean, slow: Boolean = false,
+        swipe: ManualSwipe? = null): ManualValue {
         val priority = controls.isPriorityLocked(parameter)
         val (mode, modeColor) = manualValueMode(auto, priority)
         // A value set by hand stays lime while its slider is closed. A priority lock is blue instead.
@@ -2298,6 +2395,7 @@ private fun phoneManualValues(
             },
             labelColor = if (priority) CameraColors.ExposurePriority else if (!auto) CameraColors.Accent else null,
             enabled = controls.manualExposureSupported || auto,
+            swipe = swipe.takeIf { controls.manualExposureSupported },
             reset = if (!manualOnly && !auto) ({ onAutoExposure(); Unit }) else null,
             resetDescription = "Return to Auto",
             onLongClick = if (canLock) ({ if (parameter == CameraParameter.ISO) onIsoPriority() else onShutterPriority(); Unit }) else null,
@@ -2312,19 +2410,55 @@ private fun phoneManualValues(
     val balance = com.unspektrawesome.camera.exposure.AeBalance.normalize(aeBalance)
     val shadowPercent = (shadows * 100f).roundToInt()
     val highlightPercent = (highlights * 100f).roundToInt()
+    // In auto the tint is not shown, so the value does not jump around while the camera adjusts it.
+    val tintAuto = controls.autoWhiteBalance || controls.whiteBalanceTint == null
     return listOfNotNull(
-        ManualValue(CameraParameter.EV, "EV", evText, signed(ev, evText), signedValueColor(ev),
+        ManualValue(CameraParameter.EV, "EV", signed(ev, evText), signed(ev, evText), evValueColor(ev), keepValueColor = true,
+            swipe = ManualSwipe(controls.exposureCompensation,
+                controls.exposureCompensationMin..controls.exposureCompensationMax,
+                // The camera's own EV step is the finest it accepts, so each step takes a longer slide instead.
+                stepDp = 9.dp,
+                onIndex = { onExposureCompensationChanged(it) }) { index ->
+                val value = index * controls.exposureCompensationStepEv
+                signed(value, formatEv(abs(value))) to evValueColor(value)
+            },
             enabled = controls.autoExposure && controls.exposureCompensationMin < controls.exposureCompensationMax,
             reset = if (controls.exposureCompensation != 0) ({ onExposureCompensationChanged(0); Unit }) else null,
             resetDescription = "Reset to 0"),
-        exposureValue(CameraParameter.ISO, "ISO", "${controls.iso}", controls.isoAuto),
+        exposureValue(CameraParameter.ISO, "ISO", "${controls.iso}", controls.isoAuto,
+            // Sliding moves in ninths of a stop, three steps between the slider's third-stop marks.
+            swipe = ExposureRulerScale(isoStops(controls.isoMin, controls.isoMax).map(Int::toLong)).let { scale ->
+                ManualSwipe((scale.position(controls.iso.toLong()) * FINE_SWIPE_STEPS).roundToInt(),
+                    0..scale.stops.lastIndex * FINE_SWIPE_STEPS, stepDp = FINE_SWIPE_STEP_DP,
+                    onIndex = { onIsoChanged(scale.value(it.toFloat() / FINE_SWIPE_STEPS).toInt()) }) {
+                    "${scale.value(it.toFloat() / FINE_SWIPE_STEPS)}" to CameraColors.Accent
+                }
+            }),
         exposureValue(CameraParameter.SHUTTER, "S", formatFineShutter(controls.selectedExposureTimeNs), controls.shutterAuto,
-            slow = controls.selectedExposureTimeNs > shutterWarningThresholdNs),
+            slow = controls.selectedExposureTimeNs > shutterWarningThresholdNs,
+            swipe = ExposureRulerScale(shutterStops(controls.exposureTimeMinNs, controls.exposureTimeMaxNs)
+                .map(ShutterStop::nanoseconds)).let { scale ->
+                ManualSwipe((scale.position(controls.selectedExposureTimeNs) * FINE_SWIPE_STEPS).roundToInt(),
+                    0..scale.stops.lastIndex * FINE_SWIPE_STEPS, stepDp = FINE_SWIPE_STEP_DP,
+                    onIndex = { onExposureTimeChanged(scale.shutterValue(it.toFloat() / FINE_SWIPE_STEPS)) }) {
+                    val nanoseconds = scale.shutterValue(it.toFloat() / FINE_SWIPE_STEPS)
+                    formatFineShutter(nanoseconds) to
+                        (if (nanoseconds > shutterWarningThresholdNs) CameraColors.SlowShutter else CameraColors.Accent)
+                }
+            }),
         ManualValue(CameraParameter.FOCUS, "F", focusText,
             mode = manualValueMode(controls.autoFocus).first, modeColor = manualValueMode(controls.autoFocus).second,
             valueColor = if (controls.autoFocus) CameraColors.Text else CameraColors.Accent,
             labelColor = if (controls.autoFocus) null else CameraColors.Accent,
             enabled = controls.manualFocusSupported || controls.autoFocus,
+            swipe = if (!controls.manualFocusSupported) null else ManualSwipe(
+                (FocusScale.position(controls.focusDistance, controls.minimumFocusDistance) * 100f).roundToInt().coerceIn(0, 100),
+                0..100, onIndex = { onFocusDistanceChanged(FocusScale.distance(it / 100f, controls.minimumFocusDistance)) },
+                onSliding = onFocusSliding) {
+                val diopters = FocusScale.distance(it / 100f, controls.minimumFocusDistance)
+                (if (FocusScale.isInfinity(diopters)) "∞" else String.format(Locale.ROOT, "%.2fm", 1f / diopters)) to
+                    CameraColors.Accent
+            },
             reset = if (!manualOnly && !controls.autoFocus) ({ onAutoFocus(); Unit }) else null,
             resetDescription = "Return to Auto"),
         ManualValue(CameraParameter.WHITE_BALANCE, "WB", if (controls.autoWhiteBalance || kelvin == null) "AWB" else "${kelvin}K",
@@ -2332,18 +2466,50 @@ private fun phoneManualValues(
             valueColor = if (!controls.autoWhiteBalance && kelvin != null) CameraColors.Accent else CameraColors.Text,
             labelColor = if (!controls.autoWhiteBalance && kelvin != null) CameraColors.Accent else null,
             enabled = controls.manualWhiteBalanceSupported || controls.autoWhiteBalance,
+            swipe = if (!controls.manualWhiteBalanceSupported) null else ManualSwipe(
+                (((kelvin ?: 5000) - 2000) / WB_SWIPE_STEP).coerceIn(0, 8000 / WB_SWIPE_STEP), 0..8000 / WB_SWIPE_STEP,
+                stepDp = WB_SWIPE_STEP_DP,
+                onIndex = { onWhiteBalanceTemperatureChanged(2000 + it * WB_SWIPE_STEP) }) {
+                val kelvin = 2000 + it * WB_SWIPE_STEP
+                "${kelvin}K" to CameraColors.whiteBalanceColor((kelvin - 2000) / 8000f)
+            },
             reset = if (!manualOnly && !controls.autoWhiteBalance) ({ onAutoWhiteBalance(); Unit }) else null,
             resetDescription = "Return to Auto"),
+        // Tint follows the camera's automatic white balance until either it or the temperature is set by hand.
+        (if (tintAuto) "AT" else formatTint(controls.whiteBalanceTint ?: 0)).let { text ->
+            ManualValue(CameraParameter.TINT, "TINT", text, if (tintAuto) "Auto" else text,
+                if (tintAuto) CameraColors.Text else tintColor(controls.whiteBalanceTint ?: 0), keepValueColor = !tintAuto,
+                mode = manualValueMode(controls.autoWhiteBalance).first, modeColor = manualValueMode(controls.autoWhiteBalance).second,
+                labelColor = if (!controls.autoWhiteBalance) CameraColors.Accent else null,
+                enabled = controls.manualWhiteBalanceSupported || controls.autoWhiteBalance,
+                swipe = if (!controls.manualWhiteBalanceSupported) null else ManualSwipe(
+                    (controls.whiteBalanceTint ?: 0).coerceIn(TINT_SWIPE_RANGE), TINT_SWIPE_RANGE,
+                    stepDp = TINT_SWIPE_STEP_DP,
+                    onIndex = { onWhiteBalanceTintChanged(it) }) {
+                    formatTint(it) to tintColor(it)
+                },
+                reset = if (!manualOnly && !controls.autoWhiteBalance) ({ onAutoWhiteBalance(); Unit }) else null,
+                resetDescription = "Return to Auto")
+        },
         if (controls.customAe) formatEv(abs(balance)).let { text ->
-            ManualValue(CameraParameter.AE_BALANCE, "BAL", text, signed(balance, text), signedValueColor(balance),
+            ManualValue(CameraParameter.AE_BALANCE, "BAL", text, signed(balance, text), evValueColor(balance), keepValueColor = true,
+                swipe = ManualSwipe((balance * 10f).roundToInt(), -30..30, onIndex = { onAeBalance(it / 10f) }) {
+                    formatEv(abs(it / 10f)) to evValueColor(it.toFloat())
+                },
                 enabled = aeBalanceSupported,
                 reset = if (balance != 0f) ({ onAeBalance(0f) }) else null, resetDescription = "Reset to 0")
         } else null,
         ManualValue(CameraParameter.SHADOWS, "SH", "$shadowPercent", valueColor = signedValueColor(shadowPercent.toFloat()),
+            swipe = ManualSwipe((shadows * 20f).roundToInt().coerceIn(0, 20), 0..20, onIndex = { onShadows(it / 20f) }) {
+                "${it * 5}" to signedValueColor(it.toFloat())
+            },
             reset = if (shadowPercent != 0) ({ onShadows(0f) }) else null, resetDescription = "Reset to 0"),
         "${abs(highlightPercent)}".let { text ->
-            ManualValue(CameraParameter.HIGHLIGHTS, "HC", text, signed(highlightPercent.toFloat(), text),
-                signedValueColor(highlightPercent.toFloat()),
+            ManualValue(CameraParameter.HIGHLIGHTS, "HC", signed(highlightPercent.toFloat(), text),
+                signed(highlightPercent.toFloat(), text), evValueColor(highlightPercent.toFloat()), keepValueColor = true,
+                swipe = ManualSwipe((highlights * 20f).roundToInt().coerceIn(-20, 20), -20..20, onIndex = { onHighlights(it / 20f) }) {
+                    signed(it.toFloat(), "${abs(it * 5)}") to evValueColor(it.toFloat())
+                },
                 reset = if (highlightPercent != 0) ({ onHighlights(0f) }) else null, resetDescription = "Reset to 0")
         },
     )
@@ -2369,7 +2535,8 @@ private fun ManualCameraPanel(
     onClose: () -> Unit = {},
     slider: @Composable () -> Unit,
 ) {
-    val choices = listOf(CameraParameter.ISO to "ISO", CameraParameter.SHUTTER to "SHUTTER", CameraParameter.FOCUS to "FOCUS", CameraParameter.WHITE_BALANCE to "WB")
+    val choices = listOf(CameraParameter.ISO to "ISO", CameraParameter.SHUTTER to "SHUTTER", CameraParameter.FOCUS to "FOCUS",
+        CameraParameter.WHITE_BALANCE to "WB", CameraParameter.TINT to "TINT")
     val rotation = LocalCameraRotation.current
     val sideways = abs(rotation) == 90f
     val cardFontScale = LocalDensity.current.fontScale.coerceIn(1f, 2f)
@@ -2378,7 +2545,8 @@ private fun ManualCameraPanel(
         if (compactValues != null) ManualValueRow(compactValues, active, onSelect, onClose,
             Modifier.padding(top = 6.dp), enabled = enabled)
         else BoxWithConstraints(Modifier.fillMaxWidth().padding(top = 6.dp)) {
-            val columns = if (maxWidth < 300.dp * LocalDensity.current.fontScale) 2 else 4
+            // One row of narrower cards; only very narrow space or large text splits them.
+            val columns = if (maxWidth / choices.size < 64.dp * LocalDensity.current.fontScale) (choices.size + 1) / 2 else choices.size
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 choices.chunked(columns).forEach { group ->
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -2390,11 +2558,14 @@ private fun ManualCameraPanel(
                             }
                             val canLock = !manualOnly && controls.customAe && (parameter == CameraParameter.ISO || parameter == CameraParameter.SHUTTER)
                             val canResetFocus = !manualOnly && controls.manualFocusSupported && parameter == CameraParameter.FOCUS && active != CameraParameter.FOCUS
-                            val manualWb = parameter == CameraParameter.WHITE_BALANCE && !controls.autoWhiteBalance
-                            val canResetWb = !manualOnly && controls.manualWhiteBalanceSupported && parameter == CameraParameter.WHITE_BALANCE && active != CameraParameter.WHITE_BALANCE
+                            val whiteBalance = parameter == CameraParameter.WHITE_BALANCE || parameter == CameraParameter.TINT
+                            val manualWb = whiteBalance && !controls.autoWhiteBalance
+                            val canResetWb = !manualOnly && controls.manualWhiteBalanceSupported && whiteBalance && active != parameter
                             val slowShutter = parameter == CameraParameter.SHUTTER && controls.selectedExposureTimeNs > shutterWarningThresholdNs
                             val priorityLocked = controls.isPriorityLocked(parameter)
                             val selectionColor = when {
+                                manualWb && parameter == CameraParameter.TINT -> tintColor(controls.whiteBalanceTint ?: 0)
+                                    .takeIf { it != CameraColors.Text } ?: Accent
                                 manualWb -> CameraColors.whiteBalanceColor(((controls.whiteBalanceTemperatureKelvin ?: 6000) - 2000) / 8000f)
                                 priorityLocked -> CameraColors.ExposurePriority
                                 else -> Accent
@@ -2430,6 +2601,8 @@ private fun ManualCameraPanel(
                                     CameraParameter.SHUTTER -> "${formatFineShutter(controls.selectedExposureTimeNs)} s"
                                     CameraParameter.FOCUS -> if (controls.autoFocus) "Auto" else if (FocusScale.isInfinity(controls.focusDistance)) "Infinity" else String.format(Locale.ROOT, "%.2f m", 1f / controls.focusDistance)
                                     CameraParameter.WHITE_BALANCE -> controls.whiteBalanceTemperatureKelvin?.let { "$it K" } ?: "Auto"
+                                    CameraParameter.TINT -> if (controls.autoWhiteBalance) "Auto"
+                                        else controls.whiteBalanceTint?.let(::formatTint) ?: "Auto"
                                     else -> ""
                                 }
                                 OrientedLookPanel(sideways, rotation, Modifier.matchParentSize()) {
@@ -2456,7 +2629,7 @@ private fun ManualCameraPanel(
         val supported = when (active) {
             CameraParameter.ISO, CameraParameter.SHUTTER -> controls.manualExposureSupported
             CameraParameter.FOCUS -> controls.manualFocusSupported
-            CameraParameter.WHITE_BALANCE -> controls.manualWhiteBalanceSupported
+            CameraParameter.WHITE_BALANCE, CameraParameter.TINT -> controls.manualWhiteBalanceSupported
             else -> true
         }
         if (sliderExpansion > 0f) Box(Modifier.fillMaxWidth().height(sliderHeight * sliderExpansion)
@@ -2643,7 +2816,7 @@ private fun LensSelector(
     }
 }
 
-internal enum class CameraParameter { WHITE_BALANCE, EV, SHUTTER, ISO, FOCUS, AE_BALANCE, SHADOWS, HIGHLIGHTS }
+internal enum class CameraParameter { WHITE_BALANCE, EV, SHUTTER, ISO, FOCUS, AE_BALANCE, SHADOWS, HIGHLIGHTS, TINT }
 
 private fun CameraControlState.isPriorityLocked(parameter: CameraParameter?): Boolean = customAe && when (parameter) {
     CameraParameter.ISO -> exposureMode == AeMode.ISO_PRIORITY
@@ -2807,6 +2980,7 @@ internal fun CameraParameterSlider(
     onShadows: (Float) -> Unit = {},
     highlights: Float = 0f,
     onHighlights: (Float) -> Unit = {},
+    onWhiteBalanceTintChanged: (Int) -> Boolean = { false },
 ) {
     val selectionColor = if (controls.isPriorityLocked(parameter)) CameraColors.ExposurePriority else Accent
     val layoutLabels = remember(controls.isoMin, controls.isoMax,
@@ -2816,29 +2990,62 @@ internal fun CameraParameterSlider(
             (2000..10000 step 1000).map { "${it}K" } + listOf("AF", "MF")
     }
     when (parameter) {
-        CameraParameter.WHITE_BALANCE -> {
+        CameraParameter.WHITE_BALANCE, CameraParameter.TINT -> {
             val values = WHITE_BALANCE_STOPS
-            ParameterRuler(
-                layoutLabels = layoutLabels,
-                labels = values.map { "${it}K" },
-                index = controls.whiteBalanceTemperatureKelvin
-                    ?.let { closestIndex(values, it) } ?: 0,
-                majorTickInterval = 50,
-                fineSteps = true,
-                leadingAction = if (manualOnly) SliderLeadingAction.NONE else SliderLeadingAction.AUTO,
-                autoActive = controls.autoWhiteBalance,
-                autoLabel = controls.whiteBalanceTemperatureKelvin
-                    ?.let { "${it}K" } ?: "--",
-                focusScale = false,
-                temperatureScale = true,
-                onIndexChanged = { onWhiteBalanceTemperatureChanged(values[it]) },
-                onLeadingAction = { onAutoWhiteBalance() },
-                controlRotationDegrees = controlRotationDegrees,
-                modifier = modifier,
-                vertical = vertical,
-                onContentHeightChanged = onContentHeightChanged,
-                compact = compact,
-            )
+            val tints = remember { (com.unspektrawesome.camera.WhiteBalanceTemperature.MIN_TINT..com.unspektrawesome.camera.WhiteBalanceTemperature.MAX_TINT).toList() }
+            // White balance and tint share one ruler set-up; each button shows its own scale.
+            var temperatureHeight by remember { mutableStateOf(0.dp) }
+            var tintHeight by remember { mutableStateOf(0.dp) }
+            LaunchedEffect(temperatureHeight, tintHeight, parameter) {
+                (if (parameter == CameraParameter.TINT) tintHeight else temperatureHeight)
+                    .takeIf { it > 0.dp }?.let { onContentHeightChanged?.invoke(it) }
+            }
+            val temperatureRuler = @Composable { rulerModifier: Modifier ->
+                ParameterRuler(
+                    layoutLabels = layoutLabels,
+                    labels = values.map { "${it}K" },
+                    index = controls.whiteBalanceTemperatureKelvin
+                        ?.let { closestIndex(values, it) } ?: 0,
+                    majorTickInterval = 50,
+                    fineSteps = true,
+                    leadingAction = if (manualOnly) SliderLeadingAction.NONE else SliderLeadingAction.AUTO,
+                    autoActive = controls.autoWhiteBalance,
+                    autoLabel = controls.whiteBalanceTemperatureKelvin
+                        ?.let { "${it}K" } ?: "--",
+                    focusScale = false,
+                    temperatureScale = true,
+                    onIndexChanged = { onWhiteBalanceTemperatureChanged(values[it]) },
+                    onLeadingAction = { onAutoWhiteBalance() },
+                    controlRotationDegrees = controlRotationDegrees,
+                    modifier = rulerModifier,
+                    vertical = vertical,
+                    onContentHeightChanged = { temperatureHeight = it },
+                    compact = compact,
+                )
+            }
+            val tintRuler = @Composable { rulerModifier: Modifier ->
+                ParameterRuler(
+                    layoutLabels = layoutLabels,
+                    labels = tints.map(::formatTint),
+                    index = ((controls.whiteBalanceTint ?: 0) - tints.first()).coerceIn(tints.indices),
+                    majorTickInterval = 50,
+                    majorOffset = Math.floorMod(-tints.first(), 50),
+                    fineSteps = true,
+                    leadingAction = if (manualOnly) SliderLeadingAction.NONE else SliderLeadingAction.AUTO,
+                    autoActive = controls.autoWhiteBalance,
+                    autoLabel = controls.whiteBalanceTint?.let(::formatTint) ?: "--",
+                    focusScale = false,
+                    labelColor = { tintColor(tints[it]) },
+                    onIndexChanged = { onWhiteBalanceTintChanged(tints[it]) },
+                    onLeadingAction = { onAutoWhiteBalance() },
+                    controlRotationDegrees = controlRotationDegrees,
+                    modifier = rulerModifier,
+                    vertical = vertical,
+                    onContentHeightChanged = { tintHeight = it },
+                    compact = compact,
+                )
+            }
+            if (parameter == CameraParameter.TINT) tintRuler(modifier) else temperatureRuler(modifier)
         }
         CameraParameter.EV -> {
             val values = (controls.exposureCompensationMin..controls.exposureCompensationMax).toList()
@@ -2853,7 +3060,7 @@ internal fun CameraParameterSlider(
                 labels = labels,
                 index = values.indexOf(controls.exposureCompensation).coerceAtLeast(0),
                 majorTickInterval = if (compact) stopsPerLabel else 4,
-                labelColor = if (compact) ({ signedValueColor(values[it].toFloat()) }) else null,
+                labelColor = if (compact) ({ evValueColor(values[it].toFloat()) }) else null,
                 majorOffset = if (compact) Math.floorMod(-values.first(), stopsPerLabel) else 0,
                 leadingAction = SliderLeadingAction.RESET,
                 autoActive = false,
@@ -2976,7 +3183,7 @@ internal fun CameraParameterSlider(
                 leadingAction = SliderLeadingAction.NONE,
                 autoActive = false,
                 focusScale = false,
-                labelColor = { signedValueColor(values[it].toFloat()) },
+                labelColor = { evValueColor(values[it].toFloat()) },
                 onIndexChanged = { onAeBalance(values[it] / 10f) },
                 onLeadingAction = {},
                 controlRotationDegrees = controlRotationDegrees,
@@ -3018,7 +3225,7 @@ internal fun CameraParameterSlider(
                 leadingAction = SliderLeadingAction.NONE,
                 autoActive = false,
                 focusScale = false,
-                labelColor = { signedValueColor(values[it].toFloat()) },
+                labelColor = { evValueColor(values[it].toFloat()) },
                 onIndexChanged = { onHighlights(values[it] / 20f) },
                 onLeadingAction = {},
                 controlRotationDegrees = controlRotationDegrees,
@@ -3670,7 +3877,9 @@ internal fun formatFocusDistance(meters: Float): String = when {
 }
 
 internal fun shutterStops(min: Long, max: Long): List<ShutterStop> {
+    // Third stops beyond 1/8000 for lenses that go faster; the list below keeps only what the lens offers.
     val denominators = listOf(
+        128000, 100000, 80000, 64000, 50000, 40000, 32000, 25000, 20000, 16000, 12500, 10000,
         8000, 6400, 5000, 4000, 3200, 2500, 2000, 1600, 1250, 1000, 800, 640,
         500, 400, 320, 250, 200, 160, 125, 100, 80, 60, 50, 48, 40, 30, 25, 24,
         20, 15, 13, 10, 8, 6, 5, 4, 3,
@@ -3680,7 +3889,13 @@ internal fun shutterStops(min: Long, max: Long): List<ShutterStop> {
         5.0, 6.0, 8.0, 10.0, 13.0, 15.0, 20.0, 25.0, 30.0).map {
         ShutterStop((it * 1_000_000_000L).toLong(), String.format(Locale.ROOT, "%.1f", it))
     }
-    val available = (fractional + seconds + listOf(ShutterStop(min, formatShutter(min)), ShutterStop(max, formatShutter(max))))
+    // The lens's own fastest and slowest speeds are always offered. A standard stop closer than a sixth of a stop
+    // to either end is left out, so the ends do not take two nearly identical steps.
+    val nearEnd = 1.12
+    val standard = (fractional + seconds).filter {
+        it.nanoseconds > min * nearEnd && it.nanoseconds * nearEnd < max
+    }
+    val available = (standard + listOf(ShutterStop(min, formatShutter(min)), ShutterStop(max, formatShutter(max))))
         .filter { it.nanoseconds in min..max }.distinctBy { it.nanoseconds }.sortedBy { it.nanoseconds }
     return if (available.isNotEmpty()) available else listOf(ShutterStop(min, formatShutter(min)))
 }
@@ -3895,7 +4110,7 @@ fun UnspektrawesomeTheme(rotation: Float = 0f, content: @Composable () -> Unit) 
 // Space the top toolbar keeps free above the side control columns of a wide screen.
 private val SPLIT_TOOLBAR_HEIGHT = 64.dp
 /** Gap between the screen edges and the rounded viewfinder window. */
-private val LookSheetShape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp)
+private val LOOK_SHEET_CORNER = 26.dp
 
 /** Room at the top of the phone look drawer for its grab handle. */
 private val LookSheetHandleSpace = 12.dp

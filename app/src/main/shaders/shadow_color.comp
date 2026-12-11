@@ -18,5 +18,5 @@ void main() {
     vec3 adjusted = applyShadows(source.rgb, guideCoord, rawColor.reserved1.w);
     vec2 shadingUv = geometryLensShadingUv(geometrySourceUv(position), rawParams.dimensions.xy);
     imageStore(outputImage, position, vec4(rawColorProcess(source.rgb, shadingUv, 0.0,
-        true, adjusted, rawColor.geometryControls.x > 0.5), source.a));
+        rawColor.reserved0.w <= 0.5, adjusted), source.a));
 }

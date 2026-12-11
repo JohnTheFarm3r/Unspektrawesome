@@ -139,7 +139,8 @@ class VulkanRenderer(cachePath: String = "") : AutoCloseable {
         require(performanceOutput == null || performanceOutput.isDirect && performanceOutput.capacity() >= 8) {
             "Preview timing output must be a direct ByteBuffer of at least 8 bytes"
         }
-        require(averageCount in 1..120 && averageIndex in 0 until averageCount)
+        // A count of 0 measures the frame without showing it.
+        require(averageCount == 0 && averageIndex == 0 || averageCount in 1..120 && averageIndex in 0 until averageCount)
         fun submit(upload: Long) = nativeRender(
             current,
             hardwareBuffer,

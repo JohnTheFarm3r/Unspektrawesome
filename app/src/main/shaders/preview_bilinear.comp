@@ -304,7 +304,7 @@ void main()
     vec3 rawRgb = previewFilteredDemosaic(rawPosition, sourceUv);
     if (useMhcDemosaic) previewSensorWarning = max(previewSensorWarning, previewSensorHighlights(rawPosition));
 #ifndef UNSPEKTRA_SENSOR_METER
-    processed = rawColor.reserved1.w > 0.001 || rawColor.geometryControls.x > 0.5 ? rawRgb :
+    processed = rawColor.reserved1.w > 0.001 ? rawRgb :
 #else
     processed =
 #endif
@@ -312,7 +312,7 @@ void main()
 #else
     vec3 rawRgb = previewFilteredDemosaic(rawPosition, sourceUv);
 #ifndef UNSPEKTRA_SENSOR_METER
-    processed = rawColor.reserved1.w > 0.001 || rawColor.geometryControls.x > 0.5 ? rawRgb :
+    processed = rawColor.reserved1.w > 0.001 ? rawRgb :
 #else
     processed =
 #endif

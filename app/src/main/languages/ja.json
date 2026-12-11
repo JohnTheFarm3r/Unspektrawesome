@@ -237,6 +237,7 @@
     "Unspektrawesome RAW",
     "Unspektrawesome {VERSION_NAME}",
     "VF-S",
+    "VF-R",
     "VF: {viewfinder}",
     "VP8",
     "VP9",
@@ -323,7 +324,9 @@
     "UNSP",
     "Crystal\nArchive",
     "Type II",
-    "HD"
+    "HD",
+    "TINT",
+    "AT"
   ],
   "strings": {
     "Crystal\nArchive": "Crystal\nArchive",
@@ -1625,6 +1628,14 @@
     "Photo": "写真",
     "Photo Mode": "写真モード",
     "Photo OIS": "写真の光学手ブレ補正",
+    "Anamorphic lens": "アナモルフィックレンズ",
+    "DESQUEEZE": "デスクイーズ",
+    "Desqueeze": "デスクイーズ",
+    "Desqueeze factor": "デスクイーズ倍率",
+    "Enter a desqueeze factor from 1.05 to 2.5.": "1.05 から 2.5 のデスクイーズ倍率を入力してください。",
+    "For an anamorphic clip-on lens. Stretches the picture back to its true width in the viewfinder, videos and photos. Videos keep their width and become less tall; photos keep their height and become wider. Panoramas are not stretched.": "クリップ式アナモルフィックレンズ用です。ファインダー、動画、写真で画像を本来の幅に引き伸ばします。動画は幅を保ったまま高さが小さくなり、写真は高さを保ったまま幅が広がります。パノラマは引き伸ばしません。",
+    "Squeezed by the lens": "レンズで圧縮",
+    "Stretched back": "引き伸ばし後",
     "Photo crop": "写真のトリミング",
     "Photo crop ratios": "写真のトリミング率",
     "Photo error details": "写真エラーの詳細",
@@ -3619,6 +3630,16 @@
     "Up to its frames per second": "そのレンズの毎秒フレーム数まで",
     "Hl. Compression": "ハイライト圧縮",
     "Highlight Recovery": "ハイライト復元",
-    "Photo highlight recovery": "写真のハイライト復元"
+    "Photo highlight recovery": "写真のハイライト復元",
+    "TINT": "TINT",
+    "AT": "AT",
+    "Highlight recovery failed: ": "ハイライト復元に失敗しました: ",
+    "Rounded viewfinder": "角丸ビューファインダー",
+    "Rounds the picture's corners and leaves a small margin at its sides": "画像の角を丸め、左右に小さな余白を残します",
+    "Rounded corners with a small side margin": "角丸と左右の小さな余白",
+    "Square corners, edge to edge": "角は直角、端から端まで",
+    "Viewfinder RAW preview": "ビューファインダー RAW プレビュー",
+    "VF-R": "VF-R",
+    "In photo and burst mode the VF-S button becomes VF-R. It switches between the camera preview and the RAW preview, both with your film look.": "写真モードと連写モードでは VF-S ボタンが VF-R になります。カメラのプレビューと RAW プレビューを切り替えます。どちらにもフィルムルックが適用されます。"
   }
 }

@@ -83,6 +83,7 @@ private val LENS_PROFILE_SEARCH_TERMS = mapOf(
     "Lens button" to listOf("Lens button", "LENS BUTTON LABEL", "Separate lens button", "Button label", "Text size",
         "Button size", "Shape", "Spacing", "Automatic spacing"),
     "Preview" to listOf("Preview"),
+    "Anamorphic lens" to listOf("Anamorphic lens", "DESQUEEZE"),
     "Auto exposure" to listOf("Auto exposure", "MINIMUM ISO", "MAXIMUM ISO", "FASTEST SHUTTER", "SLOWEST SHUTTER"),
     "RAW adjustments" to listOf("RAW adjustments", "SENSOR CROP", "CFA / REMOSAIC", "CFA COLOR ORDER"),
     "Color calibration" to listOf("Color calibration", "BLACK / WHITE LEVELS", "Lens shading"))
@@ -546,7 +547,10 @@ private fun ViewfinderCameraSettings(preferences: CameraPreferences, onChange: (
             onChange(preferences.copy(viewfinderSource = sources[index]))
         }
         DiagramHint("Camera ISP shows the processed camera preview in photo mode, with your film look, effects and overlays on top. It uses less power on older phones. Photos and videos are still developed from RAW.",
-            Modifier.diagramHairline())
+            if (preferences.viewfinderSource == ViewfinderSource.ISP) Modifier else Modifier.diagramHairline())
+        if (preferences.viewfinderSource == ViewfinderSource.ISP)
+            DiagramHint("In photo and burst mode the VF-S button becomes VF-R. It switches between the camera preview and the RAW preview, both with your film look.",
+                Modifier.diagramHairline())
         if (stream != null && edge != null && currentSize != null) {
             val choices = ViewfinderResolutions.choices(stream, edge)
             fun label(choice: Int): String {
@@ -574,12 +578,16 @@ private fun ViewfinderCameraSettings(preferences: CameraPreferences, onChange: (
         SettingsSymbol.Layers) {
         SetupPartHeader("Framing & controls", "Preview")
         SetupFramingStage(preferences.extendTallCropPreview, preferences.controlOpacity,
-            abs(preferences.controlOpacity - DEFAULT_CONTROL_OPACITY) < .005f)
+            abs(preferences.controlOpacity - DEFAULT_CONTROL_OPACITY) < .005f, preferences.roundedViewfinder)
         DiagramSwitchRow("Preview behind controls", preferences.extendTallCropPreview, number = 1,
             detail = "The live image continues under the control area") {
             onChange(preferences.copy(extendTallCropPreview = it))
         }
         ControlOpacitySetting(preferences.controlOpacity) { onChange(preferences.copy(controlOpacity = it)) }
+        DiagramSwitchRow("Rounded viewfinder", preferences.roundedViewfinder, number = 3,
+            detail = "Rounds the picture's corners and leaves a small margin at its sides") {
+            onChange(preferences.copy(roundedViewfinder = it))
+        }
 
       },
       SettingsTopic("Focus peaking", if (preferences.focusAssist == FocusAssist.LOUPE) renderer.text(preferences.focusAssist.label)

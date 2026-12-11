@@ -2,8 +2,15 @@ package com.unspektrawesome.camera;
 
 import android.hardware.camera2.CameraMetadata;
 
-/** Converts the current Camera2 RAW white-balance gains to correlated color temperature. */
+/**
+ * Converts between Camera2 RAW white-balance gains and a color temperature with tint. Tint is the
+ * green-magenta distance from the daylight and tungsten curve, scaled so that +1 is 1/3000 of a
+ * uv unit toward magenta, as in common raw editors.
+ */
 public final class WhiteBalanceTemperature {
+    public static final int MIN_TINT = -150;
+    public static final int MAX_TINT = 150;
+    private static final double TINT_SCALE = 3000.0;
     private static final double PCS_X = 0.3457;
     private static final double PCS_Y = 0.3585;
     private static final double[][] TEMPERATURE_TABLE = {
@@ -42,6 +49,28 @@ public final class WhiteBalanceTemperature {
 
     private WhiteBalanceTemperature() { }
 
+    /** Temperature in kelvin and tint for the camera's own white balance gains, or null. */
+    public static int[] temperatureAndTintFromCamera2Gains(float red, float green, float blue,
+                                                         ColorCalibration calibration) {
+        if (calibration == null || !positive(red) || !positive(green) || !positive(blue)) return null;
+        CalibrationProfile profile = profile(calibration);
+        if (profile == null) return null;
+        double[] xy = cameraNeutralToXy(new double[]{1.0 / red, 1.0 / green, 1.0 / blue}, profile);
+        if (xy == null) return null;
+        Double temperature = temperatureFromXy(xy[0], xy[1]);
+        if (temperature == null || !Double.isFinite(temperature) || temperature <= 0.0) return null;
+        double[] locus = locus(temperature);
+        if (locus == null) return null;
+        double denominator = -2.0 * xy[0] + 12.0 * xy[1] + 3.0;
+        double u = 4.0 * xy[0] / denominator;
+        double v = 6.0 * xy[1] / denominator;
+        double magentaDistance = (u - locus[0]) * locus[2] + (v - locus[1]) * locus[3];
+        long kelvin = Math.round(temperature);
+        if (kelvin < 1L || kelvin > Integer.MAX_VALUE) return null;
+        int tint = (int) Math.max(MIN_TINT, Math.min(MAX_TINT, Math.round(magentaDistance * TINT_SCALE)));
+        return new int[]{(int) kelvin, tint};
+    }
+
     public static Integer fromCamera2Gains(float red, float green, float blue,
                                            ColorCalibration calibration) {
         if (calibration == null || !positive(red) || !positive(green) || !positive(blue)) {
@@ -62,29 +91,56 @@ public final class WhiteBalanceTemperature {
 
     /** Sensor neutral for an absolute temperature on the Robertson zero-tint locus. */
     public static float[] cameraNeutralForTemperature(int kelvin, ColorCalibration calibration) {
+        return cameraNeutralForTemperature(kelvin, 0, calibration);
+    }
+
+    /** Sensor neutral for a temperature and a tint, where positive tint is toward magenta. */
+    public static float[] cameraNeutralForTemperature(int kelvin, int tint, ColorCalibration calibration) {
         if (calibration == null || kelvin <= 0) return null;
         CalibrationProfile profile = profile(calibration);
         if (profile == null) return null;
+        double[] locus = locus(kelvin);
+        if (locus == null) return null;
+        double magentaDistance = tint / TINT_SCALE;
+        double u = locus[0] + locus[2] * magentaDistance;
+        double v = locus[1] + locus[3] * magentaDistance;
+        double[] xyz = new double[]{1.5 * u / v, 1.0, (2.0 - 0.5 * u - 5.0 * v) / v};
+        double[] matrix = matrixForTemperature((double) kelvin, profile);
+        if (matrix == null) return null;
+        double[] neutral = multiply(matrix, xyz);
+        for (double channel : neutral) {
+            if (!Double.isFinite(channel) || channel <= 0.0) return null;
+        }
+        return new float[]{(float) (neutral[0] / neutral[1]), 1f,
+                (float) (neutral[2] / neutral[1])};
+    }
+
+    /**
+     * CIE 1960 uv of the zero-tint locus at a temperature, followed by the unit direction of the
+     * table's isotemperature line there. Null outside the table.
+     */
+    private static double[] locus(double kelvin) {
         double mired = 1.0e6 / kelvin;
-        if (mired > TEMPERATURE_TABLE[TEMPERATURE_TABLE.length - 1][0]) return null;
+        if (!(mired >= 0.0) || mired > TEMPERATURE_TABLE[TEMPERATURE_TABLE.length - 1][0]) return null;
         for (int index = 1; index < TEMPERATURE_TABLE.length; index++) {
             double[] lower = TEMPERATURE_TABLE[index - 1];
             double[] upper = TEMPERATURE_TABLE[index];
             if (mired > upper[0]) continue;
             double fraction = (mired - lower[0]) / (upper[0] - lower[0]);
-            double u = lower[1] + fraction * (upper[1] - lower[1]);
-            double v = lower[2] + fraction * (upper[2] - lower[2]);
-            double[] xyz = new double[]{1.5 * u / v, 1.0, (2.0 - 0.5 * u - 5.0 * v) / v};
-            double[] matrix = matrixForTemperature((double) kelvin, profile);
-            if (matrix == null) return null;
-            double[] neutral = multiply(matrix, xyz);
-            for (double channel : neutral) {
-                if (!Double.isFinite(channel) || channel <= 0.0) return null;
-            }
-            return new float[]{(float) (neutral[0] / neutral[1]), 1f,
-                    (float) (neutral[2] / neutral[1])};
+            double[] a = isotemperatureDirection(lower[3]);
+            double[] b = isotemperatureDirection(upper[3]);
+            double du = a[0] + fraction * (b[0] - a[0]);
+            double dv = a[1] + fraction * (b[1] - a[1]);
+            double length = Math.hypot(du, dv);
+            return new double[]{lower[1] + fraction * (upper[1] - lower[1]),
+                    lower[2] + fraction * (upper[2] - lower[2]), du / length, dv / length};
         }
         return null;
+    }
+
+    private static double[] isotemperatureDirection(double slope) {
+        double length = Math.sqrt(1.0 + slope * slope);
+        return new double[]{1.0 / length, slope / length};
     }
 
     private static CalibrationProfile profile(ColorCalibration calibration) {

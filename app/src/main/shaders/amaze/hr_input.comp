@@ -1,0 +1,26 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+// Copies the mosaic of the RAW crop, after hot pixel removal and remosaic, into the 16-bit layout
+// that highlight recovery rebuilds in place: rows of a multiple of four samples. Columns past the
+// crop repeat its last samples of the same color.
+#define UNSPEKTRA_HR_INPUT_PASS
+#include "amaze/amaze_common.glsl"
+
+layout(local_size_x_id = 12, local_size_y_id = 13, local_size_z = 1) in;
+layout(set = 0, binding = 11, std430) writeonly buffer RecoveredMosaic {
+    uint words[];
+} recoveredMosaic;
+
+void main()
+{
+    ivec2 size = frameGeometry.rawBounds.zw;
+    int stride = (size.x + 3) & ~3;
+    ivec2 position = ivec2(int(gl_GlobalInvocationID.x) * 2, int(gl_GlobalInvocationID.y));
+    if (position.x >= stride || position.y >= size.y) return;
+    ivec2 site = position + frameGeometry.rawBounds.xy;
+    // Stored with room above the white level for the rebuilt highlights.
+    float scale = recoveredMosaicScale();
+    uint first = uint(round(float(rawInteger(site) & 65535u) * scale));
+    uint second = uint(round(float(rawInteger(site + ivec2(1, 0)) & 65535u) * scale));
+    recoveredMosaic.words[uint(position.y * stride + position.x) >> 1u] = first | (second << 16u);
+}

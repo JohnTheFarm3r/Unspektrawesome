@@ -403,6 +403,15 @@ private fun LensProfileEditor(
         SettingsTopic("Lens button", profile.button.customLabel ?: renderer.text(profile.focalLength.label.label), SettingsSymbol.Discover, basics) {
             LensCaptureControls(camera, profile, rail, onCheckLensFrameRates, isActive = isActive, sections = setOf(6)) { updated -> update { updated } }
         },
+        SettingsTopic("Anamorphic lens", profile.rawEdgeCrop.desqueezeFactor.let { if (it > 1f) desqueezeText(it) else renderer.text("Off") },
+            SettingsSymbol.Aperture, basics) {
+            LensSectionHeading(11, "Anamorphic lens")
+            AnamorphicLensEditor(profile.rawEdgeCrop, profile.rawEdgeCrop.bounds(
+                profile.rawLayoutOverride.size(com.unspektrawesome.camera.Size2d(stream.width, stream.height))).let {
+                com.unspektrawesome.camera.Size2d(it.width(), it.height()) }) {
+                updateRawConfiguration(nextCrop = it)
+            }
+        },
         SettingsTopic("Preview", null, SettingsSymbol.Monitor, basics) {
             LensSectionHeading(7, "Preview")
             val decodedStream = profile.rawLayoutOverride.stream(stream)

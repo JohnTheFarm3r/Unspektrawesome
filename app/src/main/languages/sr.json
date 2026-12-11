@@ -261,6 +261,7 @@
     "Unspektrawesome RAW",
     "Unspektrawesome {VERSION_NAME}",
     "VF-S",
+    "VF-R",
     "VF: {viewfinder}",
     "VIDEO",
     "VP8",
@@ -352,7 +353,9 @@
     "P",
     "Crystal\nArchive",
     "Type II",
-    "HD"
+    "HD",
+    "TINT",
+    "AT"
   ],
   "strings": {
     "Crystal\nArchive": "Crystal\nArchive",
@@ -1654,6 +1657,14 @@
     "Photo": "Fotografija",
     "Photo Mode": "Režim fotografije",
     "Photo OIS": "OIS za fotografije",
+    "Anamorphic lens": "Anamorfni objektiv",
+    "DESQUEEZE": "RAZVLAČENJE",
+    "Desqueeze": "Razvlačenje",
+    "Desqueeze factor": "Faktor razvlačenja",
+    "Enter a desqueeze factor from 1.05 to 2.5.": "Unesite faktor razvlačenja od 1,05 do 2,5.",
+    "For an anamorphic clip-on lens. Stretches the picture back to its true width in the viewfinder, videos and photos. Videos keep their width and become less tall; photos keep their height and become wider. Panoramas are not stretched.": "Za anamorfni nastavak na kopču. Vraća slici njenu pravu širinu u tražilu, video snimcima i fotografijama. Video snimci zadržavaju širinu i postaju niži; fotografije zadržavaju visinu i postaju šire. Panorame se ne razvlače.",
+    "Squeezed by the lens": "Sabijeno objektivom",
+    "Stretched back": "Ponovo razvučeno",
     "Photo crop": "Izrez fotografije",
     "Photo crop ratios": "Odnosi isecanja fotografija",
     "Photo error details": "Detalji greške na fotografiji",
@@ -3648,6 +3659,16 @@
     "Up to its frames per second": "Do njegovog broja kadrova u sekundi",
     "Hl. Compression": "Kompr. svetlih",
     "Highlight Recovery": "Vraćanje svetlih delova",
-    "Photo highlight recovery": "Vraćanje svetlih delova na fotografijama"
+    "Photo highlight recovery": "Vraćanje svetlih delova na fotografijama",
+    "TINT": "TINT",
+    "AT": "AT",
+    "Highlight recovery failed: ": "Vraćanje svetlih delova nije uspelo: ",
+    "Rounded viewfinder": "Zaobljeno tražilo",
+    "Rounds the picture's corners and leaves a small margin at its sides": "Zaobljuje uglove slike i ostavlja malu marginu sa strane",
+    "Rounded corners with a small side margin": "Zaobljeni uglovi sa malom bočnom marginom",
+    "Square corners, edge to edge": "Pravi uglovi, od ivice do ivice",
+    "Viewfinder RAW preview": "RAW pregled u tražilu",
+    "VF-R": "VF-R",
+    "In photo and burst mode the VF-S button becomes VF-R. It switches between the camera preview and the RAW preview, both with your film look.": "U režimu fotografije i rafala dugme VF-S postaje VF-R. Prebacuje između pregleda kamere i RAW pregleda, oba sa tvojim filmskim izgledom."
   }
 }

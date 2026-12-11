@@ -23,7 +23,6 @@ layout(set = 0, binding = 8) uniform sampler2D previewLensShading;
 #endif
 
 #include "raw_dcp.glsl"
-#include "highlight_recovery.glsl"
 
 vec4 rawLensGainAt(ivec2 position, ivec2 dimensions)
 {
@@ -74,9 +73,9 @@ float rawLensGain(vec2 normalizedPosition, int channel)
 }
 
 #if defined(UNSPEKTRA_PREVIEW_SHADING_REUSE) && UNSPEKTRA_PREVIEW_SHADING_REUSE
-vec3 rawColorProcessWithShading(vec3 rawRgb, vec4 shading, bool neutralizeClipping, vec3 adjustedRgb, bool recoveredHighlights)
+vec3 rawColorProcessWithShading(vec3 rawRgb, vec4 shading, bool neutralizeClipping, vec3 adjustedRgb)
 #else
-vec3 rawColorProcess(vec3 rawRgb, vec2 normalizedPosition, float frameSeed, bool neutralizeClipping, vec3 adjustedRgb, bool recoveredHighlights)
+vec3 rawColorProcess(vec3 rawRgb, vec2 normalizedPosition, float frameSeed, bool neutralizeClipping, vec3 adjustedRgb)
 #endif
 {
     mat3 cameraToWorking = mat3(
@@ -100,24 +99,9 @@ vec3 rawColorProcess(vec3 rawRgb, vec2 normalizedPosition, float frameSeed, bool
     if (neutralizeClipping) {
         if (clipping > 0.0 && clipping < 1.0) {
             float peak = max(rawRgb.r, max(rawRgb.g, rawRgb.b));
-            bool reconstructed = recoveredHighlights && hrAnyClipped(sensorRgb, vec3(HR_CLIP_VALUE));
-            // Reconstructed headroom does not measure the original neutral level.
-            vec3 boundedRaw = reconstructed ? min(rawRgb, channelWhite) : rawRgb;
-            float measuredPeak = max(boundedRaw.r, max(boundedRaw.g, boundedRaw.b));
             // Predict the cast of a neutral highlight at the sensor's channel limits.
-            vec3 neutralRaw = mix(vec3(measuredPeak), min(vec3(measuredPeak), channelWhite), channelClipping);
-            if (reconstructed || any(lessThan(neutralRaw, vec3(measuredPeak)))) {
-                if (reconstructed) {
-                    // Recovery changes the clipping cast before calibration. Predict its
-                    // remaining color using the same reconstruction without lens shading.
-                    vec3 gains = max(vec3(shading.r, 0.5 * (shading.g + shading.b), shading.a), vec3(0.000001));
-                    vec3 wb = hrWhiteBalance(rawColor.whiteBalanceExposure.xyz);
-                    vec3 balancedNeutral = neutralRaw / gains;
-                    vec3 recoveredNeutral = applyOpposedHighlightRecovery(balancedNeutral / wb,
-                        hrRefavg(balancedNeutral * 9.0), vec3(0.0), wb) * wb * gains;
-                    neutralRaw = mix(neutralRaw, recoveredNeutral,
-                        greaterThanEqual(sensorRgb, vec3(HR_CLIP_VALUE)));
-                }
+            vec3 neutralRaw = mix(vec3(peak), min(vec3(peak), channelWhite), channelClipping);
+            if (any(lessThan(neutralRaw, vec3(peak)))) {
                 float adjustedPeak = max(adjustedRgb.r, max(adjustedRgb.g, adjustedRgb.b));
                 vec3 neutralWorking = rawDcpCalibration(
                     cameraToWorking * (neutralRaw * (adjustedPeak / max(peak, 0.000001))));
@@ -177,19 +161,14 @@ vec3 rawColorProcess(vec3 rawRgb, vec2 normalizedPosition, float frameSeed, bool
 #if defined(UNSPEKTRA_PREVIEW_SHADING_REUSE) && UNSPEKTRA_PREVIEW_SHADING_REUSE
 vec3 rawColorProcessWithShading(vec3 rawRgb, vec4 shading, bool neutralizeClipping)
 {
-    return rawColorProcessWithShading(rawRgb, shading, neutralizeClipping, rawRgb, false);
+    return rawColorProcessWithShading(rawRgb, shading, neutralizeClipping, rawRgb);
 }
-
-vec3 rawColorProcess(vec3 rawRgb, vec2 normalizedPosition, float frameSeed, bool neutralizeClipping, vec3 adjustedRgb, bool recoveredHighlights)
-{
-    return rawColorProcessWithShading(rawRgb, rawLensGains(normalizedPosition), neutralizeClipping, adjustedRgb, recoveredHighlights);
-}
-#endif
 
 vec3 rawColorProcess(vec3 rawRgb, vec2 normalizedPosition, float frameSeed, bool neutralizeClipping, vec3 adjustedRgb)
 {
-    return rawColorProcess(rawRgb, normalizedPosition, frameSeed, neutralizeClipping, adjustedRgb, false);
+    return rawColorProcessWithShading(rawRgb, rawLensGains(normalizedPosition), neutralizeClipping, adjustedRgb);
 }
+#endif
 
 vec3 rawColorProcess(vec3 rawRgb, vec2 normalizedPosition, float frameSeed, bool neutralizeClipping)
 {
