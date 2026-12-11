@@ -45,7 +45,6 @@ import com.unspektrawesome.controls.ControlInputRouter
 import com.unspektrawesome.capture.CaptureGeometry
 import com.unspektrawesome.capture.FrameGeometrySnapshot
 import com.unspektrawesome.gallery.GalleryActivity
-import com.unspektrawesome.gallery.GALLERY_GUIDE_REVISION
 import com.unspektrawesome.gallery.PhotoViewerActivity
 import com.unspektrawesome.settings.CameraPreferences
 import com.unspektrawesome.settings.LensProfiles
@@ -71,8 +70,6 @@ import com.unspektrawesome.ui.camera.ShaderPreparationDialog
 import com.unspektrawesome.ui.camera.CameraColors
 import com.unspektrawesome.ui.camera.rememberCaptureFeedbackState
 import com.unspektrawesome.ui.camera.CAMERA_GUIDE_STEPS
-import com.unspektrawesome.ui.camera.CAMERA_GUIDE_REVISION
-import com.unspektrawesome.ui.camera.VIDEO_GUIDE_REVISION
 import com.unspektrawesome.ui.camera.VIDEO_GUIDE_STEPS
 import com.unspektrawesome.ui.camera.CAMERA_PROCESSING_GUIDE_STEPS
 import com.unspektrawesome.ui.camera.UnspektrawesomeTheme
@@ -80,7 +77,6 @@ import com.unspektrawesome.ui.camera.AppUpdateHost
 import com.unspektrawesome.ui.camera.rememberUpdateController
 import com.unspektrawesome.ui.onboarding.OnboardingFlow
 import com.unspektrawesome.ui.onboarding.GuideProgressStore
-import com.unspektrawesome.ui.onboarding.ONBOARDING_REVISION
 import com.unspektrawesome.ui.onboarding.ONBOARDING_PAGES
 import com.unspektrawesome.camera.discovery.*
 import com.unspektrawesome.settings.AutoLensProfiles
@@ -242,13 +238,12 @@ open class MainActivity : ComponentActivity() {
             com.unspektrawesome.controls.DirectUsbControls.enabled.collect { usbControls.refresh() }
         }
         selectedLensId = cameraPreferences.defaultLensId
-        onboardingCompleted = guideProgress.load("introduction", ONBOARDING_REVISION, ONBOARDING_PAGES) == ONBOARDING_PAGES
-        val savedGuide = guideProgress.load("camera", CAMERA_GUIDE_REVISION,
-            CAMERA_GUIDE_STEPS + CAMERA_PROCESSING_GUIDE_STEPS)
+        onboardingCompleted = guideProgress.load("introduction", ONBOARDING_PAGES) == ONBOARDING_PAGES
+        val savedGuide = guideProgress.load("camera", CAMERA_GUIDE_STEPS + CAMERA_PROCESSING_GUIDE_STEPS)
         cameraGuideStep = savedGuide.coerceAtMost(CAMERA_GUIDE_STEPS)
         processingGuideStep = (savedGuide - CAMERA_GUIDE_STEPS).coerceAtLeast(0)
-        videoGuideStep = guideProgress.load("video", VIDEO_GUIDE_REVISION, VIDEO_GUIDE_STEPS)
-        modeSwipeHintPending = guideProgress.load("mode_swipe", com.unspektrawesome.ui.camera.MODE_SWIPE_HINT_REVISION, 1) == 0
+        videoGuideStep = guideProgress.load("video", VIDEO_GUIDE_STEPS)
+        modeSwipeHintPending = guideProgress.load("mode_swipe", 1) == 0
         cameraPermissionGranted = hasCameraPermission()
         savedInstanceState?.takeIf { it.containsKey("video_mode") }?.let {
             previewController.restoreVideoMode(it.getBoolean("video_mode"))
@@ -395,6 +390,8 @@ open class MainActivity : ComponentActivity() {
             LaunchedEffect(lensToneKey) { lensCorrections.selectLens(lensToneKey, spektraRepository) }
             val previewView = remember { VulkanRawPreviewView(this@MainActivity) }
             LaunchedEffect(selectedCamera, cameraPreferences, hasCameraPermission()) {
+                // Until the lenses are known, keep the camera that discovery may already be opening.
+                if (cameras.isEmpty()) return@LaunchedEffect
                 previewController.configure(
                     selectedCamera.takeIf { hasCameraPermission() },
                     effectivePreferences,
@@ -490,26 +487,27 @@ open class MainActivity : ComponentActivity() {
                     modeSwipeHintPending = modeSwipeHintPending,
                     onModeSwipeHintFinished = {
                         modeSwipeHintPending = false
-                        guideProgress.save("mode_swipe", com.unspektrawesome.ui.camera.MODE_SWIPE_HINT_REVISION, 1)
+                        guideProgress.save("mode_swipe", 1)
                     },
+                    onGuideShown = guideProgress::markShown,
                     videoGuideStep = videoGuideStep,
                     onVideoGuideStepChanged = { step ->
                         videoGuideStep = step.coerceIn(0, VIDEO_GUIDE_STEPS)
-                        guideProgress.save("video", VIDEO_GUIDE_REVISION, videoGuideStep)
+                        guideProgress.save("video", videoGuideStep)
                     },
                     onGuideStepChanged = { step ->
                         if (step == 0) {
                             modeSwipeHintPending = true
-                            guideProgress.save("mode_swipe", com.unspektrawesome.ui.camera.MODE_SWIPE_HINT_REVISION, 0)
+                            guideProgress.save("mode_swipe", 0)
                         }
                         cameraGuideStep = step.coerceIn(0, CAMERA_GUIDE_STEPS)
-                        guideProgress.save("camera", CAMERA_GUIDE_REVISION,
+                        guideProgress.save("camera",
                             if (cameraGuideStep < CAMERA_GUIDE_STEPS) cameraGuideStep else CAMERA_GUIDE_STEPS + processingGuideStep)
                     },
                     processingGuideStep = processingGuideStep,
                     onProcessingGuideStepChanged = { step ->
                         processingGuideStep = step.coerceIn(0, CAMERA_PROCESSING_GUIDE_STEPS)
-                        guideProgress.save("camera", CAMERA_GUIDE_REVISION,
+                        guideProgress.save("camera",
                             if (cameraGuideStep < CAMERA_GUIDE_STEPS) cameraGuideStep else CAMERA_GUIDE_STEPS + processingGuideStep)
                     },
                     cameras = cameras,
@@ -585,7 +583,7 @@ open class MainActivity : ComponentActivity() {
                     onOpenGalleryOverview = { if (!burstState.busy && !panoramaState.busy) whenUnlocked { startActivity(GalleryActivity.intent(this@MainActivity)) } },
                     onOpenGalleryGuide = {
                         whenUnlocked {
-                            guideProgress.save("gallery", GALLERY_GUIDE_REVISION, 0)
+                            guideProgress.save("gallery", 0)
                             startActivity(GalleryActivity.intent(this@MainActivity))
                         }
                     },
@@ -810,38 +808,33 @@ open class MainActivity : ComponentActivity() {
         if (discoveryProgress.running) return
         cameraDiscoveryNeeded = false
         status = "Discovering RAW cameras"
+        val startPreferences = cameraPreferences
+        val startLensId = selectedLensId
         worker.execute {
             val result = runCatching { cameraDiscovery.discover() }
             val environment = result.getOrNull()?.let { LensDiscoveryStore.environment(this, it) }
             val cachedReport = environment?.let(discoveryStore::load)
+            val early = result.getOrNull()?.let { discovered ->
+                cameraSelection(discovered, startPreferences, startLensId, cachedReport, selectDefaultProfile)
+            }
+            // The camera opens as soon as the lenses are known, while the camera screen is still being drawn.
+            if (early != null && hasCameraPermission()) {
+                previewController.configure(early.camera, LensProfiles.effective(early.preferences))
+            }
             runOnUiThread {
                 if (isDestroyed || discoveryProgress.running) return@runOnUiThread
                 result.onSuccess { discovered ->
-                    // The lens list follows the capture mode the camera is in right now.
-                    var currentPreferences = cameraPreferences.copy(lensProfileMode = captureLensProfileMode())
-                    if (cachedReport != null && currentPreferences.lensProfiles.isEmpty()) {
-                        currentPreferences = AutoLensProfiles.apply(cachedReport, currentPreferences, discovered)
-                    }
-                    val initializedPreferences = if (selectDefaultProfile) {
-                        LensProfiles.startup(discovered, currentPreferences)
-                    } else {
-                        LensProfiles.initialize(discovered, currentPreferences)
-                    }
+                    val selection = early?.takeIf { cameraPreferences === startPreferences && selectedLensId == startLensId }
+                        ?: cameraSelection(discovered, cameraPreferences, selectedLensId, cachedReport, selectDefaultProfile)
+                    val initializedPreferences = selection.preferences
                     discoveryReport = cachedReport
                     if (initializedPreferences != cameraPreferences) {
                         cameraPreferences = initializedPreferences
                         cameraPreferencesStore.save(initializedPreferences)
                     }
                     cameras = discovered
-                    val enabled = enabledCameras(discovered, initializedPreferences)
-                    val preferredId = initializedPreferences.lensProfiles.firstOrNull {
-                        it.id == initializedPreferences.activeLensProfileId
-                    }?.routeId ?: selectedLensId.takeUnless { selectDefaultProfile }
-                        ?: initializedPreferences.defaultLensId
-                    val preferred = preferredId?.let { id ->
-                        enabled.firstOrNull { it.route.routeId == id }
-                    }
-                    selectedLensId = (preferred ?: enabled.firstOrNull())?.route?.routeId
+                    val enabled = selection.enabled
+                    selectedLensId = selection.routeId
                     status = when {
                         discovered.isEmpty() -> "No cameras discovered"
                         enabled.none(CameraDescriptor::isUsable) -> "No usable RAW camera"
@@ -852,6 +845,36 @@ open class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    private class CameraSelection(
+        val preferences: CameraPreferences,
+        val enabled: List<CameraDescriptor>,
+        val routeId: String?,
+        val camera: CameraDescriptor?,
+    )
+
+    private fun cameraSelection(
+        discovered: List<CameraDescriptor>,
+        preferences: CameraPreferences,
+        lensId: String?,
+        cachedReport: LensDiscoveryReport?,
+        selectDefaultProfile: Boolean,
+    ): CameraSelection {
+        // The lens list follows the capture mode the camera is in right now.
+        var currentPreferences = preferences.copy(lensProfileMode = captureLensProfileMode())
+        if (cachedReport != null && currentPreferences.lensProfiles.isEmpty()) {
+            currentPreferences = AutoLensProfiles.apply(cachedReport, currentPreferences, discovered)
+        }
+        val initialized = if (selectDefaultProfile) LensProfiles.startup(discovered, currentPreferences)
+            else LensProfiles.initialize(discovered, currentPreferences)
+        val enabled = enabledCameras(discovered, initialized)
+        val preferredId = initialized.lensProfiles.firstOrNull { it.id == initialized.activeLensProfileId }?.routeId
+            ?: lensId.takeUnless { selectDefaultProfile } ?: initialized.defaultLensId
+        val preferred = preferredId?.let { id -> enabled.firstOrNull { it.route.routeId == id } }
+        // The camera screen looks the lens up in the discovered list, so the same descriptor is used here.
+        val routeId = (preferred ?: enabled.firstOrNull())?.route?.routeId
+        return CameraSelection(initialized, enabled, routeId, discovered.firstOrNull { it.route.routeId == routeId })
     }
 
     private fun captureLensProfileMode(): LensProfileMode =
@@ -926,7 +949,7 @@ open class MainActivity : ComponentActivity() {
     private fun completeOnboarding() {
         if (!hasCameraPermission()) return
         onboardingPreferences.edit().putBoolean("completed", true).apply()
-        guideProgress.save("introduction", ONBOARDING_REVISION, ONBOARDING_PAGES)
+        guideProgress.save("introduction", ONBOARDING_PAGES)
         // The introduction's permissions page already offered all-files access, so Gallery does not ask again.
         com.unspektrawesome.ui.onboarding.StorageAccessSetup.complete(this)
         cameraPermissionGranted = true

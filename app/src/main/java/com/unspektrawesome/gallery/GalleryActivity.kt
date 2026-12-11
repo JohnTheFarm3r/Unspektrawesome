@@ -64,7 +64,6 @@ class GalleryActivity : ComponentActivity() {
     private fun openOnboardingIfNeeded(): Boolean {
         if (com.unspektrawesome.language.AppLanguage.state.value.choiceMade &&
             com.unspektrawesome.ui.onboarding.GuideProgressStore(this).load("introduction",
-                com.unspektrawesome.ui.onboarding.ONBOARDING_REVISION,
                 com.unspektrawesome.ui.onboarding.ONBOARDING_PAGES) == com.unspektrawesome.ui.onboarding.ONBOARDING_PAGES) return false
         startActivity(Intent(this, MainActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))

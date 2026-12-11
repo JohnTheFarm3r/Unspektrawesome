@@ -31,6 +31,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.ui.graphics.addOutline
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -156,17 +165,22 @@ internal fun SpektraLookSelector(
                     repository.updateParams { p -> SpektraLook.format(p, it).copy(grainEnabled = true) }
                 }
                 LookSection.Custom -> {
-                    val actions: @Composable () -> Unit = {
-                        ProfileAction("New", onClick = { repository.clearProfileSelection(); onAdvanced() },
-                            modifier = Modifier.onGloballyPositioned { onCreateBounds(it.boundsInRoot()) })
-                        ProfileAction("Import", enabled = !transfer.busy, onClick = transfer.importProfile)
-                        ProfileAction("Export", enabled = !transfer.busy && profiles.isNotEmpty(), onClick = transfer.exportProfiles)
-                        profiles.firstOrNull { it.id == selectedProfileId }?.let { profile ->
-                            ProfileAction("Edit", accent = true, onClick = onAdvanced)
-                            ProfileAction("Rename", onClick = { renameProfile = profile })
-                            ProfileAction("Delete", onClick = { deleteProfile = profile })
-                        }
-                    }
+                    val selectedProfile = profiles.firstOrNull { it.id == selectedProfileId }
+                    val actions = listOf(
+                        CustomLookAction("New", com.unspektrawesome.R.drawable.ic_action_new, enabled = true,
+                            bounds = onCreateBounds) {
+                            repository.clearProfileSelection(); onAdvanced()
+                        },
+                        CustomLookAction("Import", com.unspektrawesome.R.drawable.ic_action_import, enabled = !transfer.busy,
+                            onClick = transfer.importProfile),
+                        CustomLookAction("Export", com.unspektrawesome.R.drawable.ic_action_export,
+                            enabled = !transfer.busy && profiles.isNotEmpty(), onClick = transfer.exportProfiles),
+                        CustomLookAction("Rename", com.unspektrawesome.R.drawable.ic_action_rename, enabled = selectedProfile != null) {
+                            renameProfile = selectedProfile
+                        },
+                        CustomLookAction("Delete", com.unspektrawesome.R.drawable.ic_action_delete, enabled = selectedProfile != null,
+                            destructive = true) { deleteProfile = selectedProfile },
+                    )
                     val selectedIndex = profiles.indexOfFirst { it.id == selectedProfileId }
                     ChoiceCards(profiles.map { it.name }, selectedIndex.takeIf {
                         it >= 0 && profiles[it].params == params
@@ -190,8 +204,7 @@ internal fun SpektraLookSelector(
                             }
                         },
                         onReorderBounds = onReorderBounds, onReorderFinished = onReorderFinished) { repository.applyProfile(profiles[it]) }
-                    if (profiles.isNotEmpty()) Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) { actions() }
+                    if (profiles.isNotEmpty()) CustomLookActionBar(actions, editEnabled = selectedProfile != null, onEdit = onAdvanced)
                 }
                 LookSection.Exposure -> ChoiceCards(exposureCards,
                     if (params.autoExposure) params.autoExposureMethod else -1, "exposure", rotationDegrees,
@@ -274,16 +287,117 @@ private fun ProfileTile(label: String, icon: Int, modifier: Modifier = Modifier,
     }
 }
 
+private class CustomLookAction(val label: String, val icon: Int, val enabled: Boolean, val destructive: Boolean = false,
+    val bounds: ((Rect) -> Unit)? = null, val onClick: () -> Unit)
+
+private val ActionBarHeight = 36.dp
+private val ActionTouchHeight = 48.dp
+private val ActionBarShape = RoundedCornerShape(11.dp)
+private const val ACTION_DISABLED_ALPHA = .38f
+
+/**
+ * The custom tab's actions: one slim bar with New, Import, Export, Rename and Delete, and a lime Edit button.
+ * Each item takes its label's width plus an equal share of the spare room. When the labels do not fit at full size
+ * they shrink once; if they still do not fit, the bar slides sideways. Each touch area is 48dp tall with the bar
+ * centred in it, leaving 10dp above the bar to the page dots and 12dp below it to the shutter row.
+ */
 @Composable
-private fun ProfileAction(label: String, modifier: Modifier = Modifier, enabled: Boolean = true,
-    accent: Boolean = false, onClick: () -> Unit) {
-    val ink = if (!enabled) CameraColors.Muted.copy(alpha = .4f) else if (accent) CameraColors.Accent else CameraColors.Text
-    Box(modifier.heightIn(min = 44.dp).clip(CameraStyle.ActionShape)
-        .background(if (accent) CameraColors.MenuSelectedCard else CameraColors.MenuCard)
-        .border(1.dp, if (accent && enabled) CameraColors.Accent else CameraColors.MenuBorder, CameraStyle.ActionShape)
-        .clickable(enabled, role = Role.Button, onClick = onClick).padding(horizontal = 10.dp, vertical = 6.dp),
-        contentAlignment = Alignment.Center) {
-        Text(label, color = ink, fontSize = 12.sp, lineHeight = 17.sp)
+private fun CustomLookActionBar(actions: List<CustomLookAction>, editEnabled: Boolean, onEdit: () -> Unit) {
+    val density = LocalDensity.current
+    val reach = (ActionTouchHeight - ActionBarHeight) / 2
+    Box(Modifier.fillMaxWidth().padding(top = 10.dp - reach, bottom = 12.dp - reach)) {
+        Row(Modifier.fillMaxWidth().height(ActionTouchHeight).padding(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            BoxWithConstraints(Modifier.weight(1f).fillMaxHeight()) {
+                val measurer = rememberTextMeasurer()
+                val language = com.unspektrawesome.language.LocalAppLanguage.current
+                val labels = remember(actions.map { it.label }, language) { actions.map { AppLanguage.text(it.label) } }
+                val baseStyle = LocalTextStyle.current
+                // Icon, gap and side padding, plus the label rounded up to whole pixels.
+                fun widths(size: androidx.compose.ui.unit.TextUnit) = labels.map { label ->
+                    val style = baseStyle.copy(fontFamily = EditorSans, fontSize = size, lineHeight = size * 1.2f,
+                        fontWeight = FontWeight.Medium)
+                    with(density) { (measurer.measure(label, style, softWrap = false, maxLines = 1).size.width + 1).toDp() } +
+                        14.dp + 4.dp + 4.dp
+                }
+                val (fontSize, natural) = remember(labels, maxWidth, density, baseStyle) {
+                    val full = widths(11.5.sp)
+                    val small = widths(10.5.sp)
+                    when {
+                        full.fold(0.dp) { sum, width -> sum + width } <= maxWidth -> 11.5.sp to full
+                        small.fold(0.dp) { sum, width -> sum + width } <= maxWidth -> 10.5.sp to small
+                        else -> 11.5.sp to full
+                    }
+                }
+                val spare = ((maxWidth - natural.fold(0.dp) { sum, width -> sum + width }) / actions.size).coerceAtLeast(0.dp)
+                Row(Modifier.fillMaxSize()
+                    .drawBehind {
+                        drawRoundRect(CameraColors.MenuCard, Offset(0f, reach.toPx()),
+                            androidx.compose.ui.geometry.Size(size.width, ActionBarHeight.toPx()),
+                            androidx.compose.ui.geometry.CornerRadius(11.dp.toPx()))
+                    }
+                    // Clips only the drawing to the bar's rounded shape; touches still reach the area above it.
+                    .drawWithContent {
+                        val outline = ActionBarShape.createOutline(
+                            androidx.compose.ui.geometry.Size(size.width, ActionBarHeight.toPx()), layoutDirection, this)
+                        translate(0f, reach.toPx()) {
+                            clipPath(androidx.compose.ui.graphics.Path().apply { addOutline(outline) }) {
+                                translate(0f, -reach.toPx()) { this@drawWithContent.drawContent() }
+                            }
+                        }
+                    }
+                    .horizontalScroll(rememberScrollState())) {
+                    actions.forEachIndexed { index, action ->
+                        CustomLookActionItem(action, fontSize, divider = index > 0, Modifier.width(natural[index] + spare))
+                    }
+                }
+            }
+            CustomLookEditButton(editEnabled, onEdit)
+        }
+    }
+}
+
+@Composable
+private fun CustomLookActionItem(action: CustomLookAction, fontSize: androidx.compose.ui.unit.TextUnit, divider: Boolean,
+    modifier: Modifier) {
+    val interaction = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val ink = if (action.destructive) CameraColors.Destructive else CameraColors.ActionBarInk
+    Box(modifier.fillMaxHeight()
+        .clickable(interaction, indication = null, enabled = action.enabled, role = Role.Button, onClick = action.onClick)) {
+        Box(Modifier.align(Alignment.Center).fillMaxWidth().height(ActionBarHeight)
+            .then(action.bounds?.let { report -> Modifier.onGloballyPositioned { report(it.boundsInRoot()) } } ?: Modifier)
+            .drawBehind {
+                if (pressed) drawRect(CameraColors.Highlight)
+                if (divider) drawRect(CameraColors.Sheet, Offset(0f, 9.dp.toPx()),
+                    androidx.compose.ui.geometry.Size(1.dp.toPx(), size.height - 18.dp.toPx()))
+            }, contentAlignment = Alignment.Center) {
+            Row(Modifier.padding(horizontal = 2.dp).graphicsLayer { alpha = if (action.enabled) 1f else ACTION_DISABLED_ALPHA },
+                horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                CameraIcon(action.icon, Modifier.size(14.dp), ink)
+                Text(action.label, color = ink, fontFamily = EditorSans, fontSize = fontSize, lineHeight = fontSize * 1.2f,
+                    fontWeight = FontWeight.Medium, maxLines = 1, softWrap = false)
+            }
+        }
+    }
+}
+
+@Composable
+private fun CustomLookEditButton(enabled: Boolean, onClick: () -> Unit) {
+    val interaction = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    Box(Modifier.fillMaxHeight()
+        .clickable(interaction, indication = null, enabled = enabled, role = Role.Button, onClick = onClick)) {
+        Row(Modifier.align(Alignment.Center).height(ActionBarHeight)
+            .graphicsLayer { alpha = if (enabled) 1f else ACTION_DISABLED_ALPHA }
+            .clip(ActionBarShape).background(CameraColors.Accent)
+            .drawBehind { if (pressed) drawRect(CameraColors.Highlight) }
+            .padding(horizontal = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+            CameraIcon(com.unspektrawesome.R.drawable.ic_action_edit, Modifier.size(14.dp), CameraColors.OnAccent)
+            Text("Edit", color = CameraColors.OnAccent, fontFamily = EditorSans, fontSize = 13.sp, lineHeight = 16.sp,
+                fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
+        }
     }
 }
 
@@ -585,6 +699,11 @@ internal fun ChoiceCards(
         Column {
             Box(Modifier.fillMaxWidth().height(cardHeight + 2.dp), contentAlignment = Alignment.CenterStart) {
                 if (cardLabels.isEmpty()) emptyContent() else {
+                // Each side fades while the row can still scroll that way.
+                val fadeStart = androidx.compose.animation.core.animateFloatAsState(if (scroll.canScrollBackward) 1f else 0f,
+                    tween(LOOK_CARD_FADE_MILLIS), label = "Card row start fade")
+                val fadeEnd = androidx.compose.animation.core.animateFloatAsState(if (scroll.canScrollForward) 1f else 0f,
+                    tween(LOOK_CARD_FADE_MILLIS), label = "Card row end fade")
                 LazyRow(
                     state = scroll,
                     contentPadding = PaddingValues(start = inset, end = inset),
@@ -592,6 +711,7 @@ internal fun ChoiceCards(
                     verticalAlignment = Alignment.CenterVertically,
                     userScrollEnabled = reorder.draggedKey == null,
                     modifier = Modifier.fillMaxSize().testTag("Look cards $kind")
+                        .lookCardEdgeFade({ fadeStart.value }, { fadeEnd.value })
                         .reorderLookCards(reorder, rotationDegrees) {
                             gestureHintPending = false
                             haptics.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -717,8 +837,12 @@ internal fun ChoiceCards(
                     }
                 }
                 if (reorder.draggedKey == null) {
-                    CarouselArrow(false, navigationIndex > 0, Modifier.align(Alignment.CenterStart)) { selectCard(navigationIndex - 1) }
-                    CarouselArrow(true, navigationIndex < cardLabels.lastIndex, Modifier.align(Alignment.CenterEnd)) { selectCard(navigationIndex + 1) }
+                    LookCardChevron(false, scroll.canScrollBackward, { fadeStart.value }, Modifier.align(Alignment.CenterStart)) {
+                        selectCard(navigationIndex - 1)
+                    }
+                    LookCardChevron(true, scroll.canScrollForward, { fadeEnd.value }, Modifier.align(Alignment.CenterEnd)) {
+                        selectCard(navigationIndex + 1)
+                    }
                 }
                 }
             }
@@ -737,17 +861,64 @@ internal fun ChoiceCards(
     }
 }
 
+private const val LOOK_CARD_FADE_MILLIS = 150
+
+/**
+ * Fades the card row into the sheet on each side that has more cards, by masking the row's own pixels so the sheet
+ * shows through. [start] and [end] run from 0 (no fade) to 1. One side alone stays whole up to 70% of the width and
+ * fades to 6% at the edge; with both sides fading, the start side runs from 15% at 6% of the width to whole at 26%.
+ */
+private fun Modifier.lookCardEdgeFade(start: () -> Float, end: () -> Float) =
+    graphicsLayer { compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen }
+        .drawWithContent {
+            drawContent()
+            val startAmount = start()
+            val endAmount = end()
+            if (startAmount <= 0f && endAmount <= 0f) return@drawWithContent
+            val startEdge = androidx.compose.ui.util.lerp(.04f, .06f, endAmount)
+            val startWhole = androidx.compose.ui.util.lerp(.30f, .26f, endAmount)
+            val startAlpha = 1f - startAmount * (1f - androidx.compose.ui.util.lerp(.06f, .15f, endAmount))
+            val endAlpha = 1f - endAmount * (1f - .06f)
+            // Only the alpha of these colours is used: the mask keeps that share of each pixel.
+            fun keep(alpha: Float) = Color.Black.copy(alpha = alpha)
+            drawRect(Brush.horizontalGradient(0f to keep(startAlpha), startEdge to keep(startAlpha), startWhole to keep(1f),
+                .70f to keep(1f), .96f to keep(endAlpha), 1f to keep(endAlpha)),
+                blendMode = androidx.compose.ui.graphics.BlendMode.DstIn)
+        }
+
+/**
+ * A bare chevron over the faded edge of the card row: 18dp, 12dp in from the edge and level with the card's middle.
+ * It shows only while the row can scroll that way and fades with that side. Its 48dp touch area moves one card,
+ * like the round arrows it replaces.
+ */
 @Composable
-private fun CarouselArrow(next: Boolean, enabled: Boolean, modifier: Modifier, onClick: () -> Unit) {
-    Box(modifier.size(48.dp).clip(CircleShape).clickable(enabled = enabled, role = Role.Button, onClick = onClick)
-        .languageSemantics { language -> contentDescription = language.text(if (next) "Next choice" else "Previous choice") }, contentAlignment = Alignment.Center) {
-        Canvas(Modifier.size(32.dp).background(CameraColors.Background.copy(alpha = .85f), CircleShape).border(1.dp, CameraColors.MenuBorder, CircleShape)) {
-            val color = CameraColors.Text.copy(alpha = if (enabled) .95f else .25f)
-            val direction = if (next) 1f else -1f
-            val center = size.width * .5f
-            val tip = Offset(center + direction * 3.dp.toPx(), center)
-            drawLine(color, Offset(center - direction * 2.dp.toPx(), center - 6.dp.toPx()), tip, 1.7.dp.toPx(), StrokeCap.Round)
-            drawLine(color, tip, Offset(center - direction * 2.dp.toPx(), center + 6.dp.toPx()), 1.7.dp.toPx(), StrokeCap.Round)
+private fun LookCardChevron(next: Boolean, available: Boolean, amount: () -> Float, modifier: Modifier, onClick: () -> Unit) {
+    // The 48dp touch area is centred on the chevron, whose outer edge sits 12dp in from the row's edge.
+    val inset = 12.dp + 9.dp - 24.dp
+    Box(modifier.offset(x = if (next) -inset else inset, y = (-1).dp).size(48.dp)
+        .graphicsLayer { alpha = amount() }
+        .clickable(enabled = available, role = Role.Button, indication = null,
+            interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, onClick = onClick)
+        .then(if (available) Modifier.languageSemantics { language ->
+            contentDescription = language.text(if (next) "Next choice" else "Previous choice")
+        } else Modifier.clearAndSetSemantics {}), contentAlignment = Alignment.Center) {
+        Canvas(Modifier.size(18.dp)) {
+            val unit = size.width / 24f
+            val path = android.graphics.Path().apply {
+                if (next) { moveTo(9f * unit, 18f * unit); lineTo(15f * unit, 12f * unit); lineTo(9f * unit, 6f * unit) }
+                else { moveTo(15f * unit, 18f * unit); lineTo(9f * unit, 12f * unit); lineTo(15f * unit, 6f * unit) }
+            }
+            // A 2dp drop-shadow blur is a spread of 1dp; Android's shadow radius maps to a spread of r * 0.577 + 0.5px.
+            val shadowRadius = ((1.dp.toPx() - .5f) / .57735f).coerceAtLeast(.1f)
+            val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                style = android.graphics.Paint.Style.STROKE
+                strokeWidth = 2.2f * unit
+                strokeCap = android.graphics.Paint.Cap.ROUND
+                strokeJoin = android.graphics.Paint.Join.ROUND
+                color = CameraColors.EdgeChevron.toArgb()
+                setShadowLayer(shadowRadius, 0f, 1.dp.toPx(), CameraColors.EdgeChevronShadow.toArgb())
+            }
+            drawIntoCanvas { it.nativeCanvas.drawPath(path, paint) }
         }
     }
 }

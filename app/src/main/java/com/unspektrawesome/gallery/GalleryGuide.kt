@@ -1,7 +1,5 @@
 package com.unspektrawesome.gallery
 
-internal const val GALLERY_GUIDE_REVISION = 20
-
 internal data class GalleryGuideStep(val tab: Int, val target: String, val title: String, val description: String, val scrollItem: Int = 0)
 
 internal val galleryGuideSteps = listOf(

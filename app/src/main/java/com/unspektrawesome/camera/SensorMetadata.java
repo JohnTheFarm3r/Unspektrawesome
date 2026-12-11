@@ -95,4 +95,27 @@ public final class SensorMetadata {
     public String toString() {
         return cfaPattern + " black=" + Arrays.toString(blackLevel) + " white=" + whiteLevel;
     }
-}
+
+    @Override
+    public boolean equals(Object other) {
+        if (this == other) return true;
+        if (!(other instanceof SensorMetadata)) return false;
+        SensorMetadata value = (SensorMetadata) other;
+        return cfaPattern == value.cfaPattern && whiteLevel == value.whiteLevel
+                && orientationDegrees == value.orientationDegrees
+                && Arrays.equals(blackLevel, value.blackLevel)
+                && Objects.equals(cfaBinning, value.cfaBinning)
+                && Objects.equals(activeArray, value.activeArray)
+                && Objects.equals(pixelArray, value.pixelArray)
+                && Objects.equals(maximumResolutionActiveArray, value.maximumResolutionActiveArray)
+                && Objects.equals(maximumResolutionPixelArray, value.maximumResolutionPixelArray)
+                && Objects.equals(rawActiveArray, value.rawActiveArray)
+                && Objects.equals(maximumResolutionRawActiveArray, value.maximumResolutionRawActiveArray)
+                && colorCalibration.equals(value.colorCalibration);
+    }
+
+    @Override
+    public int hashCode() {
+        return 31 * Objects.hash(cfaPattern, whiteLevel, orientationDegrees, activeArray, pixelArray)
+                + Arrays.hashCode(blackLevel);
+    }}

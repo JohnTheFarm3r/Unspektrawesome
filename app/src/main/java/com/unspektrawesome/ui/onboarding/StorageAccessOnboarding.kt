@@ -39,9 +39,9 @@ import com.unspektrawesome.ui.camera.Diagram
 import com.unspektrawesome.ui.camera.DiagramNote
 
 internal object StorageAccessSetup {
-    const val REVISION = 2
-    fun needed(context: Context): Boolean = GuideProgressStore(context).load("storage-access", REVISION, 1) == 0
-    fun complete(context: Context) = GuideProgressStore(context).save("storage-access", REVISION, 1)
+    fun needed(context: Context): Boolean = GuideProgressStore(context).load("storage-access", 1) == 0
+    fun shown(context: Context) = GuideProgressStore(context).markShown("storage-access")
+    fun complete(context: Context) = GuideProgressStore(context).save("storage-access", 1)
 }
 
 @Composable
@@ -60,6 +60,7 @@ internal fun StorageAccessOnboarding(onComplete: () -> Unit) {
         lifecycle.lifecycle.addObserver(observer)
         onDispose { lifecycle.lifecycle.removeObserver(observer) }
     }
+    LaunchedEffect(Unit) { StorageAccessSetup.shown(context) }
     fun finish() { StorageAccessSetup.complete(context); onComplete() }
     BackHandler { finish() }
     StorageAccessPage(granted, unavailable, onRequest = {

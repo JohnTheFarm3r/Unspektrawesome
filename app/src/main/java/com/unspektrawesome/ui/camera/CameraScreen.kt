@@ -254,6 +254,7 @@ fun CameraScreen(
     onViewfinderRawPreviewChanged: (Boolean) -> Unit = {},
     modeSwipeHintPending: Boolean = false,
     onModeSwipeHintFinished: () -> Unit = {},
+    onGuideShown: (String) -> Unit = {},
     guideStep: Int = CAMERA_GUIDE_STEPS,
     onGuideStepChanged: (Int) -> Unit = {},
     processingGuideStep: Int = CAMERA_PROCESSING_GUIDE_STEPS,
@@ -372,6 +373,7 @@ fun CameraScreen(
         onViewfinderRawPreviewChanged = onViewfinderRawPreviewChanged,
         modeSwipeHintPending = modeSwipeHintPending,
         onModeSwipeHintFinished = onModeSwipeHintFinished,
+        onGuideShown = onGuideShown,
         guideStep = guideStep,
         onGuideStepChanged = onGuideStepChanged,
         processingGuideStep = processingGuideStep,
@@ -491,6 +493,7 @@ private class CameraScreenInputs(
     @JvmField val onViewfinderRawPreviewChanged: (Boolean) -> Unit,
     @JvmField val modeSwipeHintPending: Boolean,
     @JvmField val onModeSwipeHintFinished: () -> Unit,
+    @JvmField val onGuideShown: (String) -> Unit,
     @JvmField val guideStep: Int,
     @JvmField val onGuideStepChanged: (Int) -> Unit,
     @JvmField val processingGuideStep: Int,
@@ -609,6 +612,7 @@ private fun CameraScreenContent(inputs: CameraScreenInputs) {
     val onViewfinderRawPreviewChanged = inputs.onViewfinderRawPreviewChanged
     val modeSwipeHintPending = inputs.modeSwipeHintPending
     val onModeSwipeHintFinished = inputs.onModeSwipeHintFinished
+    val onGuideShown = inputs.onGuideShown
     val guideStep = inputs.guideStep
     val onGuideStepChanged = inputs.onGuideStepChanged
     val processingGuideStep = inputs.processingGuideStep
@@ -937,6 +941,7 @@ private fun CameraScreenContent(inputs: CameraScreenInputs) {
         if (modeHintAllowed && !startupLoading && !lensSwitching && !captureBusy) modeHintStarted = true
     }
     val modeHintVisible = modeHintAllowed && modeHintStarted
+    LaunchedEffect(modeHintVisible) { if (modeHintVisible) onGuideShown("mode_swipe") }
     val changeCaptureMode: (CaptureMode) -> Unit = { mode ->
         if (modeSwipeEnabled && mode != captureMode) {
             val switch = {
@@ -2259,6 +2264,7 @@ private fun CameraScreenContent(inputs: CameraScreenInputs) {
                 val visibleVideoGuide = videoGuide.takeIf { hasCameraPermission && !startupLoading && !lensSwitching &&
                     !captureBusy && !videoState.busy && !settingsVisible && !advancedSpektraVisible &&
                     !videoFramingVisible && !compositionToolsOpen && activeCameraParameter == null }
+                LaunchedEffect(visibleVideoGuide != null) { if (visibleVideoGuide != null) onGuideShown("video") }
                 GuideTransition(visibleVideoGuide) { displayedGuide ->
                     VideoGuide(displayedGuide, guideTargets[when {
                         actionsVisible -> "quickMenu"
@@ -2274,6 +2280,7 @@ private fun CameraScreenContent(inputs: CameraScreenInputs) {
                     (!advancedSpektraVisible || cameraGuide in setOf(CameraGuideStep.TOP_TOOLS, CameraGuideStep.SAVE_PROFILE)) &&
                     (activeCameraParameter == null || cameraGuide in setOf(CameraGuideStep.MANUAL_CONTROLS, CameraGuideStep.FOCUS_METERING)) &&
                     !settingsVisible && !compositionToolsOpen }?.let { it to (it == CameraGuideStep.TOP_TOOLS && actionsVisible) }
+                LaunchedEffect(visibleCameraGuide != null) { if (visibleCameraGuide != null) onGuideShown("camera") }
                 GuideTransition(visibleCameraGuide) { (displayedGuide, displayedMenuOpen) ->
                     CameraGuideOverlay(
                         step = displayedGuide,

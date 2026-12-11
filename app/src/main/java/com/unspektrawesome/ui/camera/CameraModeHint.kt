@@ -31,8 +31,6 @@ import com.unspektrawesome.language.LanguageText as Text
 import kotlinx.coroutines.delay
 import kotlin.math.abs
 
-internal const val MODE_SWIPE_HINT_REVISION = 8
-
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun BoxScope.CameraModeHint(visible: Boolean, mode: CaptureMode, rotation: Float, onFinished: () -> Unit) {

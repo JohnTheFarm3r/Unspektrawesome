@@ -61,7 +61,6 @@ import com.unspektrawesome.ui.camera.diagramHairline
 
 internal enum class OnboardingPermissionState { Needed, Denied, SettingsRequired, Granted }
 
-internal const val ONBOARDING_REVISION = 13
 internal const val ONBOARDING_PAGES = 8
 private const val VIDEO_PAGE = 5
 private const val PERMISSIONS_PAGE = 6
@@ -195,10 +194,11 @@ internal fun OnboardingFlow(
         activity.lifecycle.addObserver(observer)
         onDispose { activity.lifecycle.removeObserver(observer) }
     }
+    if (showIntroduction) LaunchedEffect(Unit) { GuideProgressStore(activity).markShown("introduction") }
     OnboardingScreen(
-        initialPage = GuideProgressStore(activity).load("introduction", ONBOARDING_REVISION, ONBOARDING_PAGES)
+        initialPage = GuideProgressStore(activity).load("introduction", ONBOARDING_PAGES)
             .coerceAtMost(DISCOVERY_PAGE),
-        onPageChanged = { GuideProgressStore(activity).save("introduction", ONBOARDING_REVISION, it) },
+        onPageChanged = { GuideProgressStore(activity).save("introduction", it) },
         onAutoDiscover = onAutoDiscover,
         showIntroduction = showIntroduction,
         permission = permission,

@@ -81,4 +81,30 @@ public final class CameraDescriptor {
                 zoom, sensorWidthMm, sensorHeightMm, rawCapability, manualSensorCapability,
                 sensorMetadata, rawOutputs, aeFpsRanges, issues, lensShadingMapAvailable, lensShadingAppliedInRaw);
     }
-}
+
+    /** A camera read again from the system is the same camera when everything it reported is unchanged. */
+    @Override
+    public boolean equals(Object other) {
+        if (this == other) return true;
+        if (!(other instanceof CameraDescriptor)) return false;
+        CameraDescriptor value = (CameraDescriptor) other;
+        return route.equals(value.route) && facing == value.facing && lensRole == value.lensRole
+                && rawCapability == value.rawCapability
+                && manualSensorCapability == value.manualSensorCapability
+                && lensShadingMapAvailable == value.lensShadingMapAvailable
+                && lensShadingAppliedInRaw == value.lensShadingAppliedInRaw
+                && Objects.equals(focalLengthMm, value.focalLengthMm)
+                && Objects.equals(equivalentFocalLengthMm, value.equivalentFocalLengthMm)
+                && Objects.equals(relativeZoom, value.relativeZoom)
+                && Objects.equals(sensorWidthMm, value.sensorWidthMm)
+                && Objects.equals(sensorHeightMm, value.sensorHeightMm)
+                && Objects.equals(sensorMetadata, value.sensorMetadata)
+                && rawOutputs.equals(value.rawOutputs)
+                && aeFpsRanges.equals(value.aeFpsRanges)
+                && issues.equals(value.issues);
+    }
+
+    @Override
+    public int hashCode() {
+        return Objects.hash(route, facing, lensRole, relativeZoom, rawOutputs);
+    }}

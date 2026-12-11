@@ -27,7 +27,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -45,7 +44,6 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -169,8 +167,17 @@ internal class RawSourceState(context: Context, val repository: SpektraStateRepo
         preview.clear()
     }
 
-    /** Closing the picker without a choice returns to the viewfinder. */
-    fun closePicker() = live()
+    /**
+     * Closing the picker without a choice keeps the open photo. With no photo open yet, it returns to the viewfinder.
+     */
+    fun closePicker() {
+        if (file != null) pickerOpen = false else live()
+    }
+
+    /** Shows or hides the plain RAW beside the look, split down the middle. */
+    fun toggleCompare() {
+        split = if (split == null) 0.5f else null
+    }
 
     fun pick(choice: RawSourceFile) {
         pickerOpen = false
@@ -297,7 +304,7 @@ private fun RawSourceSegment(label: String, icon: Int, selected: Boolean, onClic
     }
 }
 
-/** The open file: its thumbnail, name and a swap button. Tapping any of it opens the picker again. */
+/** The open file: its thumbnail, HD and compare buttons and a swap button. Tapping it opens the picker again. */
 @Composable
 private fun RawFileChip(state: RawSourceState, file: RawSourceFile, hdOn: Boolean, onHd: () -> Unit,
     modifier: Modifier = Modifier) {
@@ -306,16 +313,27 @@ private fun RawFileChip(state: RawSourceState, file: RawSourceFile, hdOn: Boolea
     Row(modifier.height(36.dp).clip(GlassShape).background(CameraColors.RawGlass)
         .clickable(role = Role.Button, onClick = state::openPicker).padding(horizontal = 6.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Box(Modifier.size(24.dp).clip(RoundedCornerShape(6.dp)).background(CameraColors.RawFilterIdle)) {
+        Box(Modifier.size(24.dp).clip(RoundedCornerShape(6.dp)).background(CameraColors.RawFilterIdle)
+            .semantics { contentDescription = file.name }) {
             thumbnail?.let { androidx.compose.foundation.Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
         }
-        Text(file.name, Modifier.widthIn(max = 120.dp), translate = false, color = CameraColors.Text,
-            fontFamily = CameraTypography.Readout, fontSize = 11.5.sp, lineHeight = 14.sp, maxLines = 1,
-            overflow = TextOverflow.MiddleEllipsis)
         Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
             RawHdToggle(hdOn, onHd)
+            RawCompareToggle(state.split != null, state::toggleCompare)
             RawSwapButton(state)
         }
+    }
+}
+
+/** Shows the plain RAW beside the look. Styled like the HD button: a raised tile with a lime icon when on. */
+@Composable
+private fun RawCompareToggle(on: Boolean, onToggle: () -> Unit) {
+    Box(Modifier.size(26.dp).clip(RoundedCornerShape(8.dp))
+            .then(if (on) Modifier.background(CameraColors.RawSourceSelected) else Modifier)
+            .toggleable(on, role = Role.Switch, onValueChange = { onToggle() })
+            .languageSemantics { language -> contentDescription = language.text("Compare with RAW") },
+            contentAlignment = Alignment.Center) {
+        CameraIcon(R.drawable.ic_lucide_columns_2, Modifier.size(14.dp), if (on) CameraColors.Accent else CameraColors.RawSourceIdle)
     }
 }
 
@@ -333,8 +351,8 @@ private const val MAX_ZOOM = 8f
 
 /**
  * The developed photo, fitted whole between the top chips and the sheet and resting on the sheet. Pinch zooms and,
- * once zoomed, one finger moves the photo; a double tap zooms in or back out. A long press, or a drag from the left
- * edge, shows the plain RAW left of a line that can be dragged; a tap away from the line hides it.
+ * once zoomed, one finger moves the photo; a double tap zooms in or back out. The compare button shows the plain RAW
+ * left of a line that can be dragged.
  * With [hdOn], the part on screen is also rendered at full size and drawn over the quick render [look] while it
  * matches the current look.
  */
@@ -362,15 +380,10 @@ private fun RawPhoto(look: android.graphics.Bitmap, hd: RawSourceHdFrame?, plain
         val currentSplit by rememberUpdatedState(state.split)
         val edge = with(density) { 24.dp.toPx() }
         fun nearLine(x: Float): Boolean {
-            val line = currentSplit?.let { it * width }
-            return line != null && kotlin.math.abs(x - line) < edge * 1.5f || line == null && x < edge
+            val line = currentSplit?.let { it * width } ?: return false
+            return kotlin.math.abs(x - line) < edge * 1.5f
         }
         Box(photo.clipToBounds()
-            .pointerInput(width) {
-                detectDragGesturesAfterLongPress(onDragStart = { state.split = (it.x / width).coerceIn(0f, 1f) }) { change, _ ->
-                    state.split = (change.position.x / width).coerceIn(0f, 1f)
-                }
-            }
             .pointerInput(width) {
                 var dragging = false
                 detectDragGestures(onDragStart = { start ->
@@ -381,11 +394,9 @@ private fun RawPhoto(look: android.graphics.Bitmap, hd: RawSourceHdFrame?, plain
                 }
             }
             .pointerInput(width) {
-                detectTapGestures(onLongPress = { state.split = (it.x / width).coerceIn(0f, 1f) },
-                    onDoubleTap = { at -> state.transform(if (state.zoom > 1.01f) 1f / state.zoom else 2.5f, at, Offset.Zero, width, height) }) { tap ->
-                    val line = currentSplit?.let { it * width } ?: return@detectTapGestures
-                    if (kotlin.math.abs(tap.x - line) > edge * 1.5f) state.split = null
-                }
+                detectTapGestures(onDoubleTap = { at ->
+                    state.transform(if (state.zoom > 1.01f) 1f / state.zoom else 2.5f, at, Offset.Zero, width, height)
+                })
             }
             // Last in the chain, so it sees each touch before the compare gestures and can take the pinch.
             .pointerInput(width, height) {

@@ -29,7 +29,6 @@ internal enum class CameraGuideStep {
 }
 
 internal val CAMERA_GUIDE_STEPS = CameraGuideStep.entries.size
-internal const val CAMERA_GUIDE_REVISION = 63
 
 private data class CameraGuidePage(val title: String, val description: String)
 

@@ -33,7 +33,7 @@ internal class PreviewStartupReadiness {
     }
 
     private companion object {
-        const val STABLE_WINDOW_MS = 1_000L
-        const val MIN_INTERVALS = 8
+        const val STABLE_WINDOW_MS = 250L
+        const val MIN_INTERVALS = 6
     }
 }

@@ -37,7 +37,8 @@ public:
         path_ = prefix.empty() ? "" : prefix + "-" + std::to_string(properties_.vendorID) + "-" +
             std::to_string(properties_.deviceID) + "-" + std::to_string(properties_.driverVersion) + ".bin";
         std::lock_guard<std::mutex> lock(fileMutex());
-        auto bytes = readCompatible();
+        bool legacy = false;
+        auto bytes = readCompatible(&legacy);
         observedGeneration_ = generations()[path_];
         VkPipelineCacheCreateInfo info{VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO};
         info.initialDataSize = bytes.size();
@@ -49,6 +50,8 @@ public:
             vkCreatePipelineCache(device_, &info, nullptr, &handle);
         }
         loadedCompatibleData = !bytes.empty();
+        // A file with an older header is rewritten in the current layout at the next save.
+        knownSize_ = legacy ? 0 : dataSize();
         recordNativeDiagnostic(ANDROID_LOG_INFO, "CameraStartup", "Pipeline cache loaded: %zu bytes", bytes.size());
     }
 
@@ -68,13 +71,25 @@ public:
         if (vkCreatePipelineCache(device_, &info, nullptr, &prepared) != VK_SUCCESS) return;
         const auto result = vkMergePipelineCaches(device_, handle, 1, &prepared);
         vkDestroyPipelineCache(device_, prepared, nullptr);
-        if (result == VK_SUCCESS) observedGeneration_ = generations()[path_];
+        if (result == VK_SUCCESS) {
+            observedGeneration_ = generations()[path_];
+            // Unsaved pipelines of this renderer are now mixed with the file's entries, so keep the old
+            // size and let the next save write them.
+            if (revision.load(std::memory_order_relaxed) == savedRevision_) knownSize_ = dataSize();
+        }
     }
 
     void save() {
         if (handle == VK_NULL_HANDLE || path_.empty()) return;
         const uint64_t currentRevision = revision.load(std::memory_order_relaxed);
         if (currentRevision == savedRevision_) return;
+        // Pipelines found in the cache add nothing to it. Rewriting the whole file for them would also make
+        // every other renderer reload it.
+        const size_t currentSize = dataSize();
+        if (currentSize == knownSize_) {
+            savedRevision_ = currentRevision;
+            return;
+        }
         std::lock_guard<std::mutex> lock(fileMutex());
         auto existing = readCompatible();
         VkPipelineCache merged = VK_NULL_HANDLE;
@@ -106,6 +121,7 @@ public:
         output.close();
         if (!output.fail() && std::rename(temporary.c_str(), path_.c_str()) == 0) {
             savedRevision_ = currentRevision;
+            knownSize_ = currentSize;
             ++generations()[path_];
         }
     }
@@ -123,7 +139,7 @@ private:
     // Bump only when the cache format or a driver workaround requires a full rebuild.
     static constexpr uint32_t kFormatVersion = 1;
     // Bump when warmup coverage changes without changing any compiled shader.
-    static constexpr uint32_t kPreparationRevision = 2;
+    static constexpr uint32_t kPreparationRevision = 3;
     static constexpr size_t kMaximumBytes = 64 * 1024 * 1024;
     static const std::string& formatIdentity() {
         static const std::string value = "unspektrawesome-vulkan-pipeline-cache/" + std::to_string(kFormatVersion);
@@ -138,7 +154,13 @@ private:
         return values;
     }
 
-    std::vector<char> readCompatible() const {
+    size_t dataSize() const {
+        size_t size = 0;
+        if (handle == VK_NULL_HANDLE) return 0;
+        return vkGetPipelineCacheData(device_, handle, &size, nullptr) == VK_SUCCESS ? size : 0;
+    }
+
+    std::vector<char> readCompatible(bool* legacyHeader = nullptr) const {
         std::ifstream input(path_, std::ios::binary | std::ios::ate);
         if (!input) return {};
         const auto length = input.tellg();
@@ -158,6 +180,7 @@ private:
                 });
             if (!legacy) return {};
             identitySize = legacyIdentitySize;
+            if (legacyHeader) *legacyHeader = true;
         }
         const size_t payloadSize = static_cast<size_t>(length) - identitySize;
         if (payloadSize < sizeof(VkPipelineCacheHeaderVersionOne) || payloadSize > kMaximumBytes) return {};
@@ -177,5 +200,6 @@ private:
     VkPhysicalDeviceProperties properties_{};
     uint64_t savedRevision_ = 0;
     uint64_t observedGeneration_ = 0;
+    size_t knownSize_ = 0;
     std::string path_;
 };

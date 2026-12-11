@@ -100,6 +100,13 @@ internal object CameraColors {
     val TintMagenta = Color(0xFFE48BD8)
     /** Amber for things to correct, such as capture guide warnings. */
     val Warning = Color(0xFFFFB547)
+    /** Soft red for actions that remove something, such as Delete in the custom look bar. */
+    val Destructive = Color(0xFFFF8A7A)
+    /** Labels and icons of the custom look action bar, a little softer than full text. */
+    val ActionBarInk = Color(0xFFD6D3CD)
+    /** The bare chevrons over the faded edges of the look card rows, and their drop shadow. */
+    val EdgeChevron = Color.White
+    val EdgeChevronShadow = Color.Black
     /** Capture guide chips: see-through over the picture, solid in the empty band above it. */
     val GuideGlass = Color(0x8C000000)
     val GuideChip = Color(0xFF232220)

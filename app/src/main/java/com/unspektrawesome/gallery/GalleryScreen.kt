@@ -155,17 +155,19 @@ internal fun GalleryScreen(showProcessing: Boolean = false) {
     }
     val pendingCount = jobs.count { it.state == ExportState.WAITING }
     val guideProgress = remember { GuideProgressStore(context) }
-    var guideStep by remember { mutableIntStateOf(guideProgress.load("gallery", GALLERY_GUIDE_REVISION, galleryGuideSteps.size)) }
+    var guideStep by remember { mutableIntStateOf(guideProgress.load("gallery", galleryGuideSteps.size)) }
     LaunchedEffect(revision) {
-        guideStep = guideProgress.load("gallery", GALLERY_GUIDE_REVISION, galleryGuideSteps.size)
+        guideStep = guideProgress.load("gallery", galleryGuideSteps.size)
     }
+    val guideOpen = guideStep < galleryGuideSteps.size
+    LaunchedEffect(guideOpen) { if (guideOpen) guideProgress.markShown("gallery") }
     val guideTargets = remember { mutableStateMapOf<String, Rect>() }
     val processingScroll = rememberLazyListState()
     val settingsScroll = rememberLazyListState()
     var guidePrepared by remember(guideStep) { mutableStateOf(false) }
     fun changeGuideStep(step: Int) {
         guideStep = step.coerceIn(0, galleryGuideSteps.size)
-        guideProgress.save("gallery", GALLERY_GUIDE_REVISION, guideStep)
+        guideProgress.save("gallery", guideStep)
     }
     fun guideTarget(name: String, bounds: Rect) { guideTargets[name] = bounds }
     LaunchedEffect(guideStep) {

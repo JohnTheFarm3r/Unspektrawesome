@@ -280,6 +280,8 @@ class RawVulkanPreviewController(
     private var rendererDiagnostic = "Renderer has not attached a surface"
     private var surfaceGeneration = 0L
     private var surfaceReady = false
+    // After resuming, the camera opens while the viewfinder is still being prepared.
+    private var awaitingFirstSurface = false
     private val diagnosticWorker = Executors.newSingleThreadScheduledExecutor { task ->
         Thread(task, "PreviewDiagnostics").apply { isDaemon = true }
     }
@@ -2277,7 +2279,8 @@ class RawVulkanPreviewController(
         }
         if (attachedSurface === surface && attachedSurfaceWidth == width &&
             attachedSurfaceHeight == height) return@synchronized
-        stopActiveLocked()
+        // No frame has been drawn yet, so a camera already opening keeps running into the new surface.
+        if (!awaitingFirstSurface) stopActiveLocked()
         attachedSurface = surface
         attachedSurfaceWidth = width
         attachedSurfaceHeight = height
@@ -2318,6 +2321,7 @@ class RawVulkanPreviewController(
     private fun detachSurfaceOnWorker(surface: Surface?) = synchronized(lock) {
         if (closed || (surface != null && attachedSurface !== surface)) return@synchronized
         InternalLogRecorder.event("Preview", "detach_surface generation=$surfaceGeneration")
+        awaitingFirstSurface = false
         lensSwitching = false
         stopActiveLocked()
         attachedSurface = null
@@ -2382,6 +2386,7 @@ class RawVulkanPreviewController(
             else if (heartbeatChecks++ % 3 == 0) InternalLogRecorder.event("PreviewHeartbeat", detail)
         }, 10, 10, java.util.concurrent.TimeUnit.SECONDS)
         resumed = true
+        awaitingFirstSurface = !surfaceReady
         panoramaRecorder.setForeground(true)
         blockedConfiguration = null
         scheduleReconcileLocked()
@@ -2484,6 +2489,8 @@ class RawVulkanPreviewController(
                     if (generation == surfaceGeneration && attachedSurface === surface) {
                         surfaceReady = false
                         attachedSurface = null
+                        awaitingFirstSurface = false
+                        stopActiveLocked()
                         rendererDiagnostic = "Renderer creation failed: " +
                             (error.message ?: error.javaClass.simpleName)
                         publishLocked(
@@ -2523,11 +2530,14 @@ class RawVulkanPreviewController(
                 staleSurface = setup.isSuccess && setup.getOrDefault(false)
             } else if (setup.getOrDefault(false)) {
                 surfaceReady = true
+                awaitingFirstSurface = false
                 rendererDiagnostic = diagnostic
                 reconcileLocked()
             } else {
                 surfaceReady = false
                 attachedSurface = null
+                awaitingFirstSurface = false
+                stopActiveLocked()
                 rendererDiagnostic = diagnostic
                 publishLocked(
                     RawPreviewPhase.ERROR,
@@ -2878,12 +2888,13 @@ class RawVulkanPreviewController(
             publishLocked(RawPreviewPhase.PAUSED, "RAW preview is paused")
             return
         }
-        if (surface == null || !surface.isValid) {
+        val openingBeforeSurface = awaitingFirstSurface && !surfaceReady
+        if (!openingBeforeSurface && (surface == null || !surface.isValid)) {
             stopActiveLocked()
             publishLocked(RawPreviewPhase.WAITING_FOR_SURFACE, "Waiting for viewfinder surface")
             return
         }
-        if (!surfaceReady || renderer == null) {
+        if (!openingBeforeSurface && (!surfaceReady || renderer == null)) {
             stopActiveLocked()
             publishLocked(RawPreviewPhase.WAITING_FOR_SURFACE, "Preparing Vulkan RAW preview")
             return
@@ -3379,7 +3390,7 @@ class RawVulkanPreviewController(
         retryTask = commands.schedule(delay) {
             synchronized(lock) {
                 if (closed || generation != recoveryGeneration) return@synchronized
-                if (!resumed || attachedSurface == null) {
+                if (!resumed || (attachedSurface == null && !awaitingFirstSurface)) {
                     cancelSessionRecoveryLocked()
                     return@synchronized
                 }

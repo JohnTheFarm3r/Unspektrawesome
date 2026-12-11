@@ -3,7 +3,6 @@ package com.unspektrawesome.ui.camera
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.geometry.Rect
 
-internal const val VIDEO_GUIDE_REVISION = 12
 internal val VIDEO_GUIDE_STEPS = VideoGuideStep.entries.size
 
 internal enum class VideoGuideStep(val title: String, val description: String) {

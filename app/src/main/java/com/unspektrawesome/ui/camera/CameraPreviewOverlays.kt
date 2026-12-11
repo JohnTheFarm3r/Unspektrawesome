@@ -200,7 +200,7 @@ internal fun CameraPreviewOverlays(
         val controlBottom = if (videoControls && abs(rotation) == 180f && videoArea != null) minOf(bottom - 12.dp.toPx(), videoArea.top - gap)
             else bottom - 12.dp.toPx()
         val controlHeight = (controlBottom - 64.dp.toPx()).roundToInt().coerceAtLeast(0)
-        val centerWidth = (width - 144.dp.roundToPx()).coerceAtLeast(48.dp.roundToPx())
+        val centerWidth = (innerWidth - 24.dp.roundToPx()).coerceAtLeast(48.dp.roundToPx())
         val shutter = controls["shutter"]?.measure(Constraints(
             maxWidth = (if (landscape) centerWidth - 48.dp.roundToPx() - gap.roundToInt()
                 else innerWidth - 24.dp.roundToPx()).coerceAtLeast(0),
@@ -208,7 +208,7 @@ internal fun CameraPreviewOverlays(
         val shutterGap = (gap * shutterSpacing).roundToInt()
         val belowLenses = if (!landscape && shutter != null) shutter.height + shutterGap else 0
         val besideLenses = if (landscape) shutter?.width ?: 0 else 0
-        val railEdge = (12.dp + 42.dp).toPx()
+        val railEdge = inset + 12.dp.toPx()
         val betweenRails = width - railEdge * 2
         val lensWidth = if (landscape) minOf(centerWidth,
             (betweenRails - besideLenses - 6.dp.toPx() * shutterSpacing).roundToInt().coerceAtLeast(0)) else centerWidth

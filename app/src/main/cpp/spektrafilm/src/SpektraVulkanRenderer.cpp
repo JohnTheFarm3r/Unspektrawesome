@@ -1624,7 +1624,9 @@ enum VideoEffectOperation : uint32_t {
   kVideoEffectPrintChain = 5u,
   kVideoEffectComposeComposed = 6u,
   kVideoEffectComposeStages = 7u,
-  kVideoEffectOperationCount = 8u,
+  kVideoEffectFilmApply = 8u,
+  kVideoEffectOutputApply = 9u,
+  kVideoEffectOperationCount = 10u,
 };
 
 struct alignas(16) VideoEffectInfo {
@@ -1975,7 +1977,9 @@ struct VulkanSharedBackend {
         {41, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr},
         {42, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr},
         {43, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr},
-        {45, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr}};
+        {44, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr},
+        {45, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr},
+        {46, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr}};
       VkDescriptorSetLayoutCreateInfo info{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
       info.bindingCount = static_cast<uint32_t>(std::size(bindings));
       info.pBindings = bindings;
@@ -3884,6 +3888,9 @@ struct VulkanRenderer::Impl {
     bool pyramid = false;
     bool initialized = false;
     std::array<uint32_t, 4> loggedConfig{};
+    // Separate colour passes: which effects the pyramid prepared for the apply passes of this frame.
+    bool splitFilm = false;
+    bool splitOutput = false;
     VkQueryPool timing = VK_NULL_HANDLE;
     bool timingPending = false;
     bool loggedSkip = false;
@@ -4498,7 +4505,18 @@ struct VulkanRenderer::Impl {
   void destroyComposedLut();
   bool ensureVideoEffectResources(uint32_t width, uint32_t height, bool pyramid);
   void destroyVideoEffectResources();
+  enum class VideoEffectPhase {
+    // One fused colour pass builds the picture with all effects.
+    Fused,
+    // Separate colour passes: build the pyramids before film exposure, then add the film glow to
+    // the exposure buffer and the print glow and glare to the finished picture.
+    SplitPyramid,
+    SplitFilm,
+    SplitOutput,
+  };
   struct VideoEffectInputs {
+    VideoEffectPhase phase = VideoEffectPhase::Fused;
+    VkDescriptorBufferInfo filmExposure{};
     VkCommandBuffer commandBuffer = VK_NULL_HANDLE;
     camera_gpu::ComputeRecorder *recorder = nullptr;
     uint32_t width = 0;
@@ -6642,9 +6660,9 @@ bool VulkanRenderer::Impl::ensureVideoEffectResources(uint32_t width, uint32_t h
     return false;
   }
   const VkDescriptorPoolSize sizes[]{
-    {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 3u},
+    {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 4u},
     {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1u},
-    {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 2u + 2u * levels},
+    {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 3u + 2u * levels},
     {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 5u}};
   VkDescriptorPoolCreateInfo pool{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
   pool.maxSets = 1u + levels;
@@ -6692,6 +6710,31 @@ bool VulkanRenderer::Impl::ensureVideoEffectResources(uint32_t width, uint32_t h
 
 bool VulkanRenderer::Impl::recordVideoEffects(const VideoEffectInputs &inputs) {
   const RenderParams &params = videoEffectParams;
+  if (inputs.phase == VideoEffectPhase::SplitFilm || inputs.phase == VideoEffectPhase::SplitOutput) {
+    // The pyramid phase of this frame wrote the descriptors and decided which passes run.
+    const bool filmPhase = inputs.phase == VideoEffectPhase::SplitFilm;
+    if (!(filmPhase ? video.splitFilm : video.splitOutput)) return false;
+    VkMemoryBarrier barrier{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
+    barrier.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
+    barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
+    vkCmdPipelineBarrier(inputs.commandBuffer, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+      VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 1, &barrier, 0, nullptr, 0, nullptr);
+    VideoEffectPushConstants push{};
+    push.width = inputs.width;
+    push.height = inputs.height;
+    push.exposureLog = inputs.exposureEv * 0.3010299956639812f;
+    push.flags = params.autoExposure ? 1u : 0u;
+    const VkPipelineLayout layout = backend->videoEffectsLayout;
+    const VkDescriptorSet sets[]{video.shared, video.levelSets[0]};
+    inputs.recorder->bindPipeline(inputs.commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE,
+      backend->videoEffectsPipelines[filmPhase ? kVideoEffectFilmApply : kVideoEffectOutputApply]);
+    inputs.recorder->bindDescriptors(inputs.commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE, layout, 0, 2, sets, 0, nullptr);
+    inputs.recorder->push(inputs.commandBuffer, layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(push), &push);
+    inputs.recorder->dispatch(inputs.commandBuffer, (inputs.width + 31u) / 32u, (inputs.height + 7u) / 8u, 1u);
+    vkCmdPipelineBarrier(inputs.commandBuffer, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+      VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 1, &barrier, 0, nullptr, 0, nullptr);
+    return true;
+  }
   const bool finalOutput = params.renderOutput == RenderOutputMode::FinalPreview;
   const bool printSimulation = finalOutput && params.process == ProcessMode::PrintSimulation;
   const bool processNegative = finalOutput && params.process == ProcessMode::ProcessNegative;
@@ -6749,12 +6792,23 @@ bool VulkanRenderer::Impl::recordVideoEffects(const VideoEffectInputs &inputs) {
     return false;
   };
   const uint32_t flags = (film ? 1u : 0u) | (boost ? 2u : 0u) | (print ? 4u : 0u) | (glare ? 8u : 0u);
+  const bool split = inputs.phase == VideoEffectPhase::SplitPyramid;
+  video.splitFilm = false;
+  video.splitOutput = false;
+  // Without effects the separate colour passes already build the whole picture.
+  if (split && flags == 0u) return true;
   const std::array<uint32_t, 6> operations{kVideoEffectBoostCurve, kVideoEffectBase, kVideoEffectDown,
     kVideoEffectChain, kVideoEffectPrintDown, kVideoEffectPrintChain};
   for (uint32_t operation : operations) {
     if (pyramid && !backend->prepareVideoEffects(operation)) return unavailable("pipeline preparation");
   }
-  if (!backend->prepareVideoEffects(composeOperation)) return unavailable("pipeline preparation");
+  if (!split && !backend->prepareVideoEffects(composeOperation)) return unavailable("pipeline preparation");
+  if (split && (film || boost) && !backend->prepareVideoEffects(kVideoEffectFilmApply)) {
+    return unavailable("pipeline preparation");
+  }
+  if (split && (print || glare) && !backend->prepareVideoEffects(kVideoEffectOutputApply)) {
+    return unavailable("pipeline preparation");
+  }
   if (!ensureVideoEffectResources(inputs.width, inputs.height, pyramid)) return unavailable("resource allocation");
 
   VideoEffectInfo info{};
@@ -6795,7 +6849,9 @@ bool VulkanRenderer::Impl::recordVideoEffects(const VideoEffectInputs &inputs) {
     ? inputs.composedTexture : inputs.lutTexture;
   const VkDescriptorBufferInfo infoBuffer{video.info.buffer, 0, sizeof(VideoEffectInfo)};
   const VkDescriptorBufferInfo stateBuffer{video.state.buffer, 0, VK_WHOLE_SIZE};
-  std::array<VkWriteDescriptorSet, 11> writes{};
+  // The fused colour pass never reads the exposure buffer; the state buffer keeps the binding valid.
+  const VkDescriptorBufferInfo filmExposure = split ? inputs.filmExposure : stateBuffer;
+  std::array<VkWriteDescriptorSet, 13> writes{};
   auto write = [&](size_t index, uint32_t binding, VkDescriptorType type,
                    const VkDescriptorImageInfo *image, const VkDescriptorBufferInfo *buffer) {
     writes[index] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
@@ -6817,6 +6873,8 @@ bool VulkanRenderer::Impl::recordVideoEffects(const VideoEffectInputs &inputs) {
   write(8, 43u, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &filmPyramid, nullptr);
   write(9, 45u, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &printPyramid, nullptr);
   write(10, 42u, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &sourceTexture, nullptr);
+  write(11, 44u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, nullptr, &filmExposure);
+  write(12, 46u, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, &destination, nullptr);
   vkUpdateDescriptorSets(device, static_cast<uint32_t>(writes.size()), writes.data(), 0, nullptr);
 
 #if defined(__ANDROID__)
@@ -6853,7 +6911,8 @@ bool VulkanRenderer::Impl::recordVideoEffects(const VideoEffectInputs &inputs) {
     pool.queryCount = 5u;
     if (vkCreateQueryPool(device, &pool, nullptr, &video.timing) != VK_SUCCESS) video.timing = VK_NULL_HANDLE;
   }
-  timed = profileProperty[0] == '1' && video.timing != VK_NULL_HANDLE;
+  // The timing covers the fused colour pass, which the separate colour passes do not use.
+  timed = profileProperty[0] == '1' && video.timing != VK_NULL_HANDLE && !split;
   if (timed) vkCmdResetQueryPool(commands, video.timing, 0, 5u);
 #endif
   auto stamp = [&](uint32_t query) {
@@ -6931,6 +6990,11 @@ bool VulkanRenderer::Impl::recordVideoEffects(const VideoEffectInputs &inputs) {
     }
   }
   stamp(3u);
+  if (split) {
+    video.splitFilm = film || boost;
+    video.splitOutput = print || glare;
+    return true;
+  }
   const VkDescriptorSet sets[]{video.shared, video.levelSets[0]};
   push.level = 0u;
   inputs.recorder->bindPipeline(commands, VK_PIPELINE_BIND_POINT_COMPUTE, backend->videoEffectsPipelines[composeOperation]);
@@ -10545,6 +10609,31 @@ bool VulkanRenderer::Impl::renderCoreBootstrap(
   }
 
   bool videoEffectsRecorded = false;
+  // Grain, couplers and scanner filters need the separate colour passes. The video effects then add
+  // their glow between those passes instead of inside the fused colour pass.
+  const bool splitVideoEffects = videoEffectsRequested && !fusedPreviewColor && directPreviewImages &&
+    textureLut && !finalProcessNegative && !writingDiffusionMilestone;
+  const auto videoEffectInputs = [&](VideoEffectPhase phase) {
+    VideoEffectInputs videoInputs{};
+    videoInputs.phase = phase;
+    videoInputs.filmExposure = filmRawBufferInfo;
+    videoInputs.commandBuffer = commandBuffer;
+    videoInputs.recorder = &recorder;
+    videoInputs.width = static_cast<uint32_t>(width);
+    videoInputs.height = static_cast<uint32_t>(height);
+    videoInputs.filmPixelSizeUm = filmPixelSizeUm;
+    videoInputs.exposureEv = params.filmExposureEv;
+    videoInputs.lut = fourStageLutBufferInfo;
+    videoInputs.exposure = autoExposureResultBufferInfo;
+    videoInputs.lutTexture = fourStageTextureInfo;
+    return videoInputs;
+  };
+  bool splitFilmEffects = false;
+  bool splitOutputEffects = false;
+  if (splitVideoEffects && recordVideoEffects(videoEffectInputs(VideoEffectPhase::SplitPyramid))) {
+    splitFilmEffects = video.splitFilm;
+    splitOutputEffects = video.splitOutput;
+  }
   if (fusedPreviewColor && videoEffectsRequested) {
     VideoEffectInputs videoInputs{};
     videoInputs.commandBuffer = commandBuffer;
@@ -10562,11 +10651,11 @@ bool VulkanRenderer::Impl::renderCoreBootstrap(
     videoEffectsRecorded = recordVideoEffects(videoInputs);
   }
 #if defined(__ANDROID__)
-  if (videoEffectsRequested && !fusedPreviewColor && !video.loggedSkip) {
+  if (videoEffectsRequested && !fusedPreviewColor && !splitVideoEffects && !video.loggedSkip) {
     recordNativeDiagnostic(ANDROID_LOG_WARN, "SpektraVideoEffects",
       "Video frame rendered without effects: images=%d texture=%d sample=%d", directPreviewImages, textureLut, sampleFrame);
   }
-  video.loggedSkip = videoEffectsRequested && !fusedPreviewColor;
+  video.loggedSkip = videoEffectsRequested && !fusedPreviewColor && !splitVideoEffects;
 #endif
   if (fusedPreviewColor && !videoEffectsRecorded) {
     pushConstants._pad0 = composedPreviewColor ? composedLutSize : 0u;
@@ -10601,7 +10690,8 @@ bool VulkanRenderer::Impl::renderCoreBootstrap(
         0, 1, &toCompute, 0, nullptr, 0, nullptr);
       if (milestoneToLog) dispatchDiffusion(coreFrame.diffusionDescriptorSets[1], kDiffusionOpRawToLog, 0u);
     } else {
-      pushConstants._pad0 = preExposureRawPath ? 1u : 0u;
+      // The film glow is added to linear exposure, which its pass then stores as log exposure.
+      pushConstants._pad0 = preExposureRawPath || splitFilmEffects ? 1u : 0u;
       pushConstants._pad1 =
         colorAdaptationFlags(params) |
         (params.autoExposure ? kFilmExposureAutoExposureEnabled : 0u);
@@ -10614,6 +10704,7 @@ bool VulkanRenderer::Impl::renderCoreBootstrap(
       recorder.push(commandBuffer, corePipelineLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(pushConstants), &pushConstants);
       recorder.dispatch(commandBuffer, activeGroupsX(), activeGroupsY(), 1);
       insertComputeBarrier();
+      if (splitFilmEffects) recordVideoEffects(videoEffectInputs(VideoEffectPhase::SplitFilm));
     }
 
     if (sampleFrame) recordFrameSamples(commandBuffer, coreFrame.filmRaw.buffer, 1u, width, height);
@@ -11002,6 +11093,7 @@ bool VulkanRenderer::Impl::renderCoreBootstrap(
     dispatchScannerPost(coreFrame.scannerPostDescriptorSets[8], kScannerPostOpFinalize);
     consumeSpatialRadius(scannerPostRadius);
   }
+  if (splitOutputEffects) recordVideoEffects(videoEffectInputs(VideoEffectPhase::SplitOutput));
 
   if (fusedPreviewOutput && !directPreviewImages) {
     insertComputeBarrier();
@@ -12800,7 +12892,8 @@ bool VulkanRenderer::prepareStartupPipelines(bool preview, uint32_t step, int32_
       break;
     case 14:
       ok = !preview || (backend.preparePreviewColor(true) &&
-        backend.prepareVideoEffects(kVideoEffectComposeComposed) && backend.prepareVideoEffects(kVideoEffectComposeStages));
+        backend.prepareVideoEffects(kVideoEffectComposeComposed) && backend.prepareVideoEffects(kVideoEffectComposeStages) &&
+        backend.prepareVideoEffects(kVideoEffectFilmApply) && backend.prepareVideoEffects(kVideoEffectOutputApply));
       break;
     case 15: ok = !preview || backend.prepareComposedLut(); break;
     case 16: ok = !preview || backend.prepareComposedPrint(true); break;

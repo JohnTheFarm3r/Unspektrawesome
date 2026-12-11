@@ -59,4 +59,25 @@ public final class ColorCalibration {
     }
 
     private static float[] copy(float[] value) { return value == null ? null : value.clone(); }
-}
+
+    @Override
+    public boolean equals(Object other) {
+        if (this == other) return true;
+        if (!(other instanceof ColorCalibration)) return false;
+        ColorCalibration value = (ColorCalibration) other;
+        return java.util.Arrays.equals(colorMatrix1, value.colorMatrix1)
+                && java.util.Arrays.equals(colorMatrix2, value.colorMatrix2)
+                && java.util.Arrays.equals(forwardMatrix1, value.forwardMatrix1)
+                && java.util.Arrays.equals(forwardMatrix2, value.forwardMatrix2)
+                && java.util.Arrays.equals(calibrationMatrix1, value.calibrationMatrix1)
+                && java.util.Arrays.equals(calibrationMatrix2, value.calibrationMatrix2)
+                && java.util.Objects.equals(illuminant1, value.illuminant1)
+                && java.util.Objects.equals(illuminant2, value.illuminant2);
+    }
+
+    @Override
+    public int hashCode() {
+        int result = java.util.Arrays.hashCode(colorMatrix1);
+        result = 31 * result + java.util.Arrays.hashCode(forwardMatrix1);
+        return 31 * result + java.util.Objects.hash(illuminant1, illuminant2);
+    }}
